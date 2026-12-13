@@ -41,7 +41,7 @@ try{
  $window.FindName('WallpaperList').ItemsSource=$cards;$window.FindName('WallpaperList').SelectedIndex=1
  $window.FindName('WallpaperList').IsHitTestVisible=$false
  $window.FindName('GalleryTitle').Text='本地壁纸';$window.FindName('GalleryCount').Text='12 张';$window.FindName('FilterThumb').Visibility='Collapsed'
- $window.FindName('EngineNavLabel').Visibility='Visible';$window.FindName('EngineNavIcon').Margin='0,0,8,0'
+ $window.FindName('EngineNavLabel').Visibility='Visible';$window.FindName('EngineNavIcon').Margin='0,0,12,0'
  $window.FindName('ConnectionLabel').Text='隔离验证';$window.FindName('ConnectionDetail').Text='未连接生产';$window.FindName('ApplyButton').IsEnabled=$true
  $window.Show();Pump 100;Render $window 'day-1440';Render $window 'day-900' 900 525
  $selected=$window.FindName('WallpaperList').SelectedItem

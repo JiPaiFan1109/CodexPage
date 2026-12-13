@@ -1,5 +1,7 @@
 ﻿param([string]$EvidenceDirectory)
 $ErrorActionPreference='Stop'
+$BudgetProbe=$env:CODEXPAGE_TASK004_PROBE
+if(!$EvidenceDirectory){$EvidenceDirectory=$env:CODEXPAGE_TASK004_EVIDENCE}
 $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/skin-manager.ps1')
 function Assert($ok,$message){if(-not $ok){throw $message}}
@@ -14,11 +16,70 @@ function Videos($element){
   if($element -is [Windows.Controls.MediaElement] -and $element.Name -eq 'ThumbnailVideo'){$element}
   for($i=0;$i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($element);$i++){Videos ([Windows.Media.VisualTreeHelper]::GetChild($element,$i))}
 }
-$window=New-DynamicSkinManagerWindow
+if($BudgetProbe){
+  $state=Join-Path ([IO.Path]::GetTempPath()) ('codexpage-task004-'+[guid]::NewGuid().ToString('N'))
+  $window=New-DynamicSkinManagerWindow -StateRoot $state
+  try{
+    $list=$window.FindName('WallpaperList');$theme=$window.Resources['ManagerThemeController'];$theme.ReduceMotion=$true
+    $sources=@(Get-ChildItem -LiteralPath (Join-Path $repo 'engine/assets/default-wallpapers') -Directory | Where-Object {Test-Path -LiteralPath (Join-Path $_.FullName 'wallpaper.mp4')})
+    Assert ($sources.Count -ge 3) 'Video fixtures missing'
+    $cards=@(for($i=0;$i -lt 12;$i++){
+      $source=$sources[$i%$sources.Count];$card=[DynamicSkin.WallpaperCard]::new();$card.Id=[string]$i;$card.Name='视频 '+($i+1)
+      $card.CardWidth=252;$card.CardHeight=120;$card.PlayVisibility='Visible';$card.VideoPath=Join-Path $source.FullName 'wallpaper.mp4'
+      $card.ThumbnailImage=Read-DynamicManagerBitmap (Join-Path $source.FullName 'thumbnail.png');$card
+    })
+    $list.ItemsSource=$cards;$window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000;$window.Show()
+    Pump 1800;$videos=@(Videos $list);Assert ($videos.Count -eq 12) 'Expected twelve realized videos'
+    $p=Get-Process -Id $PID;$p.Refresh();$cpu=$p.TotalProcessorTime.TotalMilliseconds;$clock=[Diagnostics.Stopwatch]::StartNew();$peak=0;$peakBytes=[long]0
+    foreach($i in 1..40){Pump 125;$p.Refresh();$peakBytes=[Math]::Max($peakBytes,$p.PrivateMemorySize64);$open=@($videos|Where-Object Source).Count;$peak=[Math]::Max($peak,$open)}
+    [pscustomobject]@{phase=$BudgetProbe;cards=$videos.Count;peakOpen=$peak;cpuMilliseconds=[math]::Round($p.TotalProcessorTime.TotalMilliseconds-$cpu,1);sampleMilliseconds=$clock.ElapsedMilliseconds;peakPrivateBytes=$peakBytes;animation=[Windows.SystemParameters]::ClientAreaAnimation}|ConvertTo-Json -Compress
+    if($BudgetProbe -eq 'Candidate' -and [Windows.SystemParameters]::ClientAreaAnimation){
+      Assert ($peak -eq 3) 'Expected exactly three open sources at peak'
+      $list.SelectedIndex=11;Pump 700;Assert ($null -ne $videos[11].Source -and @($videos|Where-Object Source).Count -eq 3) 'Selection did not take priority'
+      Assert ($null -eq $videos[10].Source) 'Hover test requires an idle card'
+      $card=$list.ItemContainerGenerator.ContainerFromIndex(10)
+      $mouse=[Windows.Input.Mouse]::PrimaryDevice
+      $changeHover=[Windows.Input.MouseDevice].GetMethod('ChangeMouseOver',[Reflection.BindingFlags]'Instance,NonPublic')
+      # Drive WPF's hover state on the offscreen window without moving the system pointer.
+      try{
+        $hoverClock=[Diagnostics.Stopwatch]::StartNew()
+        $null=$changeHover.Invoke($mouse,@($card,[Environment]::TickCount))
+        Assert ($card.IsMouseOver) 'Offscreen hover did not reach the card'
+        do{
+          Pump 20
+          Assert (@($videos|Where-Object Source).Count -le 3) 'Hover exceeded the decoder budget'
+        }while($videos[10].Position -le [timespan]::Zero -and $hoverClock.ElapsedMilliseconds -lt 1000)
+        Assert ($videos[10].Opacity -eq 1 -and $videos[10].Position -gt [timespan]::Zero -and $hoverClock.ElapsedMilliseconds -lt 1000) 'Hover did not start playback within one second'
+        Assert ($null -ne $videos[11].Source -and @($videos|Where-Object Source).Count -eq 3) 'Hover did not displace one of the lower-priority cards'
+        Write-Host ('Offscreen WPF hover began playing after '+$hoverClock.ElapsedMilliseconds+' ms')
+      }finally{$null=$changeHover.Invoke($mouse,@($null,[Environment]::TickCount))}
+    }
+    if($EvidenceDirectory){
+      $null=New-Item -ItemType Directory -Force -Path $EvidenceDirectory
+      foreach($mode in 'day','night'){
+        $window.FindName('ThemeToggle').IsChecked=$mode -eq 'night';$theme.Seek(350);Pump 100
+        $surface=$window.FindName('DesignSurface');$visual=[Windows.Media.DrawingVisual]::new();$context=$visual.RenderOpen()
+        $brush=[Windows.Media.VisualBrush]::new($surface);$brush.Stretch='Fill';$context.DrawRectangle($brush,$null,[Windows.Rect]::new(0,0,1440,840));$context.Close()
+        $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new(1440,840,96,96,[Windows.Media.PixelFormats]::Pbgra32);$bitmap.Render($visual)
+        $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+        $stream=[IO.File]::Create((Join-Path $EvidenceDirectory ($mode+'.png')));try{$encoder.Save($stream)}finally{$stream.Dispose()}
+      }
+    }
+  }finally{$window.Close();Pump 150}
+  return
+}
+$fixture=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('codexpage-thumbnail-test-'+[guid]::NewGuid().ToString('N')))).FullName
+$window=$null
 try{
+  $window=New-DynamicSkinManagerWindow -StateRoot (Join-Path $fixture 'state')
   $controls=@{};[regex]::Matches([IO.File]::ReadAllText((Join-Path $repo 'scripts/skin-manager.xaml')),'x:Name="([^"]+)"')|ForEach-Object{$controls[$_.Groups[1].Value]=$window.FindName($_.Groups[1].Value)}
   $catalog=Get-Content (Join-Path $repo 'engine/assets/default-wallpapers/manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
-  $items=@(foreach($entry in $catalog.items){$dir=Join-Path $repo ('engine/assets/default-wallpapers/'+$entry.id);[pscustomobject]@{Id=$entry.id;Name=$entry.name;Kind='Video';Sources=@('Local');IsAvailable=$true;Size=$entry.size;MediaPath=(Join-Path $dir 'wallpaper.mp4');ThumbnailPath=(Join-Path $dir 'thumbnail.png');ImportedAtUtc=[datetime]::UtcNow;PreviewLevel=50}})
+  $items=@(foreach($entry in $catalog.items){
+    $dir=Join-Path $repo ('engine/assets/default-wallpapers/'+$entry.id)
+    $mediaPath=Join-Path $fixture ($entry.id+'.mp4')
+    Copy-Item -LiteralPath (Join-Path $dir 'wallpaper.mp4') -Destination $mediaPath
+    [pscustomobject]@{Id=$entry.id;Name=$entry.name;Kind='Video';Sources=@('Local');IsAvailable=$true;Size=$entry.size;MediaPath=$mediaPath;ThumbnailPath=(Join-Path $dir 'thumbnail.png');ImportedAtUtc=[datetime]::UtcNow;PreviewLevel=50}
+  })
   $script:SkinManager=@{Window=$window;Controls=$controls;Items=$items;Filter='All';Source='Local';Status=@{CurrentId=$null};Busy=$false;PrepareOnly=$true;Connection=@{Available=$false};PageIndex=0;PageCount=1}
   $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=40;$window.Top=40;$window.Show();Pump
   Update-DynamicManagerList;Pump 2500
@@ -26,8 +87,15 @@ try{
   Assert ($videos.Count -eq 3) 'Template did not realize three video cards'
   if([Windows.SystemParameters]::ClientAreaAnimation){
     Wait-VideoState { @($videos|Where-Object {$null -eq $_.Source -or $_.Opacity -ne 1}).Count -eq 0 } 'All thumbnails opened'
-    $before=@($videos|ForEach-Object{$_.Position.TotalMilliseconds});Pump 1500
-    foreach($i in 0..2){Assert ($videos[$i].Source -ne $null -and $videos[$i].Opacity -eq 1 -and $videos[$i].Position.TotalMilliseconds -gt $before[$i]) ('Thumbnail not playing: '+$i)}
+    $before=@($videos|ForEach-Object{$_.Position.TotalMilliseconds})
+    $advanced=@{}
+    Wait-VideoState {
+      foreach($i in 0..2){
+        $video=$videos[$i]
+        if($video.Source -and $video.Opacity -eq 1 -and $video.Position.TotalMilliseconds -gt $before[$i]){$advanced[$i]=$true}
+      }
+      $advanced.Count -eq $videos.Count
+    } 'All thumbnails played'
     foreach($video in $videos){Assert ($video.IsMuted -and $video.Volume -eq 0) 'Thumbnail audio is enabled'}
     $loop=$videos[0];Assert $loop.NaturalDuration.HasTimeSpan 'Video duration unavailable'
     $duration=$loop.NaturalDuration.TimeSpan.TotalSeconds
@@ -60,4 +128,11 @@ try{
   foreach($video in $remaining){Assert ($null -eq $video.Source) 'Closed window retained decoder'}
   foreach($item in $items){$handle=[IO.File]::Open($item.MediaPath,'Open','ReadWrite','None');$handle.Dispose()}
   'PASS real video thumbnails, mute, minimization, focus preview, busy, filters, close and exclusive media access'
-}finally{Stop-DynamicManagerPreview;$window.Close();$script:SkinManager=$null}
+}finally{
+  if($script:SkinManager){Stop-DynamicManagerPreview}
+  if($window){$window.Close()}
+  $script:SkinManager=$null
+  if($fixture.StartsWith((Join-Path ([IO.Path]::GetTempPath()) 'codexpage-thumbnail-test-'),[StringComparison]::OrdinalIgnoreCase)){
+    Remove-Item -LiteralPath $fixture -Recurse -Force
+  }
+}

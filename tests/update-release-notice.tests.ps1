@@ -17,7 +17,9 @@ try{
   if($script:SkinManager.Controls.UpdateNotes.Text -cne $manifest.notes){throw 'Legacy notification did not display the signed release notes'}
   if($script:SkinManager.Controls.UpdateText.Text -notmatch [regex]::Escape($manifest.version) -or
      $script:SkinManager.Controls.UpdateText.Text -notmatch [regex]::Escape($script:SkinManager.AppVersion)){throw 'Legacy notification must display installed and target versions'}
-  if($window.FindName('SettingsPanel').Visibility -ne 'Visible' -or $script:SkinManager.Controls.UpdateBanner.Visibility -ne 'Visible'){throw 'Legacy notification is hidden'}
+  if($script:SkinManager.Controls.UpdateBanner.Visibility -ne 'Visible' -or $script:SkinManager.UpdateDialogMode -ne 'Notice'){
+    throw 'Legacy update notice is hidden'
+  }
   if(-not $script:SkinManager.Controls.InstallUpdateButton.IsEnabled){throw 'Legacy download action must remain available'}
   ('PASS legacy '+$script:SkinManager.AppVersion+' verifies signature, setup hash, versions, signed notes and download action for '+$manifest.version)
 }finally{

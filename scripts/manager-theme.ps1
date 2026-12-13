@@ -47,10 +47,10 @@ function Initialize-DynamicManagerTheme {
     [Windows.Controls.Grid]::SetColumn($brand,0);[Windows.Controls.Grid]::SetRow($brand,0)
     [void]$brandContainer.Children.Add($brand)
     $dark=[Windows.Shapes.Rectangle]::new();$dark.IsHitTestVisible=$false;$dark.Opacity=0
-    $mask=[Windows.Media.ImageBrush]::new($brand.Source);$mask.Stretch=$brand.Stretch;$dark.OpacityMask=$mask
+    $mask=[Windows.Media.ImageBrush]::new($brand.Source);$mask.Stretch=$brand.Stretch;[Windows.Media.RenderOptions]::SetBitmapScalingMode($mask,'HighQuality');$dark.OpacityMask=$mask
     $fill=[Windows.Media.LinearGradientBrush]::new();$fill.StartPoint=[Windows.Point]::new(0,0);$fill.EndPoint=[Windows.Point]::new(1,0)
-    $fill.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString('#E6EEF9'),0.55))
-    $fill.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString('#39ACF4'),0.56))
+    $fill.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString('#E6EEF9'),0.5644))
+    $fill.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.ColorConverter]::ConvertFromString('#39ACF4'),0.5645))
     $dark.Fill=$fill;[void]$brandContainer.Children.Add($dark);$theme.AddBrand($brand,$dark)
   }
   $night=(Read-DynamicManagerTheme $StateRoot) -eq 'Night'

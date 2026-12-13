@@ -67,6 +67,10 @@ Source: "{#SourceRoot}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignorev
 
 Source: "{#SourceRoot}\installed-files.json"; DestDir: "{app}"; Flags: ignoreversion
 
+[UninstallDelete]
+; MineCodex editor WebView2 cache only. User wallpapers and works are kept, as before.
+Type: filesandordirs; Name: "{app}\editor-runtime"
+
 [InstallDelete]
 #if !defined(TestInstallRoot) || defined(TestProgramsRoot)
 Type: files; Name: "{#ProgramsRoot}\Codex Dream Skin.lnk"

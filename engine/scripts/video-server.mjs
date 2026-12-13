@@ -106,29 +106,6 @@ function closeServer(server) {
   });
 }
 
-function playerDocument() {
-  return [
-    "<!doctype html><meta charset=\"utf-8\">",
-    "<meta name=\"color-scheme\" content=\"dark\">",
-    "<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}",
-    "video{display:block;width:100%;height:100%;object-fit:cover;object-position:center}</style>",
-    "<video id=\"video\" src=\"./video.mp4\" autoplay muted loop playsinline></video>",
-    "<script>",
-    "const video=document.getElementById('video');",
-    "const send=(state)=>parent.postMessage({type:\"dream-skin-video-state\",state},\"*\");",
-    "video.addEventListener('playing',()=>send('playing'));",
-    "video.addEventListener('pause',()=>send('paused'));",
-    "video.addEventListener('error',()=>send('error'));",
-    "addEventListener('message',(event)=>{",
-    "if(event.source!==parent||event.data?.type!==\"dream-skin-video-command\")return;",
-    "if(event.data.command===\"pause\")video.pause();",
-    "else if(event.data.command===\"play\")video.play().catch(()=>send('error'));",
-    "});",
-    "video.play().catch(()=>send('error'));",
-    "</script>",
-  ].join("");
-}
-
 export async function startVideoServer({
   filePath,
   expectedSize,
@@ -141,8 +118,6 @@ export async function startVideoServer({
   }
   const source = await validateVideoSource({ filePath, expectedSize, expectedSha256, hashCachePath });
   const route = "/" + token + "/video.mp4";
-  const playerRoute = "/" + token + "/player.html";
-  const playerHtml = Buffer.from(playerDocument(), "utf8");
   const server = http.createServer((request, response) => {
     let requestUrl;
     try {
@@ -152,7 +127,7 @@ export async function startVideoServer({
       response.end();
       return;
     }
-    if (requestUrl.search || (requestUrl.pathname !== route && requestUrl.pathname !== playerRoute)) {
+    if (requestUrl.search || requestUrl.pathname !== route) {
       response.writeHead(404, { "Content-Length": "0" });
       response.end();
       return;
@@ -163,18 +138,6 @@ export async function startVideoServer({
       return;
     }
 
-    if (requestUrl.pathname === playerRoute) {
-      response.writeHead(200, {
-        "Cache-Control": "no-store",
-        "Content-Length": String(playerHtml.length),
-        "Content-Security-Policy": "default-src 'none'; media-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'",
-        "Content-Type": "text/html; charset=utf-8",
-        "X-Content-Type-Options": "nosniff",
-      });
-      if (request.method === "HEAD") response.end();
-      else response.end(playerHtml);
-      return;
-    }
 
     const baseHeaders = {
       "Accept-Ranges": "bytes",
@@ -233,7 +196,6 @@ export async function startVideoServer({
     source,
     token,
     url: "http://127.0.0.1:" + address.port + route,
-    playerUrl: "http://127.0.0.1:" + address.port + playerRoute,
     close: () => closeServer(server),
   };
 }

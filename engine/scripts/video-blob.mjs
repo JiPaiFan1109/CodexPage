@@ -3,8 +3,20 @@ import { restoreVideoCache, persistVideoCache } from './video-cache.mjs';
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const CHUNK_BYTES = 512 * 1024;
+const VERIFIED_BYTES_IDLE_MS = 5000;
 let cached = null;
+let cachedExpiry = null;
 const pendingReads = new Map();
+
+function retainVerifiedBytes(key, bytes) {
+  clearTimeout(cachedExpiry);
+  cached = { key, bytes };
+  cachedExpiry = setTimeout(() => {
+    cached = null;
+    cachedExpiry = null;
+  }, VERIFIED_BYTES_IDLE_MS);
+  cachedExpiry.unref();
+}
 
 function validate(config) {
   if (!config || typeof config.url !== 'string') throw Error('Video URL is required');
@@ -25,7 +37,13 @@ function validate(config) {
 }
 
 async function readVerified(config, key) {
-  if (cached?.key === key) return cached.bytes;
+  if (cached?.key === key) {
+    retainVerifiedBytes(key, cached.bytes);
+    return cached.bytes;
+  }
+  clearTimeout(cachedExpiry);
+  cachedExpiry = null;
+  cached = null;
   if (pendingReads.has(key)) return pendingReads.get(key);
   const pending = downloadVerified(config, key);
   pendingReads.set(key, pending);
@@ -50,12 +68,12 @@ async function downloadVerified(config, key) {
       if (done) break;
       length += value.byteLength;
       if (length > config.fileSize || length > MAX_BYTES) throw Error('Video stream exceeds expected size');
-      chunks.push(Buffer.from(value));
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
     }
     if (length !== config.fileSize) throw Error('Video stream size differs from expected size');
     const bytes = Buffer.concat(chunks, length);
     if (createHash('sha256').update(bytes).digest('hex') !== config.fileSha256) throw Error('Video SHA256 mismatch');
-    cached = { key, bytes };
+    retainVerifiedBytes(key, bytes);
     return bytes;
   } catch (error) {
     await reader.cancel().catch(() => {});

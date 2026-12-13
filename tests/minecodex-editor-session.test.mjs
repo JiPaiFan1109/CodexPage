@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createEditorSession } from '../engine/minecodex/editor-session.mjs';
+
+const origin = 'https://minecodex.test/index.html';
+const envelope = (type, payload = {}, id = 'request') => JSON.stringify({ v: 1, id, type, payload });
+
+test('validates and serializes browser messages with explicit dirty and close transitions', async () => {
+  let revision = 1;
+  let work = { meta: { name: '原稿' } };
+  const store = {
+    async load() { return { work, revision }; },
+    async save(id, expected, next) {
+      if (id !== 'fixture' || expected !== revision) throw Object.assign(new Error('作品已更新'), { code: 'conflict' });
+      work = next;
+      return { revision: ++revision };
+    },
+  };
+  let time = 5000;
+  const session = createEditorSession({ store, workId: 'fixture', library: { list: () => ({ items: [] }) },
+    getAppearance: () => ({ theme: 'night', reducedMotion: true }), now: () => time });
+  const send = (type, payload) => session.receive(origin, envelope(type, payload));
+  assert.equal(await session.receive('https://minecodex.test/frame.html', envelope('editor.ready')), null);
+  assert.equal(await session.receive(origin, '{'), null);
+  assert.equal((await session.receive(origin, envelope('editor.ready', { text: '雨'.repeat(400000) }))).error.code, 'too-large');
+  assert.equal((await send('editor.close')).error.code, 'invalid');
+  assert.equal((await send('editor.ready')).payload.reducedMotion, true);
+  assert.equal((await send('unknown')).error.code, 'unsupported');
+  assert.equal((await send('editor.dirty', { dirty: true })).ok, true);
+  assert.equal((await send('editor.close')).error.code, 'conflict');
+  assert.equal((await send('work.save', { workId: 'fixture', revision: 0, work })).error.code, 'conflict');
+  assert.equal((await send('work.save', { workId: 'fixture', revision: 1, work })).payload.revision, 2);
+  for (let i = 0; i < 43; i++) assert.equal((await send('library.list', { page: 0 })).ok, true);
+  assert.equal((await send('library.list', { page: 0 })).error.code, 'busy');
+  time += 1000;
+  assert.equal((await send('editor.close')).payload.closed, true);
+  assert.equal((await send('editor.ready')).error.code, 'cancelled');
+});
+
+test('after a save error, close requires an explicit discard decision', async () => {
+  const session = createEditorSession({
+    store: {
+      load: () => ({ work: {}, revision: 1 }),
+      save: () => { throw Object.assign(new Error('保存失败'), { code: 'io-failed' }); },
+    },
+    workId: 'fixture', getAppearance: () => ({}),
+  });
+  const send = (type, payload) => session.receive(origin, envelope(type, payload));
+  await send('editor.ready');
+  await send('editor.dirty', { dirty: true });
+  assert.equal((await send('editor.ready')).error.code, 'conflict');
+  assert.equal((await send('work.save', { workId: 'fixture', revision: 1, work: {} })).error.code, 'io-failed');
+  assert.equal((await send('editor.close')).error.code, 'conflict');
+  assert.equal((await send('editor.close', { discard: true })).payload.closed, true);
+});
+
+test('the editor cannot write work files because CodexPage codes are the only way to share', async () => {
+  const session = createEditorSession({
+    store: { load: () => ({ work: {}, revision: 1 }) },
+    workId: 'fixture', getAppearance: () => ({}),
+  });
+  await session.receive(origin, envelope('editor.ready'));
+  const reply = await session.receive(origin, envelope('work.export', { path: 'page-controlled' }), 'native-destination');
+  assert.equal(reply.error.code, 'unsupported');
+});
+
+test('saving a recovery copy switches subsequent writes to that copy', async () => {
+  const writes = [];
+  const session = createEditorSession({
+    store: {
+      load: () => ({ work: {}, revision: 1 }),
+      create: () => ({ id: 'copy', revision: 1 }),
+      save: (id, revision) => { writes.push(id); return { revision: revision + 1 }; },
+    },
+    workId: 'original', getAppearance: () => ({}),
+  });
+  const send = (type, payload) => session.receive(origin, envelope(type, payload));
+  await send('editor.ready');
+  assert.deepEqual((await send('work.saveAsCopy', { work: {} })).payload, { workId: 'copy', revision: 1 });
+  assert.equal((await send('work.save', { workId: 'original', revision: 1, work: {} })).error.code, 'invalid');
+  assert.equal((await send('work.save', { workId: 'copy', revision: 1, work: {} })).payload.revision, 2);
+  assert.deepEqual(writes, ['copy']);
+});

@@ -293,13 +293,15 @@ function Invoke-DynamicBackgroundTransaction {
 }
 
 function Invoke-DynamicEngine {
-  param([switch]$Restore, [string]$StateRoot)
+  param([switch]$Restore, [string]$StateRoot, [switch]$ConnectionOnly)
+  if($Restore -and $ConnectionOnly){throw '恢复操作不能使用仅连接模式。'}
   $expected = [IO.Path]::GetFullPath($script:DynamicInstallRoot)
   if ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -ine $expected.TrimEnd('\')) { throw '真实操作必须使用当前安装目录及其状态目录。' }
   $name = 'start-dream-skin.ps1'; if ($Restore) { $name = 'restore-dream-skin.ps1' }
   $arguments = @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(ConvertTo-DreamSkinProcessArgument (Join-Path $script:DynamicInstallRoot ('engine/scripts/' + $name))))
   $token = [guid]::NewGuid().ToString('N')
   $arguments += @('-PromptRestart', '-ResultToken', $token)
+  if($ConnectionOnly){$arguments += '-ConnectionOnly'}
   $logs = Join-Path $StateRoot 'logs'
   Assert-DreamSkinNoReparseComponents -Path $logs
   [void][IO.Directory]::CreateDirectory($logs)
@@ -323,6 +325,7 @@ function Invoke-DynamicEngine {
   if ($result.outcome -eq 'failure' -and $result.category -eq 'cancelled') {
     throw [OperationCanceledException]::new('已取消操作，原有外观未改变。')
   }
+  if ($result.outcome -eq 'pending' -and $ConnectionOnly -and $process.ExitCode -eq 0) { return }
   if ($result.outcome -ne 'success') {
     if ($Restore) { throw ('恢复未完成：' + $result.category) }
     throw ('应用失败：' + $result.category)

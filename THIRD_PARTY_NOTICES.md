@@ -125,3 +125,41 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+
+## Microsoft WebView2 SDK 1.0.2088.41 (MineCodex editor, 4.0.0)
+
+The MineCodex editor hosts its page with `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.Wpf.dll` and `WebView2Loader.dll` from the official NuGet package `Microsoft.Web.WebView2` 1.0.2088.41 (SHA-256 `70666d8e7ff6a10959f710b833d90e513f74acf67c62d279cf2e283e38069944`). They are installed under `engine/runtime/webview2/` together with the package's `LICENSE.txt`. The Microsoft Edge WebView2 Runtime itself is not bundled.
+
+Copyright (C) Microsoft Corporation. All rights reserved. Redistribution and use in source and binary forms, with or without modification, are permitted under the BSD-3-Clause terms reproduced in `engine/runtime/webview2/LICENSE.txt`. The name of Microsoft Corporation, or the names of its contributors may not be used to endorse or promote products derived from this software without specific prior written permission.
+
+## esbuild 0.25.12 (build tool only)
+
+`engine/minecodex/renderer-bundle.js` is produced at release time by esbuild 0.25.12 (`@esbuild/win32-x64`, SHA-256 `c77076b48f96323cae6257bd515e5ea96ecf38ab8f7fa34364d4fc4ae5905b74`) from this project's own `engine/minecodex` sources. esbuild is not shipped. esbuild is MIT licensed, Copyright (c) 2020 Evan Wallace.
+
+## Beijing Institute of Technology theme (MineCodex, 4.0.0)
+
+`engine/minecodex/themes/bit.minecodex` (the 北理工 theme) contains the Beijing Institute of Technology emblem and logotype, rendered without changes from the official files published on the university's visual identity pages, plus a background picture generated for this project. The emblem, logotype and university name belong to Beijing Institute of Technology. They are included for the university's students, at the request of the project maintainer, who is a student there; they are not licensed for other use by this project.
+
+## 鬼灭之刃 · 九柱（MineCodex 4.0.0）
+
+九套二次创作主题共用项目旧版 4.5 秒开场，来源为[貂皮帽子的创意工坊作品 3376282704](https://steamcommunity.com/sharedfiles/filedetails/?id=3376282704)。角色立绘沿用项目原有素材。壁纸保留来源信息，经过等比缩放和压缩。下表记录社区上传账号，上传者不一定是原画师。
+
+|主题|Wallhaven 页面|上传账号|平台列出的来源|
+|---|---|---|---|
+|水柱·富冈义勇|[wy78qx](https://wallhaven.cc/w/wy78qx)|Rocketizada|[补充链接](https://www.pixiv.net/en/users/1266326)|
+|虫柱·胡蝶忍|[83vk21](https://wallhaven.cc/w/83vk21)|Itou2|[补充链接](https://www.artstation.com/artwork/3oKgkD)|
+|炎柱·炼狱杏寿郎|[1kr5p3](https://wallhaven.cc/w/1kr5p3)|LuckierFern|无|
+|恋柱·甘露寺蜜璃|[r29pzw](https://wallhaven.cc/w/r29pzw)|RaidyHD|无|
+|霞柱·时透无一郎|[we6297](https://wallhaven.cc/w/we6297)|weizhuangjun|无|
+|蛇柱·伊黑小芭内|[vgr225](https://wallhaven.cc/w/vgr225)|Francazo|无|
+|风柱·不死川实弥|[dgzmro](https://wallhaven.cc/w/dgzmro)|saikoh|无|
+|音柱·宇髄天元|[6kerwl](https://wallhaven.cc/w/6kerwl)|valeyard|无|
+|岩柱·悲鸣屿行冥|[vq6d1l](https://wallhaven.cc/w/vq6d1l)|Zwangy|无|
+
+角色、立绘、动画和社区作品的权利归各自权利人所有，未核实单独的公开分发授权。项目与原作及上传者无隶属或背书关系，第三方素材不在本项目的 MIT 许可范围内。
+
+## F1 赛道维修区 (MineCodex 4.0.0)
+
+- 现场录像为 SAİT71 拍摄的 [Formula 1 Turkish GP 2021 - 2.ogg](https://commons.wikimedia.org/wiki/File:Formula_1_Turkish_GP_2021_-_2.ogg)，[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。源文件 1920 × 1080。先用约 13.02 至 15.42 秒的双车追逐，再接约 5.04 至 7.48 秒的单车近景。首段裁切放大，画面调色、锐化、静音并加入转场。两个镜头的顺序经过剪辑。
+- 背景为 LG전자 的 [Red Bull team on the pit lane wall – 2010 Singapore Grand Prix](https://commons.wikimedia.org/wiki/File:Red_Bull_team_on_the_pit_lane_wall_-_2010_Singapore_Grand_Prix.jpeg)，[CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)。背景资源直接复用项目原有的 paddock.webp，SHA-256 为 188698ebb2b76f46d535f7ab3e3b2b8ae29216f2d07e401b4c120d11fa8e5d02。片尾使用该照片的缩放、裁切及调暗版本。比赛与维修区来自不同年份和地点。
+- race.mp4 混剪及视频改编部分按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 提供。播放器呈现前 5.35 秒，尾帧额外保持以免循环。录像、照片的原作者均未为项目背书。许可范围不包含第三方商标与其他主题素材。

@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { readCatalog } from '../engine/minecodex/theme-catalog.mjs';
+
+const script = fileURLToPath(new URL('../scripts/release-themes.mjs', import.meta.url));
+const source = fileURLToPath(new URL('../engine/minecodex/', import.meta.url));
+const run = (mode, input, target) => promisify(execFile)(process.execPath, [script, mode, input, target], { windowsHide: true });
+async function scratch(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'minecodex release-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
+  return dir;
+}
+
+test('stage only previews and detect changed contents, unexpected full themes and manifest drift', async t => {
+  const out = await scratch(t);
+  const expected = (await readCatalog()).filter(row => row.distribution === 'download');
+  await run('stage', source, out);
+  await run('verify', source, out);
+  const catalog = join(out, 'theme-catalog.json');
+  const { themes, openingTimings } = JSON.parse(await readFile(catalog, 'utf8'));
+  assert.deepEqual(themes, expected);
+  assert.equal(themes.length, 13);
+  for (const { key } of expected) {
+    const original = JSON.parse(await readFile(join(source, 'themes', key + '.minecodex'), 'utf8'));
+    const timeline = original.layers.filter(l => l.visible && l.scenes.includes('launch'));
+    if (!timeline.length) continue;
+    assert.equal(openingTimings[key].duration, original.launch.duration);
+    assert.deepEqual(openingTimings[key].layers, timeline.map(({ start, end, kfEase, kf }) =>
+      ({ start, end, kfEase, kf })));
+  }
+  assert.doesNotMatch(JSON.stringify(openingTimings), /data:|"asset"|"name"|"text"|"props"/);
+  const folder = join(out, 'previews');
+  assert.deepEqual((await readdir(folder)).sort(), expected.map(row => row.key + '.jpg').sort());
+  assert.ok(!(await readdir(out)).includes('themes'));
+  const file = join(folder, expected[0].key + '.jpg');
+  const original = await readFile(file);
+  await writeFile(file, Buffer.concat([original, Buffer.from(' ')]));
+  await assert.rejects(run('verify', source, out), /differs from source/);
+  await writeFile(file, original);
+  await mkdir(join(out, 'themes'));
+  const extra = join(out,'themes', 'stray.minecodex');
+  await writeFile(extra, '{}');
+  await assert.rejects(run('verify', source, out), /Unexpected packaged theme files/);
+  await rm(extra);
+  await writeFile(catalog, JSON.stringify({ schema: 1, themes: expected.slice(1) }));
+  await assert.rejects(run('verify', source, out), /catalog mismatch/);
+});
+
+test('reject accidental release of local artwork and packages with the wrong identity', async t => {
+  const dir = await scratch(t);
+  const input = join(dir, '源目录');
+  await mkdir(join(input, 'themes'), { recursive: true });
+  const row = { key: 'bit', name: '样例', distribution: 'bundle' };
+  async function reject(entry, work, reason) {
+    const out = await mkdtemp(join(dir, '包-'));
+    await writeFile(join(input, 'theme-catalog.json'), JSON.stringify({ schema: 1, themes: [entry] }));
+    if (work) await writeFile(join(input, 'themes', entry.key + '.minecodex'), JSON.stringify(work));
+    await assert.rejects(run('stage', input, out), reason);
+    assert.ok(!(await readdir(out)).includes('theme-catalog.json'));
+  }
+  await reject({ ...row, distribution: 'local' }, null, /No distributable themes/);
+  await reject({ ...row, distribution: 'invalid' }, null, /Invalid or duplicate theme entry/);
+  const sample = { v: 1, meta: { name: row.name }, theme: { look: row.key }, launch: { style: row.key }, layers: [] };
+  for (const wrong of [{ theme: { look: 'term' } }, { launch: { style: 'fortune' } }, { meta: { name: '另一套' } }]) {
+    await reject(row, { ...sample, ...wrong }, /Invalid or mismatched theme/);
+  }
+});

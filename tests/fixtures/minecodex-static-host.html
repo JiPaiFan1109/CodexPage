@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>MineCodex 静态图层测试</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 28px; background: #e7eef9; color: #172842; font: 15px "Microsoft YaHei UI", system-ui, sans-serif }
+  .stage { --minecodex-sidebar-width: 24%; position: relative; height: calc(100vh - 56px); overflow: hidden;
+    border-radius: 16px; background: #0c1527; box-shadow: 0 12px 35px #24365630 }
+  #overlay { position: absolute; inset: 0; pointer-events: none }
+  aside { position: absolute; inset: 0 auto 0 0; width: var(--minecodex-sidebar-width); border-right: 1px solid #ffffff38;
+    padding: 24px; color: #fff; background: #111a2d40; pointer-events: none }
+  button { pointer-events: auto; border: 1px solid #d0deef88; border-radius: 8px; padding: 8px 12px; color: #fff; background: #142239 }
+  #composer { position: absolute; left: 32%; right: 8%; bottom: 8%; padding: 16px; color: #fff; background: #0e1b30d9;
+    border: 1px solid #d0deef70; border-radius: 13px }
+</style>
+<div class="stage">
+  <div id="overlay" style="--fixture-owned: 1"><span id="sentinel" hidden></span></div>
+  <aside><button id="native">新对话</button></aside>
+  <div id="composer">开始新的对话</div>
+</div>
+</html>

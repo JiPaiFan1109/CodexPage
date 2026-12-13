@@ -3,6 +3,7 @@ param(
   [int]$Port = 9345,
   [switch]$RestartExisting,
   [switch]$PromptRestart,
+  [switch]$ConnectionOnly,
   [string]$ProfilePath,
   [switch]$ForegroundInjector,
   [ValidateRange(0, 300000)][int]$OperationLockTimeoutMilliseconds = 0,
@@ -47,28 +48,6 @@ function Invoke-DreamSkinStartupAppearanceRecovery {
     Write-Warning 'Startup appearance recovery could not commit safely; the current config and ownership marker were preserved.'
     return 'blocked'
   }
-}
-
-function Test-DreamSkinPendingVerificationOutput {
-  param([AllowEmptyCollection()][object[]]$Output)
-  try {
-    $payload = ($Output -join "`n") | ConvertFrom-Json -ErrorAction Stop
-    $targets = @($payload.targets)
-    if ($targets.Count -eq 0) { return $false }
-    foreach ($target in $targets) {
-      $r = $target.result
-      # Pending is not successful rendering. Only a plain open can retain this
-      # healthy hidden payload; apply transactions still require visible proof.
-      if ($r.installed -ne $true -or $r.stylePresent -ne $true -or
-          $r.documentHidden -ne $true -or $r.documentVisibility -cne 'hidden' -or
-          -not $r.expectedVersion -or $r.version -cne $r.expectedVersion -or
-          -not $r.expectedRevision -or $r.revision -cne $r.expectedRevision -or
-          -not $r.expectedThemeId -or $r.themeId -cne $r.expectedThemeId -or
-          $r.businessClassPollution -ne 0 -or
-          $r.readiness.structurePass -ne $true -or $r.readiness.viewportPass -ne $true) { return $false }
-    }
-    return $true
-  } catch { return $false }
 }
 
 # A Codex dialog (for example a notice after an update) can cover the home
@@ -187,18 +166,24 @@ try {
     if ($null -ne $fastIdentity -and $fastIdentity.BrowserId -ceq $fastState.browserId) {
       # Apply requests must install and verify the new revision; a plain open
       # only checks the existing revision. Keep the live watcher and services.
-      $fastMode=if($ResultToken){'--once'}else{'--verify'}
+      $fastMode=if($ResultToken -and -not $ConnectionOnly){'--once'}else{'--verify'}
       $fastArguments=@($Injector,$fastMode,'--port',"$($fastState.port)",'--browser-id',$fastState.browserId,
         '--theme-dir',$fastState.themeDir,'--timeout-ms','3000')
       if($fastState.videoPid){$fastArguments += @('--video-state',$fastState.videoReadyPath)}
       if($ResultToken){$fastArguments += '--silent-ui'}
       $fastVerify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $fastArguments
       $stillRunning=Get-DreamSkinFastResumeCandidate -StateRoot $StateRoot -Codex $currentCodex -AllowAttachedExisting:([bool]$ResultToken)
-      if ($fastVerify.ExitCode -eq 0 -and $null -ne $stillRunning -and
+      $fastPending = $ConnectionOnly -and (Test-DreamSkinPendingVerificationOutput -Output $fastVerify.Output)
+      if (($fastVerify.ExitCode -eq 0 -or $fastPending) -and $null -ne $stillRunning -and
           $stillRunning.browserId -ceq $fastState.browserId) {
         Write-DreamSkinUtf8FileAtomically -Path (Join-Path $StateRoot 'verify.log') -Content (($fastVerify.Output -join "`r`n") + "`r`n")
-        Write-Host ('Earth background resumed and verified in {0:N2} seconds. Existing services were preserved.' -f $startupTimer.Elapsed.TotalSeconds)
-        if($ResultToken){Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome success -Category none -AppearanceRecovery retained}
+        if ($fastPending -or $fastState.renderingPending) {
+          $fastState | Add-Member -NotePropertyName renderingPending -NotePropertyValue ([bool]$fastPending) -Force
+          Write-DreamSkinState -Path (Join-Path $StateRoot 'state.json') -State $fastState
+        }
+        $fastOutcome = if($fastPending){'pending'}else{'success'}
+        Write-Host ('Existing connection check: ' + $fastOutcome + '. Existing services were preserved.')
+        if($ResultToken){Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome $fastOutcome -Category none -AppearanceRecovery retained}
         Write-DreamSkinRecoveryIntent -StateRoot $StateRoot -State $fastState
         Start-DreamSkinInstanceMonitor -StateRoot $StateRoot
         exit 0
@@ -709,6 +694,7 @@ try {
     # and a single early miss used to tear the whole startup down.  The
     # watcher keeps applying in the background, so retry until a deadline.
     $verifyDeadline = (Get-Date).AddSeconds(90)
+    $verifyDelayMs = 500
     $forceInjectedAfterVerifyFailure = $false
     while ($true) {
       $verifyArguments = @(
@@ -721,7 +707,7 @@ try {
       Write-DreamSkinUtf8FileAtomically -Path $VerifyPath -Content (($verify.Output -join "`r`n") + "`r`n")
       if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
       if ($verify.ExitCode -eq 0) { break }
-      if (-not $ResultToken -and (Test-DreamSkinPendingVerificationOutput -Output $verify.Output)) {
+      if ((-not $ResultToken -or $ConnectionOnly) -and (Test-DreamSkinPendingVerificationOutput -Output $verify.Output)) {
         $startupPending = $true
         Write-Host 'Wallpaper prepared in a hidden window; keeping recovery active until the window becomes visible.'
         break
@@ -764,7 +750,11 @@ try {
       }
       if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
       if ((Get-Date) -ge $verifyDeadline) { throw "Dream Skin verification failed. See $VerifyPath" }
-      Start-Sleep -Seconds 3
+      $remainingVerifyMs = [Math]::Max(0,[Math]::Floor(($verifyDeadline-(Get-Date)).TotalMilliseconds))
+      $waitVerifyMs = [int][Math]::Min($remainingVerifyMs,$verifyDelayMs)
+      if($waitVerifyMs -gt 0){Start-Sleep -Milliseconds $waitVerifyMs}
+      if((Get-Date) -ge $verifyDeadline){throw "Dream Skin verification failed. See $VerifyPath"}
+      $verifyDelayMs = [Math]::Min(3000,$verifyDelayMs*2)
     }
     if ($null -ne $appearanceTransaction) {
       Complete-DreamSkinAppearanceTransaction `
@@ -893,13 +883,18 @@ try {
     throw $startupError
   }
 
+  if ($startupPending) {
+    $state | Add-Member -NotePropertyName renderingPending -NotePropertyValue $true -Force
+    Write-DreamSkinState -Path $StatePath -State $state
+  }
   Write-DreamSkinRecoveryIntent -StateRoot $StateRoot -State $state
   Start-DreamSkinInstanceMonitor -StateRoot $StateRoot
   if ($startupPending) { Write-Host 'Wallpaper is waiting for window visibility; rendering has not yet been verified.' }
   else { Write-Host "Codex Dream Skin is active on verified loopback port $Port." }
   if ($ResultToken) {
+    $outcome = if($startupPending){'pending'}else{'success'}
     Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken `
-      -Outcome 'success' -Category 'none' -AppearanceRecovery $appearanceRecovery
+      -Outcome $outcome -Category 'none' -AppearanceRecovery $appearanceRecovery
   }
 } catch {
   $startError = $_

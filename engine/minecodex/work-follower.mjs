@@ -1,0 +1,129 @@
+// Keeps the selected MineCodex work mounted on every live Codex page session of a watcher
+// (TASK-112). Failures here are logged and never interrupt wallpaper maintenance.
+import { readFile } from 'node:fs/promises';
+import { acceptsCodexDocument, readActiveWork, readActiveWorkStamp } from './active-work.mjs';
+import { prepareRuntimeWork } from './runtime-work-store.mjs';
+import { followRendererWorkSession } from './renderer-work-session.mjs';
+
+const RETRY_MS = 30000;
+const LOG_INTERVAL_MS = 30000;
+const DISPOSE_TIMEOUT_MS = 5000;
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).finally(() => clearTimeout(timer)),
+    new Promise(resolve => { timer = setTimeout(resolve, ms); }),
+  ]);
+}
+
+export function createWorkFollowerController({
+  stateRoot, bundlePath, contractPath,
+  follow = followRendererWorkSession, prepare = prepareRuntimeWork,
+  readSelection = readActiveWork, readStamp = readActiveWorkStamp,
+  log = message => console.error(`[dream-skin] ${message}`), now = Date.now,
+}) {
+  const followers = new Map(); // targetId -> { session, key, handle?, starting?, failedAt? }
+  let selected = null;         // work id
+  let key = null;              // id + stamp; any change rebuilds followers
+  let stampSeen;
+  let assets;                  // { bundle, contract } | null when unavailable
+  const lastLog = new Map();
+  const note = (topic, message) => {
+    const at = now();
+    if (at - (lastLog.get(topic) ?? -Infinity) < LOG_INTERVAL_MS) return;
+    lastLog.set(topic, at);
+    try { log(message); } catch { /* logging must not break the watcher */ }
+  };
+
+  async function loadAssets() {
+    if (assets !== undefined) return assets;
+    try {
+      const [bundle, contract] = await Promise.all([readFile(bundlePath, 'utf8'), readFile(contractPath, 'utf8')]);
+      assets = { bundle, contract: JSON.parse(contract) };
+    } catch (error) {
+      assets = null;
+      note('assets', `MineCodex works disabled: renderer unavailable (${error.code ?? error.message})`);
+    }
+    return assets;
+  }
+
+  async function release(targetId) {
+    const entry = followers.get(targetId);
+    followers.delete(targetId);
+    if (!entry) return;
+    const handle = entry.handle ?? await entry.starting?.catch(() => undefined);
+    if (handle) await withTimeout(handle.dispose().catch(() => {}), DISPOSE_TIMEOUT_MS);
+  }
+
+  async function refreshSelection(paused) {
+    let stamp;
+    try { stamp = await readStamp(stateRoot, selected); }
+    catch (error) { stamp = `error:${error.code ?? error.message}`; }
+    if (stamp !== stampSeen) {
+      stampSeen = stamp;
+      try { selected = (await readSelection(stateRoot))?.id ?? null; }
+      catch (error) {
+        selected = null;
+        note('selection', `MineCodex active work ignored: ${error.message}`);
+      }
+      // Re-stamp with the selected work so later saves of that work are noticed.
+      try { stampSeen = await readStamp(stateRoot, selected); } catch { /* keep the previous stamp */ }
+    }
+    const next = paused || !selected ? null : `${selected}|${stampSeen}`;
+    if (next === key) return false;
+    key = next;
+    return true;
+  }
+
+  function start(targetId, session) {
+    const entry = { session, key };
+    const workId = selected;
+    entry.starting = (async () => {
+      const loaded = await loadAssets();
+      if (!loaded) return undefined;
+      return follow(session, {
+        bundle: loaded.bundle, contract: loaded.contract,
+        prepare: () => prepare(stateRoot, workId),
+        acceptsDocument: url => { try { return acceptsCodexDocument(url); } catch { return false; } },
+        onError: error => note(`work:${targetId}`, `MineCodex work deferred for ${targetId}: ${error.message}`),
+      });
+    })().then(handle => {
+      entry.starting = undefined;
+      if (followers.get(targetId) !== entry) { void handle?.dispose().catch(() => {}); return undefined; }
+      entry.handle = handle;
+      if (!handle) entry.failedAt = now();
+      return handle;
+    }, error => {
+      entry.starting = undefined;
+      entry.failedAt = now();
+      note(`work:${targetId}`, `MineCodex work unavailable for ${targetId}: ${error.message}`);
+      return undefined;
+    });
+    followers.set(targetId, entry);
+  }
+
+  return Object.freeze({
+    // Call once per watcher loop with the live session map.
+    async sync(sessions, paused) {
+      const changed = await refreshSelection(paused);
+      for (const [targetId, entry] of [...followers]) {
+        const live = sessions.get(targetId);
+        if (changed || !live || live !== entry.session || live.closed || entry.key !== key ||
+            (entry.failedAt !== undefined && now() - entry.failedAt >= RETRY_MS)) {
+          await release(targetId);
+        }
+      }
+      if (!key || assets === null) return;
+      for (const [targetId, session] of sessions) {
+        if (!followers.has(targetId) && !session.closed) start(targetId, session);
+      }
+    },
+    async disposeAll() {
+      key = null;
+      await Promise.all([...followers.keys()].map(release));
+    },
+    get selectedWorkId() { return selected; },
+    get followerCount() { return followers.size; },
+  });
+}

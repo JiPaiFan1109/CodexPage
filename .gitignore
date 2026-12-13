@@ -17,3 +17,6 @@ engine/nested-install/
 .DS_Store
 .update-gate
 previews/
+# Small starter covers are part of the verified application catalog.
+!engine/minecodex/previews/
+!engine/minecodex/previews/*.jpg

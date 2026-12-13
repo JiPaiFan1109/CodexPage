@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 $checker=Join-Path $repo 'scripts/check-release-docs.ps1'
 if(-not (Test-Path -LiteralPath $checker)){throw 'Missing release documentation checker.'}
@@ -28,6 +28,28 @@ try{
     Expect-Failure $name '| 2026-11-03 | [9.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v9.1.0) | wrong target |'
     Expect-Failure $name 'No release table'
   }
+  # A candidate is readable before any remote tag exists. Stale local links and release mode still fail.
+  Reset-Fixture
+  Write-Fixture 'CHANGELOG.md' '## 9.2.0 — 2026-11-03 候选版'
+  foreach($name in @('README.md','README.en.md')){Write-Fixture $name '| 2026-11-03 | [9.2.0](docs/releases/v9.2.0.md) | Preview |'}
+  function Expect-PreviewFailure([string]$Case,[switch]$RequireRelease){
+    $rejected=$false
+    try{& $checker -RepositoryRoot $fixture -RequireRelease:$RequireRelease | Out-Null}catch{$rejected=$true}
+    if(-not $rejected){throw "Preview docs gate accepted $Case"}
+  }
+  Write-Fixture 'README.en.md' '| 2026-11-03 | [9.2.0](docs/releases/v9.2.0.en.md) | Preview |'
+  Expect-PreviewFailure 'missing notes'
+  New-Item -Path (Join-Path $fixture 'docs/releases') -ItemType Directory -Force | Out-Null
+  Write-Fixture 'docs/releases/v9.2.0.md' '# CodexPage 9.1.0 候选版'
+  Expect-PreviewFailure 'stale notes'
+  Write-Fixture 'docs/releases/v9.2.0.en.md' '# CodexPage 9.2.0 release candidate'
+  Write-Fixture 'docs/releases/v9.2.0.md' '# CodexPage 9.2.0 候选版'
+  & $checker -RepositoryRoot $fixture
+  Expect-PreviewFailure 'candidate on release' -RequireRelease
+  Write-Fixture 'README.en.md' '| 2026-11-03 | [9.2.0](docs/releases/v9.1.0.md) | Preview |'
+  Expect-PreviewFailure 'stale preview link'
+  Reset-Fixture
+  & $checker -RepositoryRoot $fixture -RequireRelease
   & $checker
   # The real build must reject stale docs before loading installer code or downloading Node.
   Reset-Fixture

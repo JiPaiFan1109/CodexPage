@@ -4,8 +4,10 @@ $path=Join-Path $PSScriptRoot '../engine/scripts/start-dream-skin.ps1'
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Startup script cannot be parsed'}
+$common=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1'),[ref]$tokens,[ref]$errors)
 foreach($name in @('Test-DreamSkinOverlayPendingVerificationOutput','Test-DreamSkinPendingVerificationOutput')){
-  $definition=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+  $definition=$null
+  foreach($tree in @($ast,$common)){if(-not $definition){$definition=$tree.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)}}
   Assert $definition "$name is missing"
   . ([scriptblock]::Create($definition.Extent.Text))
 }

@@ -8,4 +8,11 @@ if((Get-FileHash $SetupPath -Algorithm SHA256).Hash -ine $sum){throw 'Installer 
 $app=Join-Path (Split-Path ([IO.Path]::GetFullPath($SetupPath)) -Parent) 'app-package/CodexSkinManager.exe'
 if(-not(Test-Path $app)){throw 'Staged application launcher is missing'}
 if([Diagnostics.FileVersionInfo]::GetVersionInfo($app).FileDescription -ne 'CodexPage'){throw 'Launcher application identity is incorrect'}
-'PASS setup checksum and compiled application identity'
+$repo=Split-Path $PSScriptRoot -Parent
+$package=Split-Path $app -Parent
+$node=Join-Path $package 'engine/runtime/node/node.exe'
+$pin=Get-Content -LiteralPath (Join-Path $repo 'scripts/node-runtime.json') -Raw | ConvertFrom-Json
+if((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ine $pin.nodeSha256){throw 'Unexpected staged Node runtime.'}
+& $node (Join-Path $repo 'scripts/release-themes.mjs') verify (Join-Path $repo 'engine/minecodex') (Join-Path $package 'engine/minecodex')
+if($LASTEXITCODE -ne 0){throw 'Packaged MineCodex themes failed release validation.'}
+'PASS setup checksum, compiled application identity and bundled theme files'

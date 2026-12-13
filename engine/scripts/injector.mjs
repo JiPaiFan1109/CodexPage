@@ -44,7 +44,7 @@ const STRONG_THEME_AUDIT_MS = 30000;
 const MIN_RENDERER_VIEWPORT_WIDTH = 320;
 const MIN_RENDERER_VIEWPORT_HEIGHT = 240;
 const VISIBLE_WINDOW_STATES = new Set(["normal", "maximized", "fullscreen"]);
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1"]);
 const BROWSER_ID_PATTERN = /^[A-Za-z0-9._-]{1,200}$/;
 const OPERATION_UI_HOST_ID = "chatgpt-dream-skin-operation";
 const OPERATION_UI_REGISTRY_KEY = "__CHATGPT_DREAM_SKIN_OPERATION_UI__";
@@ -157,8 +157,10 @@ export function parseArgs(argv) {
     else if (arg === "--once") options.mode = "once";
     else if (arg === "--watch") options.mode = "watch";
     else if (arg === "--verify") options.mode = "verify";
+    else if (arg === "--probe-shell") options.mode = "probe-shell";
     else if (arg === "--remove") options.mode = "remove";
     else if (arg === "--timeout-ms") options.timeoutMs = Number(argv[++i]);
+    else if (arg === "--poll-ms") options.pollIntervalMs = Number(argv[++i]);
     else if (arg === "--browser-id") options.browserId = argv[++i];
     else if (arg === "--theme-dir") options.themeDir = path.resolve(argv[++i]);
     else if (arg === "--pause-file") options.pauseFile = path.resolve(argv[++i]);
@@ -173,8 +175,17 @@ export function parseArgs(argv) {
   if (!Number.isInteger(options.port) || options.port < 1024 || options.port > 65535) {
     throw new Error(`Invalid port: ${options.port}`);
   }
+  if (options.mode === 'verify' && options.reload) throw new Error('--reload cannot be used with --verify');
+  if (argv.includes('--probe-shell') && (options.mode !== 'probe-shell' || options.reload || options.screenshot ||
+      !options.browserId || !argv.includes('--port'))) {
+    throw new Error('--probe-shell requires an explicit port and browser ID, and cannot modify or capture the page');
+  }
   if (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 250 || options.timeoutMs > 120000) {
     throw new Error(`Invalid timeout: ${options.timeoutMs}`);
+  }
+  if (options.pollIntervalMs !== undefined &&
+      (!Number.isInteger(options.pollIntervalMs) || options.pollIntervalMs < 50 || options.pollIntervalMs > 1000)) {
+    throw new Error(`Invalid poll interval: ${options.pollIntervalMs}`);
   }
   if (options.browserId !== null && !BROWSER_ID_PATTERN.test(options.browserId)) {
     throw new Error(`Invalid browser ID: ${options.browserId}`);
@@ -225,7 +236,7 @@ function isValidCdpPageTarget(item, port) {
   }
 }
 
-class CdpSession {
+export class CdpSession {
   constructor(target, port) {
     this.target = target;
     this.ws = new WebSocket(validatedDebuggerUrl(target, port));
@@ -246,14 +257,7 @@ class CdpSession {
     });
     this.ws.addEventListener("message", (event) => this.onMessage(event));
     this.ws.addEventListener("error", () => this.close());
-    this.ws.addEventListener("close", () => {
-      this.closed = true;
-      for (const waiter of this.pending.values()) {
-        clearTimeout(waiter.timeout);
-        waiter.reject(new Error("CDP socket closed"));
-      }
-      this.pending.clear();
-    });
+    this.ws.addEventListener("close", () => this.close());
     await this.send("Runtime.enable");
     await this.send("Page.enable");
     return this;
@@ -280,13 +284,22 @@ class CdpSession {
       } else waiter.resolve(message.result);
       return;
     }
-    for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
+    for (const listener of [...(this.listeners.get(message.method) ?? [])]) listener(message.params ?? {});
   }
 
   on(method, listener) {
     const listeners = this.listeners.get(method) ?? [];
     listeners.push(listener);
     this.listeners.set(method, listeners);
+    return () => this.off(method, listener);
+  }
+
+  off(method, listener) {
+    const listeners = this.listeners.get(method);
+    if (!listeners) return;
+    const index = listeners.indexOf(listener);
+    if (index >= 0) listeners.splice(index, 1);
+    if (!listeners.length) this.listeners.delete(method);
   }
 
   send(method, params = {}) {
@@ -323,15 +336,33 @@ class CdpSession {
   }
 
   close() {
+    if (this.closed) return;
+    this.closed = true;
     for (const waiter of this.pending.values()) {
       clearTimeout(waiter.timeout);
       waiter.reject(new Error("CDP session closed"));
     }
     this.pending.clear();
-    if (!this.closed) {
-      try { this.ws.close(); } catch {}
-    }
-    this.closed = true;
+    const disconnected = this.listeners.get("Disconnected") ?? [];
+    this.listeners.clear();
+    try { this.ws.close(); } catch {}
+    for (const listener of disconnected) listener();
+  }
+}
+
+export async function reloadAndWaitForPage(session, timeoutMs = 1600) {
+  let timer;
+  let unsubscribe;
+  const loaded = new Promise(resolve => {
+    unsubscribe = session.on("Page.loadEventFired", () => resolve("event"));
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  try {
+    await session.send("Page.reload", { ignoreCache: true });
+    return await loaded;
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
   }
 }
 
@@ -714,7 +745,7 @@ async function readThemeSourceStamp(loadedTheme) {
     (cssStat ? `${cssStat.size}:${cssStat.mtimeMs}` : "none");
 }
 
-async function probeSession(session) {
+export async function probeSession(session, includeStructure = false) {
   return session.evaluate(`(() => {
     const initialRoute = new URLSearchParams(String(location.search || ''))
       .get('initialRoute') || '';
@@ -742,8 +773,50 @@ async function probeSession(session) {
     const settings = Boolean(document.querySelector(${selectorLiteral("settings-panel")})) ||
       Boolean(document.querySelector(${selectorLiteral("appearance-radio")})) ||
       Boolean(document.querySelector(${stableTestidLiteral("theme-preview")}));
+    const visible = node => !node.closest('[hidden], [aria-hidden="true"]') &&
+      (typeof node.checkVisibility !== 'function' || node.checkVisibility({ checkVisibilityCSS: true }));
+    const shell = [...document.querySelectorAll(${selectorLiteral("shell-main")})].find(visible);
+    const routeVisible = selector => Boolean(shell && (shell.matches(selector) ||
+      [...shell.querySelectorAll(selector)].some(visible)));
+    const home = routeVisible(${selectorLiteral("home-route")});
+    const chat = routeVisible(${selectorLiteral("thread-surface")});
+    const settingsVisible = [...document.querySelectorAll(${selectorLiteral("settings-panel")})].some(visible);
+    const scene = !excludedPetSurface && location.protocol === 'app:' && !settingsVisible && home !== chat
+      ? (home ? 'home' : 'chat') : null;
+    let structure;
+    if (${includeStructure === true} && scene !== null) {
+      const sidebar = document.querySelector(${selectorLiteral("left-panel")});
+      const composerSelector = ${selectorLiteral("composer-chrome")};
+      const composers = [...(scene === 'chat' ? shell : document).querySelectorAll(composerSelector)].filter(visible);
+      const composer = scene === 'chat' && composers.length !== 1 ? null : composers[0];
+      const controls = composer ? [...composer.querySelectorAll('button, [role="button"]')].filter(visible) : [];
+      const classify = control => {
+        const values = [control.getAttribute('data-testid'), control.getAttribute('aria-label'), control.getAttribute('title')];
+        if (values.some(value => /^(?:composer[-_])?stop(?:[-_]button)?$|^stop (?:generating|response|generation)$|^停止(?:生成|响应)?$/i.test(value ?? ''))) return 'stop';
+        if (values.some(value => /^(?:composer[-_])?(?:send|submit)(?:[-_]button)?$|^send message$|^发送(?:消息)?$/i.test(value ?? '')) || control.type === 'submit') return 'send';
+        return null;
+      };
+      structure = {
+        applicationHost: location.host === '-' || location.host === 'codex' ? location.host : 'unrecognized',
+        indexDocument: pathname === '/index.html',
+        routeSource: initialRoute ? 'initial-route' : 'path',
+        sidebarPresent: Boolean(sidebar),
+        sidebarThreadLinkCount: sidebar?.querySelectorAll('a[href*="/thread/"], a[href*="/threads/"], [data-thread-id]').length ?? 0,
+        composerControlCount: controls.length,
+        finalAssistantMarkerCount: scene === 'chat' ? [...shell.querySelectorAll(
+          '.thread-scroll-container [data-local-conversation-final-assistant]',
+        )].filter(visible).length : 0,
+        composerActions: controls.flatMap(control => {
+          const kind = classify(control);
+          return kind ? [{ kind, disabled: control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true',
+            hasAccessibleLabel: control.hasAttribute('aria-label') || control.hasAttribute('aria-labelledby') }] : [];
+        }),
+      };
+    }
     return {
       markers,
+      scene,
+      structure,
       excludedPetSurface,
       // A Codex application document whose interface has not rendered yet.
       appDocument: !excludedPetSurface && location.protocol === 'app:',
@@ -845,7 +918,7 @@ export async function inspectTargetWindow(session, targetId) {
   };
 }
 
-async function connectCodexTargets(port, timeoutMs, expectedBrowserId) {
+export async function connectCodexTargets(port, timeoutMs, expectedBrowserId, readOnly = false, includeStructure = false) {
   const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
@@ -856,10 +929,10 @@ async function connectCodexTargets(port, timeoutMs, expectedBrowserId) {
         let session;
         try {
           session = await connectTarget(target, port);
-          const probe = await probeSession(session);
+          const probe = await probeSession(session, includeStructure);
           if (probe?.codex) connected.push({ target, session, probe });
           else {
-            if (probe?.excludedPetSurface && !await cleanupExcludedSurface(session)) {
+            if (!readOnly && probe?.excludedPetSurface && !await cleanupExcludedSurface(session)) {
               throw new Error("Excluded Pet surface cleanup did not verify");
             }
             session.close();
@@ -1394,8 +1467,28 @@ export async function verifySession(
       result.stylePresent && result.businessClassPollution === 0 && !result.documentOverflow.x &&
       windowPass && documentPass && viewportPass && structurePass &&
       payloadPass && homePass && videoPass && (!result.image.expected || result.image.ready);
+    result.failedChecks = Object.entries({
+      installed: result.installed,
+      version: result.version === result.expectedVersion,
+      stylePresent: result.stylePresent,
+      pollution: result.businessClassPollution === 0,
+      overflowX: !result.documentOverflow.x,
+      windowPass, documentPass, viewportPass, structurePass, payloadPass, homePass, videoPass,
+      imageReady: !result.image.expected || result.image.ready,
+    }).filter(([, passed]) => !passed).map(([name]) => name);
     return result;
   })()`);
+}
+
+function classifyVerifyError(error) {
+  const message = error?.message ?? "";
+  if (error?.name === "AbortError" || message.startsWith("CDP command timed out: ") ||
+      message === "CDP WebSocket open timed out") return "timeout";
+  if (["CDP socket closed", "CDP session is closed", "CDP session closed"].includes(message)) {
+    return "target-closed";
+  }
+  if (message.startsWith("Renderer evaluation failed: ")) return "evaluate-failed";
+  return "other";
 }
 
 async function waitForVerifiedSession(
@@ -1406,17 +1499,21 @@ async function waitForVerifiedSession(
   expectedRevision = null,
   expectedVideo = false,
   returnOnHidden = false,
+  pollIntervalMs = 500,
 ) {
-  const deadline = Date.now() + timeoutMs;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  let verifySamples = 0;
   let lastResult;
   let lastError;
-  while (Date.now() < deadline) {
+  while (true) {
+    verifySamples += 1;
     try {
       lastResult = await verifySession(
         session, targetId, expectedThemeId, expectedRevision, expectedVideo,
       );
       lastError = null;
-      if (lastResult.pass) return lastResult;
+      if (lastResult.pass) break;
       // Verification cannot make a hidden window visible. Return a failed
       // probe promptly so startup can activate it (or retain a pending plain
       // open). One-shot application still waits for actual visible playback.
@@ -1427,15 +1524,23 @@ async function waitForVerifiedSession(
           expectedRevision && lastResult.revision === expectedRevision &&
           lastResult.businessClassPollution === 0 &&
           lastResult.readiness?.structurePass === true && lastResult.readiness?.viewportPass === true) {
-        return lastResult;
+        break;
       }
     } catch (error) {
       lastError = error;
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    // Sample again after the final wait, even if the timer reaches the deadline.
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remainingMs)));
   }
   if (!lastResult && lastError) throw lastError;
-  return lastResult;
+  return {
+    ...lastResult,
+    verifySamples,
+    verifyElapsedMs: Date.now() - startedAt,
+    ...(lastError ? { lastSampleErrorKind: classifyVerifyError(lastError) } : {}),
+  };
 }
 
 async function capture(session, outputPath) {
@@ -1449,7 +1554,7 @@ async function capture(session, outputPath) {
 }
 
 async function runOneShot(options) {
-  const connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId);
+  const connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId, options.mode === 'verify');
   const operationToken = shouldShowOperationUi(options)
     ? nextOperationToken()
     : null;
@@ -1492,8 +1597,7 @@ async function runOneShot(options) {
           // Ready images do not need an unconditional pre-verification delay.
         }
         if (options.reload) {
-          await session.send("Page.reload", { ignoreCache: true });
-          await new Promise((resolve) => setTimeout(resolve, 1600));
+          await reloadAndWaitForPage(session);
           if (options.mode !== "remove") {
             if (operationToken) {
               await presentOperationUi(
@@ -1523,6 +1627,7 @@ async function runOneShot(options) {
               loadedPayload?.revision ?? null,
               Boolean(loadedPayload?.video),
               options.mode === 'verify',
+              options.mode === 'verify' ? options.pollIntervalMs : undefined,
             )
             : await verifySession(session, target.id);
         results.push({ targetId: target.id, markers: probe.markers, result: verified });
@@ -1553,7 +1658,10 @@ async function runOneShot(options) {
             options.mode === "remove" ? "暂停失败，请重试" : "应用失败，请重试",
           );
         }
-        results.push({ targetId: target.id, markers: probe?.markers, error: error.message });
+        results.push({
+          targetId: target.id, markers: probe?.markers, error: error.message,
+          errorKind: classifyVerifyError(error),
+        });
       } finally {
         session.close();
       }
@@ -1594,10 +1702,29 @@ export async function externalSourceUnavailable(themeDir) {
 }
 
 const UNHEALTHY_RECHECK_MS = 1500;
+const UNHEALTHY_RECONNECT_MS = 60000;
 const NEW_TARGET_WINDOW_MS = 90000;
 const PENDING_SHELL_RETRY_MS = 1500;
 const PENDING_SHELL_WAIT_MS = 20000;
-const UNHEALTHY_RECONNECT_MS = 60000;
+
+// MineCodex works follow the standard <StateRoot>/active-theme layout only (TASK-112).
+// Loaded lazily so packages without engine/minecodex keep the wallpaper watcher working.
+async function createWatchWorks(themeDir) {
+  try {
+    const { stateRootForThemeDir } = await import("../minecodex/active-work.mjs");
+    const stateRoot = stateRootForThemeDir(themeDir);
+    if (!stateRoot) return null;
+    const { createWorkFollowerController } = await import("../minecodex/work-follower.mjs");
+    return createWorkFollowerController({
+      stateRoot,
+      bundlePath: path.join(root, "minecodex", "renderer-bundle.js"),
+      contractPath: path.join(root, "assets", "selectors.json"),
+    });
+  } catch (error) {
+    console.error(`[dream-skin] MineCodex works unavailable: ${error.message}`);
+    return null;
+  }
+}
 
 async function runWatch(options) {
   const identityAnchor = await connectBrowserIdentityAnchor(options.port, options.browserId, options.timeoutMs);
@@ -1616,6 +1743,7 @@ async function runWatch(options) {
   let loadedPayload = null;
   const videoConfig = options.videoState && !await externalSourceUnavailable(options.themeDir) ? await loadVideoReadiness(options.videoState) : null;
   let paused = false;
+  const works = await createWatchWorks(options.themeDir);
   const stop = () => { stopping = true; };
   // Codex can take from a few seconds to almost a minute to render its main
   // screen after it starts. While a target is new, retry it quickly instead of
@@ -1880,9 +2008,14 @@ async function runWatch(options) {
           rejectTarget(target, 2500, error, targetIsNew(target) ? 10000 : 30000);
         }
       }
+      if (works) {
+        try { await works.sync(sessions, paused); }
+        catch (error) { console.error(`[dream-skin] MineCodex work sync failed: ${error.message}`); }
+      }
       await new Promise((resolve) => setTimeout(resolve, 1200));
     }
   } finally {
+    await works?.disposeAll().catch(() => {});
     identityAnchor.close();
     for (const [id, session] of sessions) {
       await removeEarlyPayload(session, earlyScripts.get(id));
@@ -1971,6 +2104,14 @@ if (path.resolve(process.argv[1] || "") === path.resolve(scriptPath)) {
       artMetadata: loaded.theme.artMetadata ?? null,
       safeCssStatus: loaded.safeCssStatus,
     }));
+  } else if (options.mode === "probe-shell") {
+    const connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId, true, true);
+    try {
+      console.log(JSON.stringify({ mode: options.mode, targets: connected.map(({ target, probe }) =>
+        ({ targetId: target.id, markers: probe.markers, scene: probe.scene, structure: probe.structure })) }, null, 2));
+    } finally {
+      for (const { session } of connected) session.close();
+    }
   } else if (options.mode === "watch") await runWatch(options);
   else await runOneShot(options);
 }

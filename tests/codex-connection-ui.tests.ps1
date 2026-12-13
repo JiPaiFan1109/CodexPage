@@ -7,7 +7,7 @@ $window=New-DynamicSkinManagerWindow
 try{
   $controls=@{}
   foreach($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../scripts/skin-manager.xaml')),'x:Name="([^"]+)"')){$controls[$match.Groups[1].Value]=$window.FindName($match.Groups[1].Value)}
-  $script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;PrepareOnly=$false;Connection=[pscustomobject]@{Available=$true;Connected=$false;Version='26.1013.4894.0';Message='已安装 Codex 26.1013.4894.0，尚未建立壁纸连接。'}}
+  $script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;PrepareOnly=$false;Connection=[pscustomobject]@{Available=$true;Connected=$false;Reason='';Version='26.1013.4894.0';Message='已安装 Codex 26.1013.4894.0，尚未建立壁纸连接。'}}
   Update-DynamicManagerConnectionBadge
   Assert ($controls.ConnectionLabel.Text -eq '已找到Codex') 'Known Store install is still labelled missing'
   Show-DynamicManagerConfirmation -Title 'Codex 连接未完成' -Message '未能建立 Codex 换肤连接，请保存工作并关闭 Codex，再点击图标重试。仍失败时，请提供日志供排查。' -Action {} -AcceptText '知道了' -NoticeOnly
@@ -15,11 +15,16 @@ try{
   Complete-DynamicManagerConfirmation $true
   if($CaptureDirectory){[void][IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($CaptureDirectory))}
   foreach($size in @(@(1440,840),@(900,525))){
-    foreach($state in @('missing','locate','disconnected','loading','failure','connected')){
+    foreach($state in @('missing','locate','disconnected','loading','failure','connected','waiting-visible','rendering-unverified')){
       $controls.ConfirmationOverlay.Visibility='Collapsed'
       $script:SkinManager.Connection.Available=$state -notin @('missing','locate')
-      $script:SkinManager.Connection.Connected=$state -eq 'connected'
+      $script:SkinManager.Connection.Connected=$state -in @('connected','waiting-visible','rendering-unverified')
+      $script:SkinManager.Connection.Reason=$state
       Set-DynamicConnectionChecking $false
+      if($state -eq 'waiting-visible'){
+        Assert ($controls.ConnectionLabel.Text -eq '已连接 Codex' -and $controls.ConnectionDetail.Text -eq '等待窗口显示') 'Pending connection needs distinct copy'
+        Assert ($controls.ConnectionBadgeText.Text -ne [string][char]0x2713) 'Pending must not show success tick'
+      }
       if($state -eq 'locate'){Show-DynamicCodexLocateDialog}
       if($state -eq 'loading'){$script:SkinManager.PendingOperation='Open';Set-DynamicConnectionChecking $true}
       if($state -eq 'failure'){Show-DynamicManagerConfirmation -Title 'Codex 连接未完成' -Message '未能建立 Codex 换肤连接，请保存工作并关闭 Codex，再点击图标重试。仍失败时，请提供日志供排查。' -Action {} -AcceptText '知道了' -NoticeOnly}

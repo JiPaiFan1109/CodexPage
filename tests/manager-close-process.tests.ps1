@@ -16,7 +16,7 @@ if($Child){
     $body=if($Scenario -eq 'NativeRead'){'[Threading.Thread]::Sleep(60000)'}else{'Start-Sleep -Seconds 3600'}
     $null=$worker.AddScript($body);$async=$worker.BeginInvoke()
     if($Scenario -eq 'UpdateCheck'){$ui.UpdateWorker=$worker;$ui.UpdateRunspace=$space;$ui.UpdateAsync=$async;$ui.UpdateCancellation=@{Cancel=$false;Request=$null}}
-    else{$ui.Busy=$true;$ui.PendingOperation='LibraryLoad';$ui.Worker=$worker;$ui.Runspace=$space;$ui.Async=$async}
+    else{$ui.Busy=$true;$ui.PendingOperation=if($Scenario -eq 'ConnectionProbe'){'ConnectionProbe'}else{'LibraryLoad'};$ui.Worker=$worker;$ui.Runspace=$space;$ui.Async=$async}
     $marker=Join-Path $StateDirectory 'close-requested'
     $timer=[Windows.Threading.DispatcherTimer]::new();$timer.Interval=[timespan]::FromMilliseconds(200)
     $timer.Add_Tick({$timer.Stop();[IO.File]::WriteAllText($marker,'close');$ui.Window.Close()}.GetNewClosure());$timer.Start()
@@ -26,7 +26,7 @@ if($Child){
 }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('manager-close-process-'+[guid]::NewGuid().ToString('N'))
 try{
-  foreach($scenario in @('Read','UpdateCheck','NativeRead')){
+  foreach($scenario in @('Read','UpdateCheck','NativeRead','ConnectionProbe')){
     $state=Join-Path $root $scenario;[IO.Directory]::CreateDirectory($state)|Out-Null
     $info=[Diagnostics.ProcessStartInfo]::new()
     $info.FileName=Join-Path $PSHOME 'powershell.exe';$info.UseShellExecute=$false;$info.CreateNoWindow=$true

@@ -193,6 +193,7 @@
   };
 
   const partNodes = new Set();
+  let messageNodes = new WeakSet();
   const queryAll = (selector) => {
     if (!selector) return [];
     try { return [...document.querySelectorAll(selector)]; } catch { return []; }
@@ -288,7 +289,9 @@
     addPart(desired, "main", [...selectorNodes("shell-main"), ...fallbackMainNodes()]);
     addPart(desired, "project-list", selectorNodes("project-selector"));
     addPart(desired, "thread", selectorNodes("thread-surface"));
-    addPart(desired, "message", resolvedMessageNodes());
+    const messages = resolvedMessageNodes();
+    messageNodes = new WeakSet(messages);
+    addPart(desired, "message", messages);
     const composerNodes = [...selectorNodes("composer-chrome"), ...fallbackComposerNodes()];
     addPart(desired, "composer", composerNodes);
     addPart(desired, "composer-toolbar", [
@@ -370,9 +373,7 @@
         !/^\/[a-f0-9]{64}\/video\.mp4$/.test(parsed.pathname) || parsed.search || parsed.hash) {
         return null;
       }
-      const mediaUrl = parsed.href;
-      parsed.pathname = parsed.pathname.replace(/\/video\.mp4$/, "/player.html");
-      return { mediaUrl, playerUrl: parsed.href, origin: parsed.origin };
+      return { mediaUrl: parsed.href, origin: parsed.origin };
     } catch {
       return null;
     }
@@ -414,7 +415,6 @@
       if (document.hidden) videoFrame.pause();
       else videoFrame.play().catch(() => setVideoState("error"));
     };
-    document.addEventListener("visibilitychange", videoVisibilityHandler);
     const state = window[STATE_KEY];
     if (state?.installToken === installToken) {
       state.videoFrame = videoFrame;
@@ -514,15 +514,14 @@
       document.removeEventListener("DOMContentLoaded", bodyReadyHandler);
     }
     if (state?.timer) clearInterval(state.timer);
-    if (state?.scheduler?.timeout) clearTimeout(state.scheduler.timeout);
+    if (rootTimeout !== null) clearTimeout(rootTimeout);
+    cancelPartScan();
+    document.removeEventListener?.("visibilitychange", onVisible);
     if (state?.mediaHandler && state?.mediaQuery) {
       try { state.mediaQuery.removeEventListener("change", state.mediaHandler); } catch {}
     }
     if (state?.navigationHandler && state?.navigation) {
       try { state.navigation.removeEventListener("navigate", state.navigationHandler); } catch {}
-    }
-    if (state?.videoVisibilityHandler) {
-      try { document.removeEventListener("visibilitychange", state.videoVisibilityHandler); } catch {}
     }
     if (state?.videoMessageHandler) {
       try { window.removeEventListener("message", state.videoMessageHandler); } catch {}
@@ -558,43 +557,77 @@
     return true;
   };
 
-  const scheduler = { timeout: null, root: false, scope: false, parts: false };
-  const flushScheduledEnsure = () => {
-    if (scheduler.timeout) clearTimeout(scheduler.timeout);
-    scheduler.timeout = null;
-    const pending = { root: scheduler.root, scope: scheduler.scope, parts: scheduler.parts };
-    scheduler.root = false;
-    scheduler.scope = false;
-    scheduler.parts = false;
-    ensure(pending);
+  let rootTimeout = null;
+  let partScan = null;
+  const useIdle = typeof window.requestIdleCallback === "function" && typeof window.cancelIdleCallback === "function";
+  const scheduleRoot = () => {
+    if (rootTimeout !== null) return;
+    rootTimeout = setTimeout(() => {
+      rootTimeout = null;
+      ensure({ root: true });
+    }, 64);
   };
-  const scheduleEnsure = ({ root = false, scope = false, parts = false } = {}, delay = 64) => {
-    scheduler.root ||= root;
-    scheduler.scope ||= scope;
-    scheduler.parts ||= parts;
-    if (scheduler.timeout) return;
-    scheduler.timeout = setTimeout(flushScheduledEnsure, delay);
+  const cancelPartScan = () => {
+    if (partScan === null) return;
+    if (useIdle) window.cancelIdleCallback(partScan);
+    else clearTimeout(partScan);
+    partScan = null;
+  };
+  const scheduleParts = (delay = 80) => {
+    if (partScan !== null) return;
+    const scan = () => {
+      partScan = null;
+      if (!document.hidden) ensure({ root: false, scope: true, parts: true });
+    };
+    partScan = useIdle ? window.requestIdleCallback(scan, { timeout: 250 }) : setTimeout(scan, delay);
+  };
+  const mutationSelector = SELECTOR_CONTRACT.selectors.map(({ selector }) => selector).concat([
+    '[data-ds-part]', '[data-testid="theme-preview"]', 'main', 'aside', 'nav[aria-label]', '[aria-modal="true"]',
+    'textarea', '[contenteditable="true"]', '[role="textbox"]',
+    '[data-testid*="composer" i]', '[data-testid*="prompt" i]', '[class*="composer" i]', '[class*="prompt" i]',
+    '[data-composer-footer-responsive]', '[class*="_footer_"]',
+  ]).join(', ');
+  let canFilterParts = true;
+  try { document.documentElement.matches(mutationSelector); } catch { canFilterParts = false; }
+  const isMessageContent = (target) => {
+    for (let node = target; node && node !== document.body; node = node.parentElement) {
+      if (messageNodes.has(node)) return true;
+    }
+    return false;
+  };
+  const touchesPart = (nodes) => Array.from(nodes).some(node =>
+    node.nodeType === 1 && (node.matches(mutationSelector) || node.querySelector(mutationSelector)));
+  const onVisible = () => {
+    if (window[DISABLED_KEY]) return;
+    videoVisibilityHandler?.();
+    if (document.hidden) return;
+    cancelPartScan();
+    ensure({ root: true, scope: true, parts: true });
   };
   if (typeof MutationObserver === "function") {
-    rootObserver = new MutationObserver(() => scheduleEnsure({ root: true }));
+    rootObserver = new MutationObserver(scheduleRoot);
     // SPA route changes are observable as DOM mutations even when Chromium's
     // Navigation API emits no event. Keep verification scope and public parts
     // derived from the same post-mutation tree.
-    partObserver = new MutationObserver(() => scheduleEnsure({ scope: true, parts: true }, 80));
+    partObserver = new MutationObserver(records => {
+      if (document.hidden) return;
+      if (!canFilterParts || records.some(record => !isMessageContent(record.target) || touchesPart(record.addedNodes) ||
+          touchesPart(record.removedNodes))) scheduleParts();
+    });
   }
 
   let mediaQuery = null;
   let mediaHandler = null;
   try {
     mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    mediaHandler = () => scheduleEnsure({ root: true });
+    mediaHandler = scheduleRoot;
   } catch {}
 
   const navigationApi = window.navigation && typeof window.navigation.addEventListener === "function"
     ? window.navigation : null;
   const navigationHandler = navigationApi ? () => {
     metrics.navigationEvents += 1;
-    scheduleEnsure({ scope: true, parts: true }, 180);
+    scheduleParts(180);
   } : null;
 
   window[STATE_KEY] = {
@@ -603,7 +636,6 @@
     rootObserver,
     partObserver,
     timer: null,
-    scheduler,
     mediaQuery,
     mediaHandler,
     navigation: navigationApi,
@@ -655,17 +687,19 @@
     bodyReadyHandler = () => {
       if (!window[DISABLED_KEY]) {
         observeBody();
-        scheduleEnsure({ scope: true, parts: true }, 0);
+        scheduleParts(0);
       }
     };
     document.addEventListener("DOMContentLoaded", bodyReadyHandler, { once: true });
   }
   const timer = setInterval(() => {
+    if (document.hidden) return;
     metrics.safetyPasses += 1;
     ensure({ root: true });
     recoverPlayback();
   }, 5000);
   window[STATE_KEY].timer = timer;
+  document.addEventListener?.("visibilitychange", onVisible);
   if (mediaHandler && mediaQuery && typeof mediaQuery.addEventListener === "function") {
     mediaQuery.addEventListener("change", mediaHandler);
   }

@@ -6,7 +6,7 @@ $fixture=Join-Path ([IO.Path]::GetTempPath()) ('message-ui-'+[guid]::NewGuid().T
 $window=New-DynamicSkinManagerWindow -StateRoot $fixture
 try{
   $controls=@{};foreach($m in [regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../scripts/skin-manager.xaml')),'x:Name="([^"]+)"')){$controls[$m.Groups[1].Value]=$window.FindName($m.Groups[1].Value)}
-  $script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;StateRoot=$fixture;Connection=@{Available=$true;Connected=$false}}
+  $script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;StateRoot=$fixture;Connection=@{Available=$true;Connected=$true;Reason='waiting-visible'}}
   $script:retry=0
   function Start-DynamicCodexConnectionWork {$script:retry++}
   Show-DynamicManagerFailure ([Exception]::new('应用失败：renderer-verification-failed')) Open
@@ -15,6 +15,10 @@ try{
   Assert ($controls.ProblemExpander.Visibility -eq 'Visible' -and -not $controls.ProblemExpander.IsExpanded) 'Details should be available but collapsed'
   Complete-DynamicManagerConfirmation $true;Complete-DynamicManagerConfirmation $true
   Assert ($script:retry -eq 1) 'Double submission ran retry twice'
+  Show-DynamicConnectionWaiting
+  Assert ($controls.ConfirmationTitle.Text -eq '请先显示 Codex 窗口' -and $controls.ConfirmAcceptButton.Content -eq '重新检查') 'Hidden window lacks actionable waiting state'
+  Assert ($controls.ProblemExpander.Visibility -eq 'Collapsed') 'Previous diagnostic leaked into waiting prompt'
+  Complete-DynamicManagerConfirmation $false
   Show-DynamicManagerFailure ([Exception]::new('unknown secret')) Delete
   Assert ($controls.ConfirmAcceptButton.Content -eq '关闭' -and $controls.ConfirmCancelButton.Visibility -eq 'Collapsed') 'Unsafe delete retry was offered'
   Show-DynamicManagerToast '失败提示' Error
@@ -31,5 +35,5 @@ try{
       $stream=[IO.File]::Create((Join-Path $PreviewDirectory ('message-'+$size[0]+'.png')));try{$encoder.Save($stream)}finally{$stream.Dispose()}
     }
   }
-  'PASS error recovery controls, diagnostic disclosure, cancellation and duplicate-click safety'
+  'PASS error recovery controls, waiting state, diagnostic disclosure, cancellation and duplicate-click safety'
 }finally{if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()};$script:SkinManager=$null;$window.Close();if(-not [IO.Path]::GetFullPath($fixture).StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe cleanup'};if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}}

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { createHash } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { installVideoBlob } from '../engine/scripts/video-blob.mjs';
+import { persistVideoCache } from '../engine/scripts/video-cache.mjs';
 
 let fixtureIndex = 0;
 function fixture(bytes = Buffer.alloc(700000, 9)) {
@@ -49,6 +50,33 @@ test('rejects SHA mismatch without attaching media', async t => {
   mockFetch(t, bytes); const f = sessionFixture();
   await assert.rejects(installVideoBlob(f.session, config), /SHA|hash/i);
   assert.equal(f.blobs.length, 0); assert.equal(f.state.videoUpload, undefined);
+});
+
+test('matching cache metadata cannot bypass verification and falls back to verified download', async t => {
+  const { bytes, config } = fixture();
+  const calls = mockFetch(t, bytes);
+  const f = sessionFixture();
+  let entry;
+  let cacheDigests = 0;
+  const store = {
+    async match() { return entry?.clone(); },
+    async put(_key, response) { entry = response; },
+    async delete() { entry = undefined; },
+  };
+  Object.assign(f.context, {
+    Response, setTimeout, clearTimeout,
+    caches: { async open() { return store; } },
+    crypto: { subtle: { digest(...args) { cacheDigests++; return webcrypto.subtle.digest(...args); } } },
+  });
+  const corruptBytes = Buffer.from(bytes);
+  corruptBytes[0] ^= 1;
+  f.context.corruptBlob = new Blob([corruptBytes]);
+  await f.session.evaluate(`(${persistVideoCache.toString()})(corruptBlob, ${JSON.stringify(config)})`);
+  await installVideoBlob(f.session, config);
+  assert.equal(cacheDigests, 1);
+  assert.equal(calls(), 1);
+  assert.equal(f.blobs.length, 1);
+  assert.deepEqual(Buffer.from(await f.blobs[0].arrayBuffer()), bytes);
 });
 
 test('Steam reference playback never opens the persistent video cache', async t => {

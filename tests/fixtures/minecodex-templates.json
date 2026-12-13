@@ -1,0 +1,2020 @@
+[
+  {
+    "v": 1,
+    "meta": {
+      "name": "雾港夜航",
+      "author": "",
+      "desc": "雨夜港口，灯晕随你思考时变亮",
+      "tags": [
+        "夜景",
+        "雨",
+        "安静"
+      ],
+      "license": "remix",
+      "nick": "你",
+      "remixOf": null
+    },
+    "theme": {
+      "ink": "dark",
+      "accent": "#7fb2ff",
+      "panel": "#0d1830",
+      "panelA": 0.46,
+      "sideA": 0.3,
+      "blur": 20,
+      "radius": 14,
+      "font": "sans",
+      "bubble": "glass",
+      "input": "glow",
+      "hideGreeting": true
+    },
+    "launch": {
+      "duration": 4.5,
+      "skip": true,
+      "when": "always"
+    },
+    "layers": [
+      {
+        "id": "1",
+        "type": "gradient",
+        "name": "夜空",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "night",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "linear",
+          "c1": "#060d1f",
+          "c2": "#12305c",
+          "c3": "#3a2a5e",
+          "angle": 170,
+          "flow": 0.35
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "flow",
+          "speed": 0.6,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "2",
+        "type": "gradient",
+        "name": "晨雾",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "day",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "linear",
+          "c1": "#7fa8d8",
+          "c2": "#c9dbef",
+          "c3": "#efdccb",
+          "angle": 175,
+          "flow": 0.3
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "flow",
+          "speed": 0.5,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "3",
+        "type": "shape",
+        "name": "港口灯晕",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 52,
+        "y": -18,
+        "w": 62,
+        "h": 80,
+        "opacity": 0.6,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "blob",
+          "color": "@accent",
+          "color2": "#1b4f86",
+          "blur": 38,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "breathe",
+          "speed": 0.5,
+          "parallax": 0.35
+        },
+        "react": {
+          "thinking": "glow",
+          "done": "bounce",
+          "error": "none"
+        },
+        "kf": {
+          "x": [
+            {
+              "t": 0,
+              "v": 52
+            },
+            {
+              "t": 4,
+              "v": 44
+            },
+            {
+              "t": 8,
+              "v": 52
+            }
+          ]
+        }
+      },
+      {
+        "id": "4",
+        "type": "shape",
+        "name": "远山",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": -5,
+        "y": 46,
+        "w": 110,
+        "h": 30,
+        "opacity": 0.9,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "hills",
+          "color": "#0e2244",
+          "color2": "#173564",
+          "blur": 30,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0.2
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "5",
+        "type": "shape",
+        "name": "海面",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": -5,
+        "y": 64,
+        "w": 110,
+        "h": 40,
+        "opacity": 0.92,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "wave",
+          "color": "#123c6e",
+          "color2": "#081b38",
+          "blur": 30,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "drift",
+          "speed": 0.4,
+          "parallax": 0.12
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "6",
+        "type": "particles",
+        "name": "细雨",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 0.55,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "rain",
+          "count": 140,
+          "speed": 1,
+          "size": 1,
+          "wind": 0.25,
+          "color": "#a9c8ff"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "speed",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "7",
+        "type": "shape",
+        "name": "月牙",
+        "visible": true,
+        "locked": false,
+        "region": "front",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "night",
+        "x": 88,
+        "y": 12,
+        "w": 7,
+        "h": 11,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "moon",
+          "color": "#ffe7ad",
+          "color2": "#1b4f86",
+          "blur": 0,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "float",
+          "speed": 0.6,
+          "parallax": 0.9
+        },
+        "react": {
+          "thinking": "glow",
+          "done": "bounce",
+          "error": "shake"
+        }
+      },
+      {
+        "id": "8",
+        "type": "text",
+        "name": "欢迎语",
+        "visible": true,
+        "locked": false,
+        "region": "main",
+        "scenes": [
+          "home"
+        ],
+        "time": "all",
+        "x": 7,
+        "y": 20,
+        "w": 86,
+        "h": 26,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "text": "{问候}，{称呼}\n今晚想造点什么",
+          "font": "serif",
+          "size": 36,
+          "weight": 600,
+          "color": "#eaf2ff",
+          "spacing": 3,
+          "glow": 0.5,
+          "align": "left",
+          "typing": false
+        },
+        "motion": {
+          "enter": "rise",
+          "ed": 1.1,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "9",
+        "type": "clock",
+        "name": "时钟",
+        "visible": true,
+        "locked": false,
+        "region": "main",
+        "scenes": [
+          "home"
+        ],
+        "time": "all",
+        "x": 66,
+        "y": 3,
+        "w": 30,
+        "h": 12,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "style": "digital",
+          "color": "#cfe0ff",
+          "size": 20,
+          "font": "mono",
+          "date": true
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "pulse",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "a",
+        "type": "effect",
+        "name": "暗角",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "vignette",
+          "amount": 0.6,
+          "color": "#000814"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "b",
+        "type": "effect",
+        "name": "胶片颗粒",
+        "visible": true,
+        "locked": false,
+        "region": "front",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "grain",
+          "amount": 0.12,
+          "color": "#000000"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "c",
+        "type": "gradient",
+        "name": "启动底色",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4.5,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "radial",
+          "c1": "#16305c",
+          "c2": "#070d1d",
+          "c3": "#000000",
+          "angle": 0,
+          "flow": 0
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.6,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "d",
+        "type": "particles",
+        "name": "星尘",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4.5,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "star",
+          "count": 110,
+          "speed": 0.6,
+          "size": 1.1,
+          "wind": 0,
+          "color": "#cfe0ff"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 1,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "e",
+        "type": "shape",
+        "name": "光环",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 35,
+        "y": 23,
+        "w": 30,
+        "h": 48,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0.3,
+        "end": 3.6,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "ring",
+          "color": "@accent",
+          "color2": "#1b4f86",
+          "blur": 0,
+          "thick": 1.5
+        },
+        "motion": {
+          "enter": "zoom",
+          "ed": 1.2,
+          "delay": 0,
+          "loop": "spin",
+          "speed": 0.3,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        },
+        "kf": {
+          "scale": [
+            {
+              "t": 0.3,
+              "v": 0.6
+            },
+            {
+              "t": 1.6,
+              "v": 1
+            },
+            {
+              "t": 3.6,
+              "v": 1.3
+            }
+          ],
+          "opacity": [
+            {
+              "t": 2.6,
+              "v": 1
+            },
+            {
+              "t": 3.6,
+              "v": 0
+            }
+          ]
+        }
+      },
+      {
+        "id": "f",
+        "type": "text",
+        "name": "片名",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 10,
+        "y": 38,
+        "w": 80,
+        "h": 16,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0.9,
+        "end": 3.9,
+        "kfEase": "smooth",
+        "props": {
+          "text": "雾 港 夜 航",
+          "font": "serif",
+          "size": 52,
+          "weight": 600,
+          "color": "#f1f6ff",
+          "spacing": 14,
+          "glow": 0.8,
+          "align": "center",
+          "typing": false
+        },
+        "motion": {
+          "enter": "blur",
+          "ed": 1.2,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        },
+        "kf": {
+          "scale": [
+            {
+              "t": 0.9,
+              "v": 0.94
+            },
+            {
+              "t": 3.9,
+              "v": 1.05
+            }
+          ]
+        }
+      },
+      {
+        "id": "g",
+        "type": "text",
+        "name": "副标题",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 10,
+        "y": 56,
+        "w": 80,
+        "h": 8,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 1.6,
+        "end": 3.9,
+        "kfEase": "smooth",
+        "props": {
+          "text": "a MineCodex work",
+          "font": "mono",
+          "size": 15,
+          "weight": 400,
+          "color": "#9fbbe8",
+          "spacing": 6,
+          "glow": 0,
+          "align": "center",
+          "typing": true
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.6,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      }
+    ],
+    "params": [
+      {
+        "key": "theme.accent",
+        "label": "主题色"
+      },
+      {
+        "key": "meta.nick",
+        "label": "你的称呼"
+      },
+      {
+        "key": "layers.#6.props.count",
+        "label": "雨量"
+      }
+    ],
+    "assets": [],
+    "palette": [],
+    "loopLen": 8
+  },
+  {
+    "v": 1,
+    "meta": {
+      "name": "樱庭午后",
+      "author": "",
+      "desc": "白天落樱，夜里换成萤火",
+      "tags": [
+        "樱花",
+        "明亮",
+        "日夜不同"
+      ],
+      "license": "remix",
+      "nick": "你",
+      "remixOf": null
+    },
+    "theme": {
+      "ink": "light",
+      "accent": "#e0608f",
+      "panel": "#ffffff",
+      "panelA": 0.62,
+      "sideA": 0.5,
+      "blur": 16,
+      "radius": 18,
+      "font": "round",
+      "bubble": "soft",
+      "input": "card",
+      "hideGreeting": true
+    },
+    "launch": {
+      "duration": 4,
+      "skip": true,
+      "when": "always"
+    },
+    "layers": [
+      {
+        "id": "h",
+        "type": "gradient",
+        "name": "午后天空",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "day",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "linear",
+          "c1": "#ffe3ec",
+          "c2": "#fdf1f5",
+          "c3": "#e9e4ff",
+          "angle": 160,
+          "flow": 0.3
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "flow",
+          "speed": 0.4,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "i",
+        "type": "gradient",
+        "name": "夜庭",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "night",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "radial",
+          "c1": "#3d2a55",
+          "c2": "#1d1733",
+          "c3": "#0d0b1a",
+          "angle": 0,
+          "flow": 0
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "j",
+        "type": "shape",
+        "name": "暖光",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": -15,
+        "y": -25,
+        "w": 60,
+        "h": 80,
+        "opacity": 0.7,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "blob",
+          "color": "#ffb3c9",
+          "color2": "#1b4f86",
+          "blur": 40,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "breathe",
+          "speed": 0.4,
+          "parallax": 0.3
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "k",
+        "type": "shape",
+        "name": "光束",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "day",
+        "x": 30,
+        "y": -10,
+        "w": 70,
+        "h": 120,
+        "opacity": 0.35,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "beam",
+          "color": "#fff4d6",
+          "color2": "#1b4f86",
+          "blur": 30,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "pulse",
+          "speed": 0.4,
+          "parallax": 0.15
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "l",
+        "type": "shape",
+        "name": "樱枝",
+        "visible": true,
+        "locked": false,
+        "region": "front",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 72,
+        "y": -4,
+        "w": 30,
+        "h": 34,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "branch",
+          "color": "#7a4a3a",
+          "color2": "@pk",
+          "blur": 30,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "sway",
+          "speed": 0.35,
+          "parallax": 0.7
+        },
+        "react": {
+          "thinking": "none",
+          "done": "bounce",
+          "error": "none"
+        }
+      },
+      {
+        "id": "m",
+        "type": "particles",
+        "name": "落樱",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "day",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "petal",
+          "count": 46,
+          "speed": 0.8,
+          "size": 1.2,
+          "wind": 0.4,
+          "color": "@pk"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "speed",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "n",
+        "type": "particles",
+        "name": "萤火",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "night",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "firefly",
+          "count": 36,
+          "speed": 0.6,
+          "size": 1,
+          "wind": 0,
+          "color": "#ffe58a"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "speed",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "o",
+        "type": "text",
+        "name": "欢迎语",
+        "visible": true,
+        "locked": false,
+        "region": "main",
+        "scenes": [
+          "home"
+        ],
+        "time": "all",
+        "x": 8,
+        "y": 22,
+        "w": 84,
+        "h": 22,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "text": "{问候}呀 {称呼}\n今天也慢慢来",
+          "font": "kai",
+          "size": 38,
+          "weight": 500,
+          "color": "#8a3f5c",
+          "spacing": 2,
+          "glow": 0,
+          "align": "center",
+          "typing": false
+        },
+        "motion": {
+          "enter": "rise",
+          "ed": 1,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "p",
+        "type": "sprite",
+        "name": "团子",
+        "visible": true,
+        "locked": false,
+        "region": "main",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 85,
+        "y": 63,
+        "w": 9,
+        "h": 15,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "asset": "aslime",
+          "cols": 8,
+          "rows": 9,
+          "frames": 6,
+          "fps": 7,
+          "rowIdle": 0,
+          "rowThinking": 7,
+          "rowDone": 3,
+          "rowError": 5,
+          "face": true,
+          "pixel": false
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0.15
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "q",
+        "type": "effect",
+        "name": "柔光",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "leak",
+          "amount": 0.35,
+          "color": "#ffd1dc"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "r",
+        "type": "gradient",
+        "name": "启动底色",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "linear",
+          "c1": "#fff0f5",
+          "c2": "#ffe1ec",
+          "c3": "#f3e8ff",
+          "angle": 180,
+          "flow": 0
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "s",
+        "type": "particles",
+        "name": "花雨",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "petal",
+          "count": 80,
+          "speed": 1.4,
+          "size": 1.4,
+          "wind": 0.6,
+          "color": "@pk"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "t",
+        "type": "text",
+        "name": "片名",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 10,
+        "y": 40,
+        "w": 80,
+        "h": 16,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0.6,
+        "end": 3.6,
+        "kfEase": "smooth",
+        "props": {
+          "text": "樱庭午后",
+          "font": "kai",
+          "size": 56,
+          "weight": 500,
+          "color": "#a24d70",
+          "spacing": 10,
+          "glow": 0,
+          "align": "center",
+          "typing": false
+        },
+        "motion": {
+          "enter": "rise",
+          "ed": 1.1,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      }
+    ],
+    "params": [
+      {
+        "key": "theme.accent",
+        "label": "主题色"
+      },
+      {
+        "key": "meta.nick",
+        "label": "你的称呼"
+      },
+      {
+        "key": "palette.#pk.v",
+        "label": "花瓣颜色"
+      }
+    ],
+    "assets": [
+      {
+        "id": "aslime",
+        "name": "团子示例精灵图",
+        "kind": "image",
+        "anim": false,
+        "builtin": "slime",
+        "size": 0,
+        "w": 512,
+        "h": 630
+      }
+    ],
+    "palette": [
+      {
+        "id": "pk",
+        "name": "樱粉",
+        "v": "#f59bbb"
+      }
+    ],
+    "loopLen": 8
+  },
+  {
+    "v": 1,
+    "meta": {
+      "name": "绿洲终端",
+      "author": "",
+      "desc": "老式显示器的扫描线和网格地平线",
+      "tags": [
+        "复古",
+        "终端",
+        "赛博"
+      ],
+      "license": "remix",
+      "nick": "你",
+      "remixOf": null
+    },
+    "theme": {
+      "ink": "dark",
+      "accent": "#3cff9e",
+      "panel": "#03140d",
+      "panelA": 0.62,
+      "sideA": 0.55,
+      "blur": 6,
+      "radius": 4,
+      "font": "mono",
+      "bubble": "line",
+      "input": "line",
+      "hideGreeting": true
+    },
+    "launch": {
+      "duration": 3.5,
+      "skip": true,
+      "when": "always"
+    },
+    "layers": [
+      {
+        "id": "u",
+        "type": "gradient",
+        "name": "深夜",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "linear",
+          "c1": "#010805",
+          "c2": "#03180f",
+          "c3": "#0a2d1d",
+          "angle": 180,
+          "flow": 0
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "v",
+        "type": "shape",
+        "name": "地平线网格",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": -20,
+        "y": 52,
+        "w": 140,
+        "h": 60,
+        "opacity": 0.75,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "grid",
+          "color": "#3cff9e",
+          "color2": "#1b4f86",
+          "blur": 30,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "flow",
+          "speed": 0.8,
+          "parallax": 0.2
+        },
+        "react": {
+          "thinking": "speed",
+          "done": "none",
+          "error": "tint"
+        }
+      },
+      {
+        "id": "w",
+        "type": "shape",
+        "name": "落日",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 38,
+        "y": 24,
+        "w": 24,
+        "h": 38,
+        "opacity": 0.85,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "sun",
+          "color": "#3cff9e",
+          "color2": "#0a8f57",
+          "blur": 30,
+          "thick": 2
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "breathe",
+          "speed": 0.3,
+          "parallax": 0.4
+        },
+        "react": {
+          "thinking": "glow",
+          "done": "bounce",
+          "error": "tint"
+        },
+        "kf": {
+          "y": [
+            {
+              "t": 0,
+              "v": 24
+            },
+            {
+              "t": 4,
+              "v": 29
+            },
+            {
+              "t": 8,
+              "v": 24
+            }
+          ]
+        }
+      },
+      {
+        "id": "x",
+        "type": "particles",
+        "name": "数据尘",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "star",
+          "count": 70,
+          "speed": 1,
+          "size": 0.9,
+          "wind": 0,
+          "color": "#7dffc2"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "y",
+        "type": "text",
+        "name": "提示符",
+        "visible": true,
+        "locked": false,
+        "region": "main",
+        "scenes": [
+          "home"
+        ],
+        "time": "all",
+        "x": 7,
+        "y": 20,
+        "w": 86,
+        "h": 20,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "text": "> codex --mine\n  {问候}, {称呼}. ready",
+          "font": "mono",
+          "size": 26,
+          "weight": 500,
+          "color": "#7dffc2",
+          "spacing": 1,
+          "glow": 0.7,
+          "align": "left",
+          "typing": true
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.4,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "z",
+        "type": "effect",
+        "name": "扫描线",
+        "visible": true,
+        "locked": false,
+        "region": "front",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "scan",
+          "amount": 0.22,
+          "color": "#000000"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "10",
+        "type": "effect",
+        "name": "暗角",
+        "visible": true,
+        "locked": false,
+        "region": "full",
+        "scenes": [
+          "home",
+          "chat"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 4,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "vignette",
+          "amount": 0.7,
+          "color": "#000000"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "11",
+        "type": "gradient",
+        "name": "黑屏",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 3.5,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "linear",
+          "c1": "#000000",
+          "c2": "#010805",
+          "c3": "#02120a",
+          "angle": 180,
+          "flow": 0
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "12",
+        "type": "text",
+        "name": "开机自检",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 8,
+        "y": 30,
+        "w": 84,
+        "h": 40,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0.2,
+        "end": 3.3,
+        "kfEase": "smooth",
+        "props": {
+          "text": "BIOS OK\nLOADING MINECODEX ...\n> welcome back",
+          "font": "mono",
+          "size": 24,
+          "weight": 500,
+          "color": "#3cff9e",
+          "spacing": 2,
+          "glow": 0.8,
+          "align": "left",
+          "typing": true
+        },
+        "motion": {
+          "enter": "none",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      },
+      {
+        "id": "13",
+        "type": "effect",
+        "name": "扫描线",
+        "visible": true,
+        "locked": false,
+        "region": "launch",
+        "scenes": [
+          "launch"
+        ],
+        "time": "all",
+        "x": 0,
+        "y": 0,
+        "w": 100,
+        "h": 100,
+        "opacity": 1,
+        "rotate": 0,
+        "scale": 1,
+        "kblur": 0,
+        "blend": "normal",
+        "start": 0,
+        "end": 3.5,
+        "kfEase": "smooth",
+        "props": {
+          "kind": "scan",
+          "amount": 0.3,
+          "color": "#000000"
+        },
+        "motion": {
+          "enter": "fade",
+          "ed": 0.8,
+          "delay": 0,
+          "loop": "none",
+          "speed": 1,
+          "parallax": 0
+        },
+        "react": {
+          "thinking": "none",
+          "done": "none",
+          "error": "none"
+        }
+      }
+    ],
+    "params": [
+      {
+        "key": "theme.accent",
+        "label": "荧光色"
+      },
+      {
+        "key": "meta.nick",
+        "label": "你的称呼"
+      }
+    ],
+    "assets": [],
+    "palette": [],
+    "loopLen": 8
+  }
+]

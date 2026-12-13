@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import fs from 'node:fs/promises';
 import { verifySession } from '../engine/scripts/injector.mjs';
 const version=(await fs.readFile(new URL('../engine/VERSION',import.meta.url),'utf8')).trim();
-function fixture(hasVisibleShell,imageReady=true,baseState='thread'){
+function fixture(hasVisibleShell,imageReady=true,baseState='thread',mutate=()=>{}){
   const node=(width,height)=>({isConnected:true,getBoundingClientRect:()=>({x:0,y:0,width,height,right:width,bottom:height}),querySelectorAll:()=>[]});
   const hidden=node(0,0),visible=node(800,600),sidebar=node(250,600),composer=node(700,90),sheet={};
   const image={isConnected:true,complete:imageReady,naturalWidth:imageReady?1280:0};
@@ -20,6 +20,7 @@ function fixture(hasVisibleShell,imageReady=true,baseState='thread'){
     document:{querySelector:s=>select(s)[0]??null,querySelectorAll:select,getElementById:id=>id==='codex-dream-skin-image'?image:null,adoptedStyleSheets:[sheet],visibilityState:'visible',hidden:false,documentElement:{getAttribute:()=> 'active',scrollWidth:1163,clientWidth:1163,scrollHeight:698,clientHeight:698}},
     window:{__CODEX_DREAM_SKIN_STATE__:{version,imageLayer:image,styleMode:'adopted',styleSheet:sheet,scope:{level:'L1',baseState,missingL1:[]}}}
   });
+  mutate(context);
   return {send:async()=>{throw Object.assign(Error('not supported'),{cdpCode:-32601});},evaluate:async expression=>vm.runInContext(expression,context)};
 }
 test('visible app shell verifies even when a retained hidden shell comes first',async()=>{
@@ -41,4 +42,57 @@ test('new Codex home verifies from visible shell and composer when the retired h
   assert.equal(result.homePresent,false);
   assert.equal(result.readiness.structurePass,true);
   assert.equal(result.pass,true);
+});
+
+const checkCases = {
+  installed: ({document}) => { document.documentElement.getAttribute = () => null; },
+  version: ({window}) => { window.__CODEX_DREAM_SKIN_STATE__.version = 'old'; },
+  stylePresent: ({document}) => { document.adoptedStyleSheets = []; },
+  pollution: ({document}) => {
+    const select = document.querySelectorAll;
+    document.querySelectorAll = selector => selector === '[class]' ? [{classList:['dream-test']}] : select(selector);
+  },
+  overflowX: ({document}) => { document.documentElement.scrollWidth++; },
+  documentPass: ({document}) => { document.visibilityState = 'hidden'; document.hidden = true; },
+  viewportPass: context => { context.innerWidth = 319; },
+  structurePass: ({window}) => { window.__CODEX_DREAM_SKIN_STATE__.scope.missingL1 = ['header-tint']; },
+  payloadPass: ({window}) => { window.__CODEX_DREAM_SKIN_STATE__.themeId = 'wrong'; },
+  homePass: ({window, document}) => {
+    window.__CODEX_DREAM_SKIN_STATE__.scope.baseState = 'home';
+    const select = document.querySelectorAll;
+    document.querySelectorAll = selector => selector.startsWith(':is(.composer-surface') ||
+      selector === '[data-ds-part="composer"]' ? [] : select(selector);
+  },
+  videoPass: () => {},
+  imageReady: ({window}) => { window.__CODEX_DREAM_SKIN_STATE__.imageLayer.complete = false; },
+};
+
+test('verification reports an empty list when every check passes', async () => {
+  const result = await verifySession(fixture(true), 'test-target');
+  assert.equal(result.pass, true);
+  assert.equal(Array.isArray(result.failedChecks), true);
+  assert.deepEqual([...result.failedChecks], []);
+});
+
+for (const [check, mutate] of Object.entries({ ...checkCases, windowPass: () => {} })) {
+  test(`verification identifies the single failing check: ${check}`, async () => {
+    const result = await verifySession(
+      fixture(true, true, 'thread', mutate),
+      check === 'windowPass' ? 'invalid target' : 'test-target',
+      check === 'payloadPass' ? 'expected' : null,
+      null,
+      check === 'videoPass',
+    );
+    assert.equal(result.pass, false);
+    assert.deepEqual(Array.from(result.failedChecks), [check]);
+  });
+}
+
+test('verification reports simultaneous failures', async () => {
+  const result = await verifySession(fixture(true, true, 'thread', context => {
+    checkCases.documentPass(context);
+    checkCases.viewportPass(context);
+  }), 'test-target', null, null, true);
+  assert.equal(result.pass, false);
+  assert.deepEqual(Array.from(result.failedChecks), ['documentPass', 'viewportPass', 'videoPass']);
 });

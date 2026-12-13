@@ -1,5 +1,6 @@
 ﻿$ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
+. (Join-Path $repo 'engine/scripts/common-windows.ps1')
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'engine/scripts/start-dream-skin.ps1'),[ref]$tokens,[ref]$errors)
 if($errors){throw 'Startup parse failed'}
@@ -9,6 +10,7 @@ function Get-DreamSkinVerifiedCdpIdentity { [pscustomobject]@{BrowserId='test-br
 function Get-DreamSkinFastResumeCandidate {if(-not $script:watcherStopped){return $fastState}}
 function Invoke-DreamSkinNative {param($FilePath,$ArgumentList);$script:observed=@($ArgumentList);[pscustomobject]@{ExitCode=0;Output=@('{}')} }
 function Write-DreamSkinUtf8FileAtomically {}
+function Write-DreamSkinState {param($Path,$State);$script:pendingState=$State.renderingPending}
 function Write-DreamSkinRecoveryIntent {param($StateRoot,$State);if($State.browserId -ne 'test-browser'){throw 'Wrong recovery identity'};$script:intentWrites++}
 function Start-DreamSkinInstanceMonitor {param($StateRoot);$script:monitorStarts++}
 function Write-DreamSkinStartResult {param($StateRoot,$Token,$Outcome,$Category,$AppearanceRecovery);$script:result=$Outcome}
@@ -29,4 +31,13 @@ $script:watcherStopped=$true;$ResultToken='123';$script:result=$null
 if($script:result -eq 'success'){throw 'Exited watcher must fall back instead of reporting success'}
 if($script:monitorStarts -ne 2){throw 'Failed fast path must not start another monitor'}
 if($script:intentWrites -ne 2){throw 'Only successful fast paths must retain recovery intent'}
+$script:watcherStopped=$false;$ConnectionOnly=$true;$script:result=$null
+function Invoke-DreamSkinNative {
+  param($FilePath,$ArgumentList)
+  $script:observed=@($ArgumentList)
+  $r=@{installed=$true;stylePresent=$true;version='1';expectedVersion='1';themeId='custom';expectedThemeId='custom';revision='abc';expectedRevision='abc';documentVisibility='hidden';documentHidden=$true;businessClassPollution=0;readiness=@{structurePass=$true;viewportPass=$true}}
+  [pscustomobject]@{ExitCode=2;Output=@((@{targets=@(@{result=$r})}|ConvertTo-Json -Depth 8))}
+}
+& ([scriptblock]::Create($branch[0].Extent.Text.Replace('exit 0','return')))
+if($script:result -ne 'pending' -or $script:observed -notcontains '--verify' -or $script:observed -contains '--once' -or -not $script:pendingState){throw 'Hidden fast connection must preserve services and return pending with read-only verification'}
 'PASS actual fast apply installs and reports success; static open verifies without a video argument'

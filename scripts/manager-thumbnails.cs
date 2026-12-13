@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -7,6 +8,8 @@ using System.Windows.Threading;
 namespace DynamicSkin {
     // One muted player per realized video card; no media survives an unloaded card.
     public sealed class ThumbnailPlayback {
+        // Bound decoder use even when a full page of video cards is realized.
+        private const int MaxPlaying = 3;
         static ThumbnailPlayback() {
             EventManager.RegisterClassHandler(typeof(MediaElement), FrameworkElement.LoadedEvent,
                 new RoutedEventHandler(delegate(object sender, RoutedEventArgs args) { Attach((MediaElement)sender); }));
@@ -14,9 +17,10 @@ namespace DynamicSkin {
         public static void Initialize() { }
         private static readonly DependencyProperty ControllerProperty = DependencyProperty.RegisterAttached(
             "Controller", typeof(ThumbnailPlayback), typeof(ThumbnailPlayback));
+        private static readonly DependencyProperty GroupProperty = DependencyProperty.RegisterAttached(
+            "ThumbnailGroup", typeof(PlaybackGroup), typeof(ThumbnailPlayback));
         private readonly MediaElement media;
-        private readonly DispatcherTimer timer;
-        private Window window;
+        private PlaybackGroup group;
         private bool failed;
         private string activePath;
         private ThumbnailPlayback(MediaElement element) {
@@ -26,13 +30,10 @@ namespace DynamicSkin {
             media.IsMuted = true;
             media.Volume = 0;
             media.Opacity = 0;
-            timer = new DispatcherTimer(DispatcherPriority.Background, media.Dispatcher);
-            timer.Interval = TimeSpan.FromMilliseconds(350);
-            timer.Tick += delegate { Update(); };
             media.Loaded += delegate { Start(); };
             media.Unloaded += delegate { Detach(); };
-            media.IsVisibleChanged += delegate { Update(); };
-            media.IsEnabledChanged += delegate { Update(); };
+            media.IsVisibleChanged += delegate { RefreshEligibility(); };
+            media.IsEnabledChanged += delegate { RefreshEligibility(); };
             media.MediaOpened += delegate { if (media.Source != null) media.Opacity = 1; };
             media.MediaEnded += delegate { if (media.Source != null) { media.Position = TimeSpan.Zero; media.Play(); } };
             media.MediaFailed += delegate { failed = true; Close(); };
@@ -43,16 +44,23 @@ namespace DynamicSkin {
             media.SetValue(ControllerProperty, new ThumbnailPlayback(media));
         }
         private void Start() {
-            if (!media.IsLoaded) return;
-            if (window == null) {
-                window = Window.GetWindow(media);
-                if (window != null) { window.StateChanged += WindowChanged; window.Closed += WindowClosed; }
+            if (!media.IsLoaded || group != null) return;
+            Window window = Window.GetWindow(media);
+            if (window == null) return;
+            group = (PlaybackGroup)window.GetValue(GroupProperty);
+            if (group == null) {
+                group = new PlaybackGroup(window);
+                window.SetValue(GroupProperty, group);
             }
-            timer.Start();
-            Update();
+            group.Add(this);
         }
-        private void WindowChanged(object sender, EventArgs args) { Update(); }
-        private void WindowClosed(object sender, EventArgs args) { Detach(); }
+        private ListBoxItem Card() {
+            for (DependencyObject node = VisualTreeHelper.GetParent(media); node != null; node = VisualTreeHelper.GetParent(node)) {
+                ListBoxItem card = node as ListBoxItem;
+                if (card != null) return card;
+            }
+            return null;
+        }
         private bool VisibleInViewport() {
             FrameworkElement boundsElement = media;
             DependencyObject parent = VisualTreeHelper.GetParent(media);
@@ -69,17 +77,19 @@ namespace DynamicSkin {
             }
             return boundsElement.ActualWidth > 0 && boundsElement.ActualHeight > 0;
         }
-        private void Update() {
+        private bool Eligible() {
             string path = media.Tag as string;
             if (!String.Equals(path, activePath, StringComparison.OrdinalIgnoreCase)) {
                 Close(); failed = false; activePath = path;
             }
-            bool play = !String.IsNullOrEmpty(path) && !failed && media.IsLoaded && media.IsVisible && media.IsEnabled && window != null
-                && window.WindowState != WindowState.Minimized && SystemParameters.ClientAreaAnimation;
-            if (play) play = VisibleInViewport();
-            if (!play) { Close(); return; }
+            return !String.IsNullOrEmpty(path) && !failed && media.IsLoaded && media.IsVisible && media.IsEnabled && VisibleInViewport();
+        }
+        private void RefreshEligibility() {
+            if (!media.IsVisible || !media.IsEnabled) Close();
+        }
+        private void Play() {
             if (media.Source == null) {
-                try { media.Source = new Uri(path, UriKind.Absolute); media.Play(); }
+                try { media.Source = new Uri(activePath, UriKind.Absolute); media.Play(); }
                 catch { failed = true; Close(); }
             }
         }
@@ -90,9 +100,71 @@ namespace DynamicSkin {
             media.Source = null;
         }
         private void Detach() {
-            timer.Stop();
             Close();
-            if (window != null) { window.StateChanged -= WindowChanged; window.Closed -= WindowClosed; window = null; }
+            PlaybackGroup previous = group;
+            group = null;
+            if (previous != null) previous.Remove(this);
+        }
+
+        private sealed class PlaybackGroup {
+            private readonly Window window;
+            private readonly DispatcherTimer timer;
+            private readonly List<ThumbnailPlayback> players = new List<ThumbnailPlayback>();
+            private ThumbnailPlayback hoverCandidate;
+            private ThumbnailPlayback stableHover;
+            private DateTime hoverSince;
+
+            public PlaybackGroup(Window owner) {
+                window = owner;
+                timer = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher);
+                timer.Interval = TimeSpan.FromMilliseconds(150);
+                timer.Tick += delegate { Update(); };
+                window.StateChanged += WindowChanged;
+                window.Closed += WindowClosed;
+                timer.Start();
+            }
+            public void Add(ThumbnailPlayback player) { players.Add(player); }
+            public void Remove(ThumbnailPlayback player) {
+                players.Remove(player);
+                if (hoverCandidate == player) hoverCandidate = null;
+                if (stableHover == player) stableHover = null;
+                if (players.Count == 0) Dispose();
+            }
+            private void WindowChanged(object sender, EventArgs args) { Update(); }
+            private void WindowClosed(object sender, EventArgs args) {
+                foreach (ThumbnailPlayback player in players.ToArray()) player.Detach();
+            }
+            private void Dispose() {
+                timer.Stop();
+                window.StateChanged -= WindowChanged;
+                window.Closed -= WindowClosed;
+                window.ClearValue(GroupProperty);
+            }
+            private void Update() {
+                List<ThumbnailPlayback> eligible = new List<ThumbnailPlayback>();
+                ThumbnailPlayback hovered = null;
+                ThumbnailPlayback selected = null;
+                if (window.WindowState != WindowState.Minimized && SystemParameters.ClientAreaAnimation) {
+                    foreach (ThumbnailPlayback player in players) {
+                        if (!player.Eligible()) continue;
+                        eligible.Add(player);
+                        ListBoxItem card = player.Card();
+                        if (card == null) continue;
+                        if (card.IsMouseOver) hovered = player;
+                        if (card.IsSelected) selected = player;
+                    }
+                }
+                if (hoverCandidate != hovered) { hoverCandidate = hovered; hoverSince = DateTime.UtcNow; }
+                if ((DateTime.UtcNow - hoverSince).TotalMilliseconds >= 150) stableHover = hoverCandidate;
+                if (stableHover != null && eligible.Remove(stableHover)) eligible.Insert(0, stableHover);
+                if (selected != null && selected != stableHover && eligible.Remove(selected)) {
+                    eligible.Insert(eligible.Count > 0 && eligible[0] == stableHover ? 1 : 0, selected);
+                }
+                if (eligible.Count > MaxPlaying) eligible.RemoveRange(MaxPlaying, eligible.Count - MaxPlaying);
+                // Close displaced sources before opening their replacements.
+                foreach (ThumbnailPlayback player in players) if (!eligible.Contains(player)) player.Close();
+                foreach (ThumbnailPlayback player in eligible) player.Play();
+            }
         }
     }
 }

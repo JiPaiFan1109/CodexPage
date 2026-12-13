@@ -2,9 +2,6 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1')
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../engine/scripts/start-dream-skin.ps1'),[ref]$tokens,[ref]$errors)
-$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-DreamSkinPendingVerificationOutput'},$true)
-if(-not $fn){throw 'Missing hidden-start pending classifier'}
-. ([scriptblock]::Create($fn.Extent.Text))
 $r=@{installed=$true;stylePresent=$true;version='1';expectedVersion='1';themeId='custom';expectedThemeId='custom';revision='abc';expectedRevision='abc';documentVisibility='hidden';documentHidden=$true;businessClassPollution=0;readiness=@{structurePass=$true;viewportPass=$true};video=@{playing=$false}}
 function Check($want){$json=@{targets=@(@{result=$r})}|ConvertTo-Json -Depth 8;if((Test-DreamSkinPendingVerificationOutput @($json)) -ne $want){throw "Unexpected pending classification: $json"}}
 Check $true
@@ -23,4 +20,13 @@ $cdpIdentity=@{BrowserId='fixture'};$themePaths=@{Active='fixture'};$injectorVid
 $ResultToken=$null;$startupPending=$false
 . ([scriptblock]::Create($loop.Extent.Text))
 if(-not $startupPending){throw 'Actual startup loop did not retain hidden window'}
+$ResultToken='a'*32;$ConnectionOnly=$true;$startupPending=$false
+. ([scriptblock]::Create($loop.Extent.Text))
+if(-not $startupPending){throw 'Manager connection must retain the hidden payload as pending'}
+# Apply must still reject hidden rendering and reach its bounded failure path.
+function Test-DreamSkinRenderedVerificationOutput {return $false}
+$ConnectionOnly=$false;$startupPending=$false;$forceInjectedAfterVerifyFailure=$true;$verifyDeadline=(Get-Date).AddSeconds(-1)
+$failure=$null
+try{. ([scriptblock]::Create($loop.Extent.Text))}catch{$failure=$_.Exception.Message}
+if($startupPending -or $failure -notlike 'Dream Skin verification failed*'){throw 'Hidden apply bypassed visible verification'}
 'PASS: hidden valid payload remains pending; visible failure, wrong revision, missing runtime and invalid probe are rejected'

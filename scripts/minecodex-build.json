@@ -1,0 +1,19 @@
+{
+  "esbuild": {
+    "version": "0.25.12",
+    "url": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.25.12.tgz",
+    "sha256": "c77076b48f96323cae6257bd515e5ea96ecf38ab8f7fa34364d4fc4ae5905b74",
+    "entry": "package/esbuild.exe"
+  },
+  "webview2": {
+    "version": "1.0.2088.41",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2088.41/microsoft.web.webview2.1.0.2088.41.nupkg",
+    "sha256": "70666d8e7ff6a10959f710b833d90e513f74acf67c62d279cf2e283e38069944",
+    "files": [
+      "lib/net45/Microsoft.Web.WebView2.Core.dll",
+      "lib/net45/Microsoft.Web.WebView2.Wpf.dll",
+      "runtimes/win-x64/native/WebView2Loader.dll",
+      "LICENSE.txt"
+    ]
+  }
+}

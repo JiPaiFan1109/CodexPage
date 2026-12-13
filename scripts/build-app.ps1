@@ -1,5 +1,8 @@
 ﻿[CmdletBinding()]
-param([string]$NodeRuntimePath,[string]$IsccPath,[string]$OutputDirectory)
+param([string]$NodeRuntimePath,[string]$IsccPath,[string]$OutputDirectory,
+  [string]$EsbuildPackage,[string]$WebView2SdkPackage,
+  # Optional Authenticode signing. Without a certificate the build is unchanged (unsigned).
+  [string]$SigningCertificateThumbprint,[string]$TimestampUrl='http://timestamp.digicert.com')
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $repo 'dist'}
@@ -15,7 +18,7 @@ $version=(Get-Content (Join-Path $repo 'VERSION') -Raw).Trim()
 $buildRoot=Join-Path ([IO.Path]::GetTempPath()) ('skin-app-build-'+[guid]::NewGuid().ToString('N'))
 New-Item $buildRoot -ItemType Directory|Out-Null
 try {
-  & (Join-Path $PSScriptRoot 'build-release.ps1') -NodeRuntimePath $NodeRuntimePath -OutputDirectory $buildRoot|Write-Host
+  & (Join-Path $PSScriptRoot 'build-release.ps1') -NodeRuntimePath $NodeRuntimePath -OutputDirectory $buildRoot -EsbuildPackage $EsbuildPackage -WebView2SdkPackage $WebView2SdkPackage|Write-Host
   $package=Join-Path $buildRoot 'package'
   Expand-Archive -LiteralPath (Join-Path $buildRoot "CodexPage-$version-windows-x64.zip") -DestinationPath $package
   New-Item $OutputDirectory -ItemType Directory -Force|Out-Null
@@ -27,6 +30,13 @@ try {
     if(Test-Path -LiteralPath $candidatePath -PathType Leaf){$generatedSetup=$candidatePath;break}
   }
   if(-not $generatedSetup){throw 'Windows setup compiler did not produce an installer executable.'}
+  if($SigningCertificateThumbprint){
+    # Sign before hashing so checksums and the update manifest cover the signed bytes.
+    $certificate=Get-ChildItem Cert:\CurrentUser\My,Cert:\LocalMachine\My|Where-Object{$_.Thumbprint -ieq $SigningCertificateThumbprint -and $_.HasPrivateKey}|Select-Object -First 1
+    if(-not $certificate){throw 'Code signing certificate with a private key was not found.'}
+    $signature=Set-AuthenticodeSignature -LiteralPath $generatedSetup -Certificate $certificate -HashAlgorithm SHA256 -TimestampServer $TimestampUrl
+    if($signature.Status -ne 'Valid'){throw ('Code signing failed: '+$signature.StatusMessage)}
+  }
   $setup=Join-Path $OutputDirectory $legacySetupName
   $canonicalSetup=Join-Path $OutputDirectory $canonicalSetupName
   if([IO.Path]::GetFullPath($generatedSetup) -ne [IO.Path]::GetFullPath($setup)){Copy-Item -LiteralPath $generatedSetup -Destination $setup}

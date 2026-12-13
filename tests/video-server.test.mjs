@@ -61,8 +61,8 @@ test('malformed URL returns 400 and the server remains usable', async t => {
     request.on('error', reject); request.end();
   });
   assert.equal(status, 400);
-  const response = await fetch(server.playerUrl);
-  assert.equal(response.status, 200);
+  const response = await fetch(server.url.replace(/video\.mp4$/, 'player.html'));
+  assert.equal(response.status, 404);
   await response.arrayBuffer();
 });
 
@@ -75,8 +75,8 @@ test('missing video closes the request without crashing the server', async t => 
       await response.arrayBuffer();
     });
   }
-  const response = await fetch(server.playerUrl);
-  assert.equal(response.status, 200);
+  const response = await fetch(server.url.replace(/video\.mp4$/, 'player.html'));
+  assert.equal(response.status, 404);
   await response.arrayBuffer();
 });
 

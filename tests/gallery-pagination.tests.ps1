@@ -21,11 +21,15 @@ try{
   Assert ($controls.WallpaperList.Items.Count -eq 12 -and $controls.PageLabel.Text -eq '1 / 3') 'First page incorrect'
   Assert (-not $controls.PreviousPageButton.IsEnabled -and $controls.NextPageButton.IsEnabled) 'First page navigation incorrect'
   # Use the production click handlers, rather than only assigning PageIndex.
-  $managerSource=Get-Content (Join-Path $PSScriptRoot '../scripts/skin-manager.ps1')
-  foreach($line in $managerSource){
-    if($line -match '^  \$controls\.(PreviousPageButton|NextPageButton)\.Add_Click'){
-      . ([scriptblock]::Create($line))
-    }
+  $managerAst=(Get-Command Show-DynamicSkinManager).ScriptBlock.Ast
+  $bindings=@($managerAst.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $node.Member.Value -eq 'Add_Click' -and
+      $node.Expression.Extent.Text -in '$controls.PreviousPageButton','$controls.NextPageButton'
+  },$true))
+  Assert ($bindings.Count -eq 2) 'Both gallery paging handlers must be registered'
+  foreach($binding in $bindings){
+    . ([scriptblock]::Create($binding.Extent.Text))
   }
   $script:SkinManager.Busy=$true;Update-DynamicManagerList
   Assert (-not $controls.NextPageButton.IsEnabled) 'Loading must disable pagination'

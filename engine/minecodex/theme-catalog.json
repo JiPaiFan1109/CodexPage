@@ -1,0 +1,1939 @@
+{
+  "schema": 1,
+  "themes": [
+    {
+      "key": "bit",
+      "name": "北理工",
+      "distribution": "download",
+      "download": {
+        "code": "CP-0HCCYZVN0JFPCR",
+        "bytes": 3509090,
+        "workHash": "c3b4d606fa5d74074a8778e577374567f17de7dc46afe39f5602c27418b89912",
+        "sourceHash": "6b7066926babfc45dbbbcb01c41e85c2eae7ef3c2ccc58101ae1959cf2639070",
+        "posterHash": "bd83e8eb5edcdda0326106b9f1d25782b5c5c88b16dec00930be798fd351ebb8"
+      }
+    },
+    {
+      "key": "gallery-paddock",
+      "name": "F1 赛道维修区",
+      "distribution": "download",
+      "download": {
+        "code": "CP-XAVAB9TX7QVFJ8",
+        "bytes": 3271279,
+        "workHash": "523bb3e6c5fdec04dbeb3744a9731c24f5357d471edc52ab7601b37bb2557826",
+        "sourceHash": "92a6d55cde826d320202349cdf178977d92ba7dd19e7b085c1ecd6f4fe7d5844",
+        "posterHash": "1266fa6a5ffdb99ff7f37f55c74da98912f368ea3dfa767da96e1c03e75e2ae0"
+      }
+    },
+    {
+      "key": "fortune",
+      "name": "今日一签",
+      "distribution": "download",
+      "label": "每日一签",
+      "download": {
+        "code": "CP-VG8BXKJP2Y4D64",
+        "bytes": 352602,
+        "workHash": "ae6ec2e8c9ef6c563d2fd72f2b0c5333488beb5ac9d3a01c38e76e1263a7f9bd",
+        "sourceHash": "39b2b7f4af6d57767a3b7012f497ef1a34360446f96443157b027c4d0b0e9fbb",
+        "posterHash": "4be25b799de7c468eb76dc8e97cc993f3bec611c052425d1c44b0859bdf6ff9e"
+      }
+    },
+    {
+      "key": "term",
+      "name": "嘉豪黑客",
+      "distribution": "download",
+      "download": {
+        "code": "CP-39NP1JHCWQ04S2",
+        "bytes": 567014,
+        "workHash": "40754cfa671c5127738a2eab2a43b888e6866083427bf14e636b6349c415343e",
+        "sourceHash": "8b34b4ea01643468268f4d241690639395c7a502a98581e99d31de02b2e87402",
+        "posterHash": "f652fc0aac3ca22f3a7a8704b7327d385d005020478046376e64285c869e23ef"
+      }
+    },
+    {
+      "key": "gallery-giyu",
+      "name": "水柱·富冈义勇",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-KEP6QENWQ4EYV8",
+        "bytes": 3059589,
+        "workHash": "7260875d9d2dbdc4a0e27e13995c28c35b47880b1ab962559d54e0947f5690e8",
+        "sourceHash": "c2957535a42c8b69e5ef1e5913ae6f04aa52fcb847347a469050f649cb5dc72d",
+        "posterHash": "d0a1ca9c3791b2c943945abe8b25defb5ee0c63b2ba5c8ec9eceb5a03d01922d"
+      }
+    },
+    {
+      "key": "gallery-shinobu",
+      "name": "虫柱·胡蝶忍",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-X0DKS7PQ3N3PF1",
+        "bytes": 2822353,
+        "workHash": "7500aebf7ceab228738bf57b8f165619e66e099cc0d3e13e249f7c726bfcd193",
+        "sourceHash": "ba172e0de1c1d04161544b6e770778a76561b54db5943e6874d7853524434abc",
+        "posterHash": "5922f68200c9f60aa61f01a5433b01db74f509c17e312ecac72bbb2efe1b27ce"
+      }
+    },
+    {
+      "key": "gallery-rengoku",
+      "name": "炎柱·炼狱杏寿郎",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-85CMKHCER9QGD5",
+        "bytes": 2836323,
+        "workHash": "0aa0ce9b263b0bb5952a0e38cbfa4ad3872ebbd46e9b03dba74490059e236f50",
+        "sourceHash": "6eed286ad1321dfdc20a4f0028531928ac86079a66d213f22745af919803d014",
+        "posterHash": "505ca7555c531a5227bdd7dc9e7cd6de40fee6ffcc59d12b1b8dddf176b67fa9"
+      }
+    },
+    {
+      "key": "gallery-mitsuri",
+      "name": "恋柱·甘露寺蜜璃",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-0FH95CN86DR4ZK",
+        "bytes": 3613239,
+        "workHash": "f31aab41358cf38495c713064eeec345166fa46e17f8aacd3c5a6662d4aea701",
+        "sourceHash": "f46502ee92bc4de179e806d54758569a629bcfba2582554845cf0ca0512dec99",
+        "posterHash": "e70b874672acdb399021fa0053d91aa3dee3c0e9a2b443fb2c2ae1e68222568e"
+      }
+    },
+    {
+      "key": "gallery-muichiro",
+      "name": "霞柱·时透无一郎",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-ATNJ1ZCTNCF685",
+        "bytes": 2703957,
+        "workHash": "e44fe053d386ce7f8cd81c14803d5c6f540ddc5cc5e12cf7450e18572d902a65",
+        "sourceHash": "bec5bf43e572e2514a9cd19945c4feee986cae039dc458117ab2b6039b20965e",
+        "posterHash": "8110172ec781c9fadb5c4d43f649e85a01d8f2597d6731a6331b2ed0e6b95000"
+      }
+    },
+    {
+      "key": "gallery-obanai",
+      "name": "蛇柱·伊黑小芭内",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-HB6EEDTE9B9QR6",
+        "bytes": 2589885,
+        "workHash": "a23335037561c4d390b965803709f16d438b12ca8d6c3556793073ab748eae20",
+        "sourceHash": "a74656e7f300d1f99ec0020b26d9c295a5a4ec94a4d9013651bce86d75a16da0",
+        "posterHash": "272db105070dfc482b62b67b4b4bdeb6dd42363b786b9436b9a7d99321738e15"
+      }
+    },
+    {
+      "key": "gallery-sanemi",
+      "name": "风柱·不死川实弥",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-79TPF8VE6NZ413",
+        "bytes": 2757945,
+        "workHash": "b09208400d2023f4159d36cede605941fa6a7d38ed97468f824e46a8f2189be0",
+        "sourceHash": "9cdcc342336bff70b3da79c0e4f131b690274ee937601dce22cdfde68fc2c9ed",
+        "posterHash": "2d13cca482b92d2d838d59deb972c8f9e7eef3c48d0f31ccfb1af67ff6d20765"
+      }
+    },
+    {
+      "key": "gallery-tengen",
+      "name": "音柱·宇髄天元",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-2KSNP9JDPM6863",
+        "bytes": 2920557,
+        "workHash": "5d24c082f9e620027b6ae5721f065fc538fd2a5b185c8396943b25b7b8fb4ac7",
+        "sourceHash": "2f2bdef0a93a3ceb36a795831f761fc7dd11fa18a8cf8f40948ae9bbd0add8b9",
+        "posterHash": "6b98014e008fb62128888d9e0d2cc7a13ee7220d5c52eb6fb33e17d085446e9a"
+      }
+    },
+    {
+      "key": "gallery-gyomei",
+      "name": "岩柱·悲鸣屿行冥",
+      "group": "pillars",
+      "distribution": "download",
+      "download": {
+        "code": "CP-T9MX2WNVQCCRDQ",
+        "bytes": 3697235,
+        "workHash": "5dc0bf46261ce56f3cd08d0dc39777f3d0987c9b7dfc37ac8176d81cd2ab3b2f",
+        "sourceHash": "94c2ad7ec1b994f64e511c9ed63137fa8e9d97fc1919b9b44ee9c129a714788a",
+        "posterHash": "47a0757060591540fced26553acb17fa900e6ff2fd22f21a86f6e64d01769aed"
+      }
+    }
+  ],
+  "openingTimings": {
+    "bit": {
+      "duration": 3.6,
+      "layers": [
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.13
+              },
+              {
+                "t": 3.25,
+                "v": 1
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0.28
+              },
+              {
+                "t": 1.05,
+                "v": 0.95
+              },
+              {
+                "t": 3.2800000000000002,
+                "v": 0.95
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.25
+              },
+              {
+                "t": 2.9,
+                "v": 1
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 0.15,
+                "v": 65.5
+              },
+              {
+                "t": 1.36,
+                "v": 60.5
+              }
+            ],
+            "opacity": [
+              {
+                "t": 0.15,
+                "v": 0
+              },
+              {
+                "t": 1.36,
+                "v": 1
+              },
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 2.56,
+                "v": 8
+              },
+              {
+                "t": 3.36,
+                "v": 0
+              }
+            ],
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.45,
+                "v": 1
+              },
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "rotate": [
+              {
+                "t": 0,
+                "v": -37
+              },
+              {
+                "t": 1.18,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.45
+              },
+              {
+                "t": 1.18,
+                "v": 1
+              },
+              {
+                "t": 2.56,
+                "v": 1
+              },
+              {
+                "t": 3.36,
+                "v": 0.72
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 2.56,
+                "v": 8
+              },
+              {
+                "t": 3.36,
+                "v": 0
+              }
+            ],
+            "opacity": [
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "rotate": [
+              {
+                "t": 0,
+                "v": -149
+              },
+              {
+                "t": 1.4,
+                "v": -16
+              },
+              {
+                "t": 3.36,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 0.55
+              },
+              {
+                "t": 1.18,
+                "v": 1
+              },
+              {
+                "t": 2.56,
+                "v": 1
+              },
+              {
+                "t": 3.36,
+                "v": 0.72
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 2.56,
+                "v": 20.96
+              },
+              {
+                "t": 3.36,
+                "v": 12.96
+              }
+            ],
+            "opacity": [
+              {
+                "t": 0.26,
+                "v": 0
+              },
+              {
+                "t": 0.87,
+                "v": 1
+              },
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0.26,
+                "v": 0.89
+              },
+              {
+                "t": 0.96,
+                "v": 1
+              },
+              {
+                "t": 2.56,
+                "v": 1
+              },
+              {
+                "t": 3.36,
+                "v": 0.72
+              }
+            ],
+            "kblur": [
+              {
+                "t": 0.26,
+                "v": 5
+              },
+              {
+                "t": 0.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 0.65,
+                "v": 58.5
+              },
+              {
+                "t": 1.24,
+                "v": 55.5
+              },
+              {
+                "t": 2.56,
+                "v": 55.5
+              },
+              {
+                "t": 3.36,
+                "v": 44.8
+              }
+            ],
+            "opacity": [
+              {
+                "t": 0.65,
+                "v": 0
+              },
+              {
+                "t": 1.24,
+                "v": 1
+              },
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 2.56,
+                "v": 1
+              },
+              {
+                "t": 3.36,
+                "v": 0.71
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.6,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 1.02,
+                "v": 67.5
+              },
+              {
+                "t": 1.62,
+                "v": 64.5
+              },
+              {
+                "t": 2.56,
+                "v": 64.5
+              },
+              {
+                "t": 3.36,
+                "v": 52
+              }
+            ],
+            "opacity": [
+              {
+                "t": 1.02,
+                "v": 0
+              },
+              {
+                "t": 1.62,
+                "v": 1
+              },
+              {
+                "t": 3.2800000000000002,
+                "v": 1
+              },
+              {
+                "t": 3.5900000000000003,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 2.56,
+                "v": 1
+              },
+              {
+                "t": 3.36,
+                "v": 0.83
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-paddock": {
+      "duration": 5.35,
+      "layers": [
+        {
+          "start": 0,
+          "end": 5.35,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 5.08,
+                "v": 1
+              },
+              {
+                "t": 5.34,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.04,
+          "end": 2.36,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.23,
+                "v": 1
+              },
+              {
+                "t": 1.9,
+                "v": 1
+              },
+              {
+                "t": 2.35,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.08,
+          "end": 2.36,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.43,
+                "v": 1
+              },
+              {
+                "t": 1.9,
+                "v": 1
+              },
+              {
+                "t": 2.35,
+                "v": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "fortune": {
+      "duration": 3.8,
+      "layers": [
+        {
+          "start": 0,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 1
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 0.88
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 0.59
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.08,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 1
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.17,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 1
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.25,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 1
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.31,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 1
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.36,
+          "end": 3.8,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.48,
+                "v": 1
+              },
+              {
+                "t": 3.79,
+                "v": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "term": {
+      "duration": 3.9,
+      "layers": [
+        {
+          "start": 0,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0.14
+              },
+              {
+                "t": 1.6,
+                "v": 1
+              },
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 0,
+                "v": 59
+              },
+              {
+                "t": 0.64,
+                "v": 55
+              },
+              {
+                "t": 2.5,
+                "v": 27.16
+              }
+            ],
+            "opacity": [
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0.15
+              },
+              {
+                "t": 1.35,
+                "v": 1
+              },
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.08,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0.47,
+          "end": 1.92,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 1.58,
+                "v": 1
+              },
+              {
+                "t": 1.91,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 1.95,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 2.23,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 1.8,
+          "kfEase": "smooth",
+          "kf": {
+            "y": [
+              {
+                "t": 0,
+                "v": -1
+              },
+              {
+                "t": 1.76,
+                "v": 101
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 3.9,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.58,
+                "v": 1
+              },
+              {
+                "t": 3.89,
+                "v": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-giyu": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-shinobu": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-rengoku": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-mitsuri": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-muichiro": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-obanai": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-sanemi": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-tengen": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "gallery-gyomei": {
+      "duration": 4.5,
+      "layers": [
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.35,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.4,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1.15
+              },
+              {
+                "t": 4.5,
+                "v": 1.2
+              }
+            ]
+          }
+        },
+        {
+          "start": 0,
+          "end": 4.5,
+          "kfEase": "smooth",
+          "kf": {
+            "opacity": [
+              {
+                "t": 0,
+                "v": 0
+              },
+              {
+                "t": 0.3,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.45,
+                "v": 0
+              }
+            ],
+            "scale": [
+              {
+                "t": 0,
+                "v": 1
+              },
+              {
+                "t": 3.7,
+                "v": 1
+              },
+              {
+                "t": 4.5,
+                "v": 1.08
+              }
+            ],
+            "kblur": [
+              {
+                "t": 3.7,
+                "v": 0
+              },
+              {
+                "t": 4.45,
+                "v": 10
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "fortuneTheme": {
+    "ink": "light",
+    "accent": "#a64430",
+    "panel": "#fffcf6",
+    "panelA": 0.14,
+    "sideA": 0.45,
+    "blur": 0,
+    "radius": 14,
+    "font": "sans",
+    "bubble": "soft",
+    "input": "card",
+    "hideGreeting": false,
+    "look": "fortune"
+  }
+}

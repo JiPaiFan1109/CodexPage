@@ -85,3 +85,19 @@ test('runtime replaced while cache is reading stays untouched', async () => {
   finish(await original());
   assert.equal(await pending,false);assert.equal(f.blobs.length,0);
 });
+
+test('a timed-out hash of corrupt bytes cannot evict a newer valid entry', async () => {
+  const f = fixture();
+  await f.run(persistVideoCache, [new Blob([Buffer.alloc(bytes.length)]), config]);
+  let finish;
+  f.context.crypto = { subtle: { digest: () => new Promise(resolve => { finish = resolve; }) } };
+  assert.equal(await f.run(restoreVideoCache, [config, 'old', 'current', 30]), false);
+  assert.equal(typeof finish, 'function');
+  await f.run(persistVideoCache, [new Blob([bytes]), config]);
+  finish(new Uint8Array(32));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.records.size, 1);
+  assert.equal(f.blobs.length, 0);
+  f.context.crypto = webcrypto;
+  assert.equal(await f.run(restoreVideoCache, [config, 'new', 'current']), true);
+});

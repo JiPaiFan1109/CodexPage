@@ -2,6 +2,26 @@
 . (Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1')
 . (Join-Path $PSScriptRoot '../engine/scripts/multi-instance.ps1')
 function Assert($Value,$Message){if(-not $Value){throw $Message}}
+$rotationRoot=Join-Path ([IO.Path]::GetTempPath()) ('monitor-rotation-'+[guid]::NewGuid().ToString('N'))
+try {
+  [IO.Directory]::CreateDirectory($rotationRoot)|Out-Null
+  $log=Join-Path $rotationRoot 'monitor-error.log'
+  [IO.File]::WriteAllBytes($log,[byte[]]::new(1MB))
+  Write-DreamSkinMonitorError $rotationRoot 'first rotation'
+  Assert ((Get-Item -LiteralPath ($log+'.1')).Length -eq 1MB) 'Monitor log did not rotate at 1 MiB'
+  Assert ((Get-Content -Raw -LiteralPath $log) -match 'first rotation') 'Monitor did not write to the new log'
+  [IO.File]::WriteAllBytes($log,[byte[]]::new(1MB+8))
+  Write-DreamSkinMonitorError $rotationRoot 'second rotation'
+  Assert ((Get-Item -LiteralPath ($log+'.1')).Length -eq (1MB+8)) 'Monitor did not replace the old rotated file'
+  Assert (@(Get-ChildItem -LiteralPath $rotationRoot).Count -eq 2) 'Monitor retained extra log backups'
+  Write-DreamSkinMonitorError (Join-Path $rotationRoot 'missing') 'must remain nonfatal'
+} finally {
+  foreach($name in 'monitor-error.log','monitor-error.log.1'){
+    $path=Join-Path $rotationRoot $name
+    if(Test-Path -LiteralPath $path -PathType Leaf){[IO.File]::Delete($path)}
+  }
+  if(Test-Path -LiteralPath $rotationRoot){[IO.Directory]::Delete($rotationRoot)}
+}
 $install=[pscustomobject]@{Executable='C:\Codex\ChatGPT.exe'}
 function App($id,$port,$parent=999){[pscustomobject]@{ProcessId=$id;ParentProcessId=$parent;ExecutablePath=$install.Executable;CommandLine="ChatGPT.exe --remote-debugging-port=$port"}}
 $script:browserSuffix='a'

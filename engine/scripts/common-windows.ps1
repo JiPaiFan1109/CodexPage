@@ -83,13 +83,13 @@ function Write-DreamSkinStartResult {
   param(
     [Parameter(Mandatory = $true)][string]$StateRoot,
     [Parameter(Mandatory = $true)][string]$Token,
-    [Parameter(Mandatory = $true)][ValidateSet('success', 'failure')][string]$Outcome,
+    [Parameter(Mandatory = $true)][ValidateSet('success', 'failure', 'pending')][string]$Outcome,
     [Parameter(Mandatory = $true)][string]$Category,
     [Parameter(Mandatory = $true)][string]$AppearanceRecovery
   )
   if ($script:DreamSkinStartResultCategories -cnotcontains $Category -or
     $script:DreamSkinStartAppearanceRecoveryStates -cnotcontains $AppearanceRecovery -or
-    ($Outcome -ceq 'success' -and $Category -cne 'none') -or
+    ($Outcome -cin @('success','pending') -and $Category -cne 'none') -or
     ($Outcome -ceq 'failure' -and $Category -ceq 'none')) {
     throw 'Dream Skin start result fields are invalid.'
   }
@@ -170,16 +170,37 @@ function Read-DreamSkinStartResult {
     [int64]$result.schemaVersion -ne 1 -or
     $result.token -isnot [string] -or "$($result.token)" -cne $Token -or
     $result.outcome -isnot [string] -or
-    @('success', 'failure') -cnotcontains "$($result.outcome)" -or
+    @('success', 'failure', 'pending') -cnotcontains "$($result.outcome)" -or
     $result.category -isnot [string] -or
     $script:DreamSkinStartResultCategories -cnotcontains "$($result.category)" -or
     $result.appearanceRecovery -isnot [string] -or
     $script:DreamSkinStartAppearanceRecoveryStates -cnotcontains "$($result.appearanceRecovery)" -or
-    ("$($result.outcome)" -ceq 'success' -and "$($result.category)" -cne 'none') -or
+    ("$($result.outcome)" -cin @('success','pending') -and "$($result.category)" -cne 'none') -or
     ("$($result.outcome)" -ceq 'failure' -and "$($result.category)" -ceq 'none')) {
     throw 'Dream Skin start returned invalid structured result values.'
   }
   return $result
+}
+
+function Test-DreamSkinPendingVerificationOutput {
+  param([AllowEmptyCollection()][object[]]$Output)
+  try {
+    $payload = ($Output -join "`n") | ConvertFrom-Json -ErrorAction Stop
+    $targets = @($payload.targets)
+    if ($targets.Count -eq 0) { return $false }
+    foreach ($target in $targets) {
+      $r = $target.result
+      # A hidden, matching payload is prepared, not proof of visible playback.
+      if ($r.installed -ne $true -or $r.stylePresent -ne $true -or
+          $r.documentHidden -ne $true -or $r.documentVisibility -cne 'hidden' -or
+          -not $r.expectedVersion -or $r.version -cne $r.expectedVersion -or
+          -not $r.expectedRevision -or $r.revision -cne $r.expectedRevision -or
+          -not $r.expectedThemeId -or $r.themeId -cne $r.expectedThemeId -or
+          $r.businessClassPollution -ne 0 -or
+          $r.readiness.structurePass -ne $true -or $r.readiness.viewportPass -ne $true) { return $false }
+    }
+    return $true
+  } catch { return $false }
 }
 
 function Enter-DreamSkinOperationLock {

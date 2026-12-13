@@ -10,20 +10,31 @@ $window=$null
 try{
   [void][IO.Directory]::CreateDirectory($fixture)
   $media=@'
-function Initialize-DynamicMedia {param($InstallRoot)}
+. '__COMMON__'
+function Initialize-DynamicMedia {param($InstallRoot);$script:fixtureRoot=$InstallRoot}
 function Test-DreamSkinExternalSourceMissing {param($StateRoot);return $false}
 function Get-DreamSkinCodexInstall {[pscustomobject]@{Version='26.1013.4894.0';Executable='C:\fixture\ChatGPT.exe'}}
-function Read-DreamSkinState {param($Path);if(Test-Path (Join-Path (Split-Path $Path -Parent) 'connected')){[pscustomobject]@{port=9345;browserId='fixture-id'}}}
+function Read-DreamSkinState {param($Path);if(Test-Path (Join-Path (Split-Path $Path -Parent) 'connected')){[pscustomobject]@{port=9345;browserId='fixture-id';renderingPending=([IO.File]::ReadAllText((Join-Path $script:fixtureRoot 'mode')) -like 'pending*')}}}
 function Get-DreamSkinVerifiedCdpIdentityForAnyRegistered {param($Port);[pscustomobject]@{Identity=[pscustomobject]@{BrowserId='fixture-id'};Codex=[pscustomobject]@{Version='26.1013.4894.0'}}}
+function Get-DreamSkinNodeRuntime {[pscustomobject]@{Path='fixture-node'}}
+function Invoke-DreamSkinNative {
+  param($FilePath,$ArgumentList)
+  if($ArgumentList -notcontains '--verify'){throw 'Pending refresh must be read-only'}
+  $r=@{installed=$true;stylePresent=$true;version='1';expectedVersion='1';themeId='custom';expectedThemeId='custom';revision='abc';expectedRevision='abc';documentVisibility='hidden';documentHidden=$true;businessClassPollution=0;readiness=@{structurePass=$true;viewportPass=$true}}
+  $code=if([IO.File]::ReadAllText((Join-Path $script:fixtureRoot 'mode')) -eq 'pending-visible'){0}else{2}
+  [pscustomobject]@{ExitCode=$code;Output=@((@{targets=@(@{result=$r})}|ConvertTo-Json -Depth 8))}
+}
 function Invoke-DynamicEngine {
-  param($StateRoot)
+  param($StateRoot,[switch]$ConnectionOnly)
   $mode=[IO.File]::ReadAllText((Join-Path $StateRoot 'mode'))
   if($mode -in @('healthy','preview')){throw 'Healthy/preview startup must never invoke engine'}
   if($mode -eq 'cancel'){throw [OperationCanceledException]::new('cancelled')}
   if($mode -eq 'failure'){throw '应用失败：cdp-endpoint-unavailable'}
+  if($mode -eq 'pending' -and -not $ConnectionOnly){throw 'Connect did not forward connection-only mode'}
   [IO.File]::WriteAllText((Join-Path $StateRoot 'connected'),'true')
 }
 '@
+  $media=$media.Replace('__COMMON__',(Join-Path $repo 'engine/scripts/common-windows.ps1').Replace("'","''"))
   [IO.File]::WriteAllText((Join-Path $fixture 'media.ps1'),$media,[Text.UTF8Encoding]::new($true))
   [IO.File]::WriteAllText((Join-Path $fixture 'skin-manager.ps1'),(". '"+(Join-Path $repo 'scripts/skin-manager.ps1').Replace("'","''")+"'"),[Text.UTF8Encoding]::new($true))
   [IO.File]::WriteAllText((Join-Path $fixture 'wallpaper-library.ps1'),@'
@@ -35,9 +46,11 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
   $window=New-DynamicSkinManagerWindow
   $controls=@{}
   foreach($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $repo 'scripts/skin-manager.xaml')),'x:Name="([^"]+)"')){$controls[$match.Groups[1].Value]=$window.FindName($match.Groups[1].Value)}
-  foreach($mode in @('library-failure','cancel','failure','success','healthy','preview')){
+  foreach($mode in @('library-failure','cancel','failure','success','healthy','preview','pending')){
+    if($mode -eq 'pending'){Remove-Item -LiteralPath (Join-Path $fixture 'connected')}
     [IO.File]::WriteAllText((Join-Path $fixture 'mode'),$mode)
     $script:SkinManager=@{Window=$window;Controls=$controls;ModuleRoot=$fixture;InstallRoot=$fixture;StateRoot=$fixture;Busy=$false;PrepareOnly=$false;Selected=$null;Status=[pscustomobject]@{Error=$null;CurrentId=$null};Connection=[pscustomobject]@{Available=$true;Connected=$false};Timer=[Windows.Threading.DispatcherTimer]::new()}
+    $controls.ToastMessage.Text=''
     $script:SkinManager.PrepareOnly=$mode -eq 'preview'
     Start-DynamicManagerStartup
     Assert ($script:SkinManager.PendingOperation -eq 'LibraryLoad') 'Startup must load the saved collection before connecting'
@@ -46,8 +59,11 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
     Complete-DynamicManagerWork
     if($mode -eq 'library-failure'){
       Assert (-not $script:SkinManager.Busy -and $null -eq $script:SkinManager.Worker -and $window.FindName('GalleryCount').Text -eq '未加载') 'Library failure must release work and must not report an empty collection'
-      Assert ($controls.EmptyTitle.Text -eq '暂时无法读取壁纸库' -and -not $script:SkinManager.StartupConnectionPending) 'Library failure must retain readable error and stop automatic connection'
-      Assert ($controls.ConfirmAcceptButton.Content -eq '重新读取') 'Library failure must offer an explicit retry'
+      Assert ($controls.EmptyTitle.Text -ceq '暂时无法读取壁纸库') 'Library failure must retain a readable title'
+      if($controls.EmptyHint){
+        Assert ($controls.EmptyHint.Text -ceq '请关闭并重新打开 CodexPage 后再试') 'Library failure must explain how to retry'
+      }
+      Assert (-not $script:SkinManager.StartupConnectionPending) 'Library failure must stop automatic connection'
       Complete-DynamicManagerConfirmation $false
       if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()}
       continue
@@ -69,11 +85,27 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
     if($mode -in @('success','healthy','preview')){
       Assert ($script:SkinManager.Connection.Connected -and $controls.ConnectionLabel.Text -eq '连接成功') 'Successful worker did not update connection badge'
       Assert ($controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Healthy/preview startup unexpectedly invoked the engine'
+    }elseif($mode -eq 'pending'){
+      Assert ($script:SkinManager.Connection.Connected -and $script:SkinManager.Connection.Reason -eq 'waiting-visible') 'Pending connection was lost in the worker'
+      Assert ($controls.ConnectionDetail.Text -ceq '等待窗口显示') 'Hidden-ready connection needs a waiting status'
+      Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmationTitle.Text -ceq '请先显示 Codex 窗口' -and $controls.ConfirmAcceptButton.Content -ceq '重新检查') 'Hidden-ready connection must offer a display check'
+      Assert ($controls.ProblemExpander.Visibility -eq 'Collapsed') 'Waiting prompt must not display failure diagnostics'
+      Assert ($controls.ToastMessage.Text -notlike '连接成功*') 'Pending worker emitted success toast'
+      $savedItems=$script:SkinManager.Items
+      [IO.File]::WriteAllText((Join-Path $fixture 'mode'),'pending-visible')
+      Start-DynamicManagerWork ConnectionProbe
+      $deadline=[datetime]::UtcNow.AddSeconds(15)
+      while(-not $script:SkinManager.Async.IsCompleted){if([datetime]::UtcNow -gt $deadline){throw 'Pending probe timed out'};Start-Sleep -Milliseconds 30}
+      Complete-DynamicManagerWork
+      Assert ($script:SkinManager.Connection.Reason -eq 'connected' -and $controls.ConnectionLabel.Text -eq '连接成功') 'Pending worker did not recover after visible verification'
+      Assert ($controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Confirmed rendering must dismiss the waiting prompt'
+      Assert ([object]::ReferenceEquals($savedItems,$script:SkinManager.Items)) 'Read-only connection probe replaced gallery items'
     }elseif($mode -eq 'failure'){
       Assert (-not $script:SkinManager.Connection.Connected -and $controls.ConnectionLabel.Text -eq '已找到Codex') 'Failure reverted to misleading missing-install state'
-      Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmationTitle.Text -eq '连接 Codex未完成') 'Connection failure details were not displayed'
-      Assert ($controls.OpenButton.ToolTip -like '*暂时无法连接 Codex*') 'Connection failure reason was discarded'
-      Assert ($controls.ConfirmAcceptButton.Content -eq '重新连接') 'Connection failure must offer an explicit retry'
+      $expectedFailure='暂时无法连接 Codex。请确认 Codex 已打开，再点击左下角 Codex 图标重试。'
+      Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmationTitle.Text -ceq '连接 Codex未完成') 'Connection failure details were not displayed'
+      Assert ($controls.ConfirmationMessage.Text -ceq $expectedFailure -and $controls.ConfirmAcceptButton.Content -ceq '重新连接') 'Connection failure must explain how to retry'
+      Assert ([string]$controls.OpenButton.ToolTip -like "$expectedFailure*") 'Connection failure reason was discarded'
       Complete-DynamicManagerConfirmation $false
     }else{
       Assert ($controls.StatusText.Text -eq '已取消连接。' -and $controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Cancellation was presented as a failure'
@@ -82,7 +114,7 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
     Assert ($null -eq $script:SkinManager.Worker -and -not $script:SkinManager.Busy) 'Completed/cancelled startup was retried automatically'
     if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()}
   }
-  'PASS automatic startup worker: cancellation, failure, verified success, healthy reuse, read-only preview, loading and one-shot protection'
+  'PASS automatic startup worker: gallery failure, cancellation, failure, verified success, healthy reuse, read-only preview, pending recovery, loading and one-shot protection'
 }finally{
   if($script:SkinManager.Worker){$script:SkinManager.Worker.Stop();$script:SkinManager.Worker.Dispose()}
   if($script:SkinManager.Runspace){$script:SkinManager.Runspace.Dispose()}

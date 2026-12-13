@@ -14,7 +14,7 @@ try {
   $engine=Join-Path $root 'engine/scripts'
   [void][IO.Directory]::CreateDirectory($engine)
   $fixture=@'
-param([switch]$PromptRestart,[string]$ResultToken)
+param([switch]$PromptRestart,[string]$ResultToken,[switch]$ConnectionOnly)
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Start-Sleep -Milliseconds 350
 $mode=[IO.File]::ReadAllText((Join-Path $root 'fixture-mode'))
@@ -22,9 +22,11 @@ if($mode -eq 'missing'){exit 7}
 $outcome='success';$category='none'
 if($mode -eq 'cancelled'){$outcome='failure';$category='cancelled'}
 if($mode -eq 'failure'){$outcome='failure';$category='cdp-launch-failed'}
+if($mode -like 'pending*'){$outcome='pending'}
+if($mode -eq 'pending-connect' -and -not $ConnectionOnly){throw 'Connection-only mode was not forwarded'}
 $json=@{schemaVersion=1;token=$ResultToken;outcome=$outcome;category=$category;appearanceRecovery='not-needed'}|ConvertTo-Json -Compress
 [IO.File]::WriteAllText((Join-Path $root ('.start-result-'+$ResultToken+'.json')),$json)
-if($mode -eq 'nonzero'){exit 7}
+if($mode -in @('nonzero','pending-nonzero')){exit 7}
 exit 0
 '@
   foreach($name in @('start-dream-skin.ps1','restore-dream-skin.ps1')){
@@ -56,6 +58,19 @@ exit 0
     "PASS $mode"
   }
   if((Invoke-DynamicEngine -StateRoot $root -Restore) -ne $false){throw 'Cancelled restore was not preserved'}
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'pending-connect')
+  Invoke-DynamicEngine -StateRoot $root -ConnectionOnly
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'pending')
+  foreach($restore in @($false,$true)){
+    $failure=$null
+    try{Invoke-DynamicEngine -StateRoot $root -Restore:$restore}catch{$failure=$_}
+    if(-not $failure){throw 'Apply/restore accepted pending as a committed result'}
+  }
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'pending-nonzero')
+  $failure=$null
+  try{Invoke-DynamicEngine -StateRoot $root -ConnectionOnly}catch{$failure=$_}
+  if(-not $failure){throw 'Pending connection accepted a failing process'}
+  'PASS pending is only accepted for a successful connection-only child; apply/restore remain strict'
 } finally {
   $env:LOCALAPPDATA=$originalLocalAppData
   $resolved=[IO.Path]::GetFullPath($sandbox)
