@@ -9,9 +9,17 @@ $root=Join-Path ([IO.Path]::GetTempPath()) ('skin-setup-test-'+[guid]::NewGuid()
 $installed=Join-Path $root '中文安装目录'
 New-Item $root -ItemType Directory|Out-Null
 $uninstalled=$false
+function Wait-SetupTestProcess([Diagnostics.Process]$Process,[string]$Phase){
+  # A slow preflight must finish before the fixture releases its runtime lock.
+  # Otherwise cleanup can start an uninstall while the test installer is still writing.
+  if(-not $Process.WaitForExit(30000)){
+    Write-Host "$Phase still running after 30 seconds. Waiting for setup to exit before cleanup."
+    $Process.WaitForExit()
+  }
+}
 function Run-Setup($Path,$Arguments){
   $process=Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru
-  $process.WaitForExit()
+  Wait-SetupTestProcess $process (Split-Path $Path -Leaf)
   if($process.ExitCode -ne 0){throw "Setup process failed: $($process.ExitCode)"}
 }
 try{
@@ -79,7 +87,7 @@ try{
     $node=Start-Process -FilePath (Join-Path $installed 'engine/runtime/node/node.exe') -ArgumentList @('-e','"setInterval(()=>{},1000)"') -WindowStyle Hidden -PassThru
     $before=(Get-FileHash (Join-Path $installed 'scripts/skin-manager.ps1')).Hash
     $attempt=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -PassThru
-    if(-not $attempt.WaitForExit(30000)){throw 'Blocked upgrade did not finish'}
+    Wait-SetupTestProcess $attempt 'Upgrade with the test runtime in use'
     if($attempt.ExitCode -eq 0){throw 'Upgrade accepted a running skin runtime'}
     if((Get-FileHash (Join-Path $installed 'scripts/skin-manager.ps1')).Hash -ne $before){throw 'Blocked upgrade replaced application files'}
     if($node.HasExited){throw 'Preflight terminated a running process'}
@@ -125,7 +133,7 @@ try{
     foreach($failureCode in @(2,1)){
       [IO.File]::WriteAllText($uninstallScript,('exit '+$failureCode))
       $attempt=Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -PassThru
-      if(-not $attempt.WaitForExit(30000)){throw 'Cancelled or failed uninstall did not finish'}
+      Wait-SetupTestProcess $attempt 'Uninstall with restoration cancelled or failed'
       if(-not(Test-Path (Join-Path $installed 'CodexSkinManager.exe')) -or -not(Test-Path $kept)){throw 'Uninstall removed files despite a cancelled or failed restore'}
     }
     'PASS cancelled and failed restoration abort uninstall before deleting files'

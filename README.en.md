@@ -26,6 +26,8 @@ CP-B9HJX2999QGZDG
 
 **Send it back.** Select your creation in 我的作品 (My works). Choose 生成 CodexPage 码 (Generate code), then 上传并复制 CodexPage 码 (Upload and copy). Share the new code with a friend. Each person gets an editable copy. Changes stay with that copy.
 
+If the preview asks for 上传钥匙 (upload key), request one from the maintainer. **Downloads and imports work without a key.**
+
 Creating a code uploads the design and its images and videos. The combined media limit is 100 MiB. Anyone with the code can import the work, so check the text, media, and author credit before sharing. **The design of a to-do list travels with the theme. Its contents stay on your computer.**
 
 ## Pick one of 13 themes
