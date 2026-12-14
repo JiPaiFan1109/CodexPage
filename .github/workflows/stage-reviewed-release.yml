@@ -28,7 +28,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $sha=(git rev-parse HEAD).Trim()
           $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $run.name -ne 'Windows UX regression review' -or $run.head_sha -ne $sha -or $run.conclusion -ne 'success'){throw 'Reviewed run does not match release source'}
+          if($LASTEXITCODE -ne 0 -or $run.name -ne 'Windows UX regression review' -or $run.head_sha -ne $sha -or $run.event -ne 'push' -or $run.head_branch -ne 'main' -or $run.conclusion -ne 'success'){throw 'Reviewed run does not match release source'}
           $version=[IO.File]::ReadAllText((Join-Path $PWD 'VERSION')).Trim()
           if($env:RELEASE_TAG -cne ('v'+$version)){throw 'Release tag/version mismatch'}
           $release=@((gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json) | Where-Object tag_name -eq $env:RELEASE_TAG) | Select-Object -First 1
@@ -40,10 +40,8 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: reviewed
-      - name: Verify and sign reviewed package
+      - name: Verify the reviewed package and its upload configuration
         shell: powershell
-        env:
-          UPDATE_SIGNING_KEY_XML: ${{ secrets.UPDATE_SIGNING_KEY_XML }}
         run: |
           $ErrorActionPreference='Stop'
           $version=[IO.File]::ReadAllText((Join-Path $PWD 'VERSION')).Trim()
@@ -52,13 +50,22 @@ jobs:
             $file=Join-Path $checksum.DirectoryName $parts[1]
             if((Get-FileHash $file).Hash -ine $parts[0]){throw 'Reviewed artifact checksum mismatch'}
           }
-          .\scripts\sign-update.ps1 -OutputDirectory reviewed -NotesPath "docs/releases/v$version-app-notes.txt"
-          .\scripts\get-release-assets.ps1 -OutputDirectory reviewed -Version $version
           Expand-Archive -LiteralPath "reviewed/CodexPage-$version-windows-x64.zip" -DestinationPath reviewed/package
           foreach($line in [IO.File]::ReadAllLines((Join-Path $PWD 'reviewed/package/SHA256SUMS.txt'))){
             $parts=$line -split '  ',2
             if((Get-FileHash (Join-Path $PWD ('reviewed/package/'+$parts[1]))).Hash -ine $parts[0]){throw 'Reviewed ZIP inventory mismatch'}
           }
+          .\scripts\check-release-docs.ps1 -RequireRelease
+          & .\reviewed\package\engine\runtime\node\node.exe .\scripts\check-packaged-sharing.mjs .\reviewed\package
+          if($LASTEXITCODE -ne 0){throw 'Reviewed installer lacks MineCodex upload access'}
+      - name: Sign the validated installer
+        shell: powershell
+        env:
+          UPDATE_SIGNING_KEY_XML: ${{ secrets.UPDATE_SIGNING_KEY_XML }}
+        run: |
+          $version=[IO.File]::ReadAllText((Join-Path $PWD 'VERSION')).Trim()
+          .\scripts\sign-update.ps1 -OutputDirectory reviewed -NotesPath "docs/releases/v$version-app-notes.txt"
+          .\scripts\get-release-assets.ps1 -OutputDirectory reviewed -Version $version
       - name: Stage all assets without publishing
         shell: powershell
         env:

@@ -36,20 +36,24 @@ CodexPage 通过现有 `Get-DreamSkinCodexInstall` 检测当前用户注册的�
 
 发行程序没有项目代码签名证书；Node.js 的上游签名验证不代表本项目 EXE 已签名。使用 Release 校验文件核对下载内容，不要求关闭 Windows 安全保护。
 
+
 ### MineCodex 主题与分享服务
 
 普通启动只读取主题目录和小图。13 套源文件位于 `engine/minecodex/themes/`，供创作、完整主题测试和出包校验使用。发行包携带 `theme-catalog.json` 和 `previews/`。用户点击下载后，客户端校验作品与素材，保存可修改的独立副本。通过作品库删除下载的副本可以恢复云端卡片。其他作品可能也在引用同一个媒体文件。
 
 客户端下载和导入已有作品码只需要服务地址。生成含媒体的云端码，还需要该服务的**客户端上传标识**。发布构建时由 `CODEXPAGE_MINECODEX_CLIENT_KEY` 传入。这个值会随应用分发，必须专供客户端使用。请勿填入个人凭证、存储管理密钥、服务端签名密钥或部署令牌。源码的 `engine/minecodex/cloud.json` 只保存服务地址。
 
-这个分支的 Windows 自动构建未配置客户端上传标识。测试包支持本地创作、下载 13 套主题和导入已有云端作品。需要测试生成码时，请在受信任的构建环境中提供服务端认可的客户端配置。正式分发前请用独立的测试库生成一枚含媒体的码，再在另一个空库导入并修改，确认两份作品各自保存。
+官方 main 推送和手动发行构建从同名 Actions secret 读取客户端标识，仅在构建最终安装包时注入。正式构建使用 `-RequireClientUpload`。若缺少配置，或全新用户目录中的 `share-info` 仍要求填写钥匙，构建会停止。拉取请求、其他分支和自行构建可以不提供这个标识，仍可在本地创作、下载和导入。
+
+
+发布前，用打包后的程序在空白作品库里生成一个含媒体的码，在另一个空库中导入、修改并重新打开。确认素材校验通过，且两个副本互不影响。
 
 ## 发布前文档检查
 
 运行 `powershell.exe -NoProfile -File scripts/check-release-docs.ps1`。构建会在下载运行时之前核对 `VERSION`、`package.json`、CHANGELOG 首条记录和中英文 README 的第一条版本记录。
 
 - 候选版的 CHANGELOG 标题以「候选版」结尾。两种语言分别链接到仓库内同版本的 `docs/releases/v版本号.md` 和 `docs/releases/v版本号.en.md`，校验器同时核对文件和标题。
-- 准备正式版本时，更新版本说明、展示页的下载提示和表格，两个版本链接均应指向该版本的 GitHub Release。运行 `powershell.exe -NoProfile -File scripts/check-release-docs.ps1 -RequireRelease`，确认候选版提示和临时链接已经更新。
+- 准备正式版本时，更新版本说明、展示页的下载提示和表格，两个版本链接均应指向该版本的 GitHub Release。手动发行工作流使用 `-RequireRelease` 检查正式版。
 - ZIP 保留中英文说明、字幕和截图，短片与地球演示通过链接播放。安装程序只提取运行所需文件。主题资源仍在用户点击后下载。
 
-[4.0.0 使用指南](releases/v4.0.0.md) · [工程安全说明](../SECURITY.md)
+[4.0.0 使用指南](minecodex/quick-start.md) · [工程安全说明](../SECURITY.md)

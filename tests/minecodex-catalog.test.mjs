@@ -63,7 +63,7 @@ test('the 13 bundled themes follow the flat selector order and retain matching s
   assert.deepEqual(development.map(theme => theme.key), rows.map(row => row.key));
 
   // Give the real loader a staged manifest. Even a stray local package on disk must stay unlisted.
-  for (const file of ['theme-catalog.mjs', 'schema.mjs', 'preset-library.mjs', 'cloud-share.mjs', 'work-summary.cjs', 'send-marks.cjs']) {
+  for (const file of ['theme-catalog.mjs', 'schema.mjs', 'preset-library.mjs', 'cloud-share.mjs', 'state-file.mjs', 'work-summary.cjs', 'send-marks.cjs']) {
     await copyFile(new URL('../engine/minecodex/' + file, import.meta.url), join(root, file));
   }
   const themes = rows.filter(row => row.distribution === 'download');

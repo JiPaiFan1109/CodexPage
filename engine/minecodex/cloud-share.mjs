@@ -2,7 +2,7 @@
 // the code imports all of it in one step. The service is cloud/minecodex-share (Cloudflare Worker + R2).
 // Offline MC1 codes keep working; they carry settings only.
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readStateFile, updateStateFile } from './state-file.mjs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -44,13 +44,7 @@ function cleanUrls(value) {
   return urls;
 }
 
-async function readJsonFile(file, maxBytes = 16 * 1024) {
-  try {
-    const info = await lstat(file);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return JSON.parse((await readFile(file, 'utf8')).replace(/^﻿/, ''));
-  } catch { return null; }
-}
+const readJsonFile = file => readStateFile(file, 16 * 1024).catch(() => null);
 
 const userConfigPath = stateRoot => path.join(stateRoot, 'minecodex', 'cloud.json');
 const SHARES_FILE_MAX_BYTES = 1024 * 1024;
@@ -70,12 +64,10 @@ export async function readCloudConfig(stateRoot, { packageFile = PACKAGE_CONFIG 
 
 async function writeUserConfig(stateRoot, change) {
   const file = userConfigPath(stateRoot);
-  const current = await readJsonFile(file) ?? {};
-  const next = { v: 1, ...change(current) };
-  await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(next), 'utf8');
-  await rename(temporary, file);
+  await updateStateFile(file, async () => {
+    const current = await readStateFile(file, 16 * 1024, { archive: 'unreadable' }) ?? {};
+    return { v: 1, ...change(current) };
+  });
 }
 
 export async function saveCloudKey(stateRoot, key) {
@@ -91,21 +83,14 @@ export async function clearCloudKey(stateRoot) {
 // Delete tokens let the author make a code stop working later; they never leave this computer.
 export async function rememberCloudShare(stateRoot, entry) {
   const file = path.join(stateRoot, 'minecodex', 'cloud-shares.json');
-  // 200 entries with long work names reach about 70 KiB; the 16 KiB config limit used to drop the whole list.
-  const current = await readJsonFile(file, SHARES_FILE_MAX_BYTES);
-  if (current === null) {
-    // Keep an unreadable list instead of overwriting it, so its delete tokens are not lost.
-    try {
-      await lstat(file);
-      await rename(file, `${file}.unreadable-${Date.now()}`);
-    } catch { /* no previous list */ }
-  }
-  const list = Array.isArray(current?.shares) ? current.shares.filter(item => item?.code !== entry.code).slice(-199) : [];
-  list.push(entry);
-  await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify({ v: 1, shares: list }), 'utf8');
-  await rename(temporary, file);
+  await updateStateFile(file, async () => {
+    const current = await readStateFile(file, SHARES_FILE_MAX_BYTES, {
+      valid: data => Array.isArray(data?.shares), archive: 'unreadable',
+    });
+    const shares = (current?.shares ?? []).filter(item => item?.code !== entry.code).slice(-199);
+    shares.push(entry);
+    return { v: 1, shares };
+  });
 }
 
 const messages = {

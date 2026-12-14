@@ -8,6 +8,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-release-docs.ps1') -RepositoryRoot $repo | Write-Host
+$clientKey=$env:CODEXPAGE_MINECODEX_CLIENT_KEY
+if($clientKey){
+  Remove-Item Env:CODEXPAGE_MINECODEX_CLIENT_KEY
+  if($clientKey -cnotmatch '^[A-Za-z0-9_-]{20,128}$'){throw 'Invalid MineCodex client key format.'}
+}
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo 'dist' }
 . (Join-Path $PSScriptRoot 'install.ps1')
 $pin = Get-Content (Join-Path $PSScriptRoot 'node-runtime.json') -Raw | ConvertFrom-Json
@@ -33,9 +38,10 @@ try {
     'VERSION','LICENSE','THIRD_PARTY_NOTICES.md','README.md','README.en.md','CHANGELOG.md','SECURITY.md','docs/earth-background.md','docs/images/wechat-donation.jpg','Install.cmd',
     'docs/images/focus-preview-day.png','docs/images/focus-preview-night.png','docs/images/app-icon.png','docs/images/skin-manager.png','docs/images/skin-manager-v2.0.0.png','docs/windows-application.md','docs/windows-application-validation.md','docs/pre-release-audit.md',
     # ZIP readers get both guides and the screenshots. Inno only installs runtime files.
-    'docs/images/sea-letter.jpg','docs/images/sea-letter-en.jpg','docs/images/codexpage-library.jpg',
+    'docs/images/codexpage-wordmark-night.png','docs/images/sea-letter.jpg','docs/images/sea-letter-en.jpg','docs/images/codexpage-library.jpg',
     'docs/images/minecodex-editor.jpg','docs/images/minecodex-library.jpg','docs/images/minecodex-states.jpg','docs/images/minecodex-states-en.jpg',
     'docs/media/codexpage-4.en.vtt','docs/media/codexpage-4.zh-CN.vtt','docs/releases/v4.0.0.md','docs/releases/v4.0.0.en.md',
+    'docs/minecodex/quick-start.md','docs/minecodex/quick-start.en.md',
     'scripts/install.ps1','scripts/manage-background.ps1','scripts/media.ps1','scripts/media-tools.ps1','scripts/ffmpeg-runtime.json','scripts/prepare-media-tools.ps1','scripts/node-runtime.json',
     'scripts/wallpaper-library.ps1','scripts/cloud-catalog.ps1','scripts/manager-cloud.ps1','scripts/cloud-service.json','scripts/wallpaper-preview.ps1','scripts/wallpaper-engine.ps1','scripts/skin-manager.ps1','scripts/skin-manager.xaml',
     'scripts/manager-theme.ps1','scripts/manager-theme.cs','scripts/manager-theme-palette.json','scripts/manager-thumbnails.cs',
@@ -60,7 +66,7 @@ try {
     'engine/minecodex/runtime-media.mjs','engine/minecodex/runtime-work-store.mjs','engine/minecodex/schema.mjs','engine/minecodex/share-code.mjs',
     'engine/minecodex/static-layers.mjs','engine/minecodex/timeline.mjs','engine/minecodex/work-file.mjs','engine/minecodex/work-follower.mjs',
     'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-store.mjs',
-    'engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
+    'engine/minecodex/state-file.mjs','engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
     'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs'
   )
@@ -105,13 +111,12 @@ try {
   # Stage only validated, distributable theme packages with their filtered catalog.
   # The optional shared client upload key belongs in the package only.
   # Public source and forks have no maintainer credentials. This is not an admin token.
-  if($env:CODEXPAGE_MINECODEX_CLIENT_KEY){
-    if($env:CODEXPAGE_MINECODEX_CLIENT_KEY -cnotmatch '^[A-Za-z0-9_-]{20,128}$'){throw 'Invalid MineCodex client key format.'}
+  if($clientKey){
     $cloudFile=Join-Path $stage 'engine/minecodex/cloud.json'
     $cloud=Get-Content -LiteralPath $cloudFile -Encoding UTF8 -Raw|ConvertFrom-Json
-    $cloud|Add-Member -NotePropertyName key -NotePropertyValue $env:CODEXPAGE_MINECODEX_CLIENT_KEY -Force
+    $cloud|Add-Member -NotePropertyName key -NotePropertyValue $clientKey -Force
     [IO.File]::WriteAllText($cloudFile,($cloud|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
-    Remove-Item Env:CODEXPAGE_MINECODEX_CLIENT_KEY
+    $clientKey=$null
   }
   & (Join-Path $runtime 'node.exe') (Join-Path $PSScriptRoot 'release-themes.mjs') stage (Join-Path $repo 'engine/minecodex') (Join-Path $stage 'engine/minecodex')
   if ($LASTEXITCODE -ne 0) { throw 'MineCodex theme release validation failed.' }

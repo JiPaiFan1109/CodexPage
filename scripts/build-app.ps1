@@ -1,10 +1,14 @@
 ﻿[CmdletBinding()]
 param([string]$NodeRuntimePath,[string]$IsccPath,[string]$OutputDirectory,
   [string]$EsbuildPackage,[string]$WebView2SdkPackage,
+  [switch]$RequireClientUpload,
   # Optional Authenticode signing. Without a certificate the build is unchanged (unsigned).
   [string]$SigningCertificateThumbprint,[string]$TimestampUrl='http://timestamp.digicert.com')
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
+if($RequireClientUpload -and -not $env:CODEXPAGE_MINECODEX_CLIENT_KEY){
+  throw 'An official build requires CODEXPAGE_MINECODEX_CLIENT_KEY.'
+}
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $repo 'dist'}
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 $canonicalSetupName='CodexPage-Setup.exe'
@@ -21,6 +25,10 @@ try {
   & (Join-Path $PSScriptRoot 'build-release.ps1') -NodeRuntimePath $NodeRuntimePath -OutputDirectory $buildRoot -EsbuildPackage $EsbuildPackage -WebView2SdkPackage $WebView2SdkPackage|Write-Host
   $package=Join-Path $buildRoot 'package'
   Expand-Archive -LiteralPath (Join-Path $buildRoot "CodexPage-$version-windows-x64.zip") -DestinationPath $package
+  if($RequireClientUpload){
+    & (Join-Path $package 'engine/runtime/node/node.exe') (Join-Path $PSScriptRoot 'check-packaged-sharing.mjs') $package
+    if($LASTEXITCODE -ne 0){throw 'MineCodex sharing preflight failed.'}
+  }
   New-Item $OutputDirectory -ItemType Directory -Force|Out-Null
   & $IsccPath ("/DSourceRoot=$package") ("/DAppVersion=$version") ("/O$OutputDirectory") (Join-Path $repo 'installer/windows.iss')
   if($LASTEXITCODE -ne 0){throw 'Windows setup compilation failed.'}
