@@ -23,12 +23,16 @@ const entries = new Map([
   ['/templates', ['tests/fixtures/minecodex-templates.json', 'application/json']],
   ['/static-layers.mjs', ['engine/minecodex/static-layers.mjs', 'text/javascript']],
   ['/fortune-cards.cjs', ['engine/minecodex/fortune-cards.cjs', 'text/javascript']],
+  ['/send-marks.cjs', ['engine/minecodex/send-marks.cjs', 'text/javascript']],
+  ['/todo-view.cjs', ['engine/minecodex/todo-view.cjs', 'text/javascript']],
   ['/schema.mjs', ['engine/minecodex/schema.mjs', 'text/javascript']],
   ['/timeline.mjs', ['engine/minecodex/timeline.mjs', 'text/javascript']],
   ['/particles.mjs', ['engine/minecodex/particles.mjs', 'text/javascript']],
   ['/launch.mjs', ['engine/minecodex/launch.mjs', 'text/javascript']],
   ['/scene-session.mjs', ['engine/minecodex/scene-session.mjs', 'text/javascript']],
   ['/renderer-host.mjs', ['engine/minecodex/renderer-host.mjs', 'text/javascript']],
+  ['/renderer-buddy.mjs', ['engine/minecodex/renderer-buddy.mjs', 'text/javascript']],
+  ['/prototypes/minecodex-host/live-buddy.js', ['prototypes/minecodex-host/live-buddy.js', 'text/javascript']],
   ['/football-send.mjs', ['engine/minecodex/football-send.mjs', 'text/javascript']],
   ['/chat-state.mjs', ['engine/minecodex/chat-state.mjs', 'text/javascript']],
   ['/renderer-work.mjs', ['engine/minecodex/renderer-work.mjs', 'text/javascript']],
@@ -90,7 +94,7 @@ const server = createServer(async (req, res) => {
   try {
     const source = await readFile(path.join(base, entry[0]));
     // Native browser modules need the same CJS default export that esbuild supplies in the runtime.
-    const body = req.url === '/fortune-cards.cjs'
+    const body = req.url.endsWith('.cjs')
       ? `const module = { exports: {} };\n${source}\nexport default module.exports;\n`
       : source;
     res.writeHead(200, { 'content-type': entry[1], 'cache-control': 'no-store' }).end(body);

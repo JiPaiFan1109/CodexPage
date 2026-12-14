@@ -92,6 +92,7 @@ $html=$head.Replace($html,('<head><style>'+ $initialStyle + '</style>'),1)
 [IO.File]::WriteAllText((Join-Path $app 'index.html'),$html,[Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/work-summary.cjs') -Destination (Join-Path $app 'work-summary.js')
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/fortune-cards.cjs') -Destination (Join-Path $app 'fortune-cards.js')
+Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/todo-view.cjs') -Destination (Join-Path $app 'todo-view.js')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'community-launch-assets.js') -Destination (Join-Path $app 'community-launch-assets.js')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'live-buddy.js') -Destination (Join-Path $app 'live-buddy.js')
 # Show only lightweight previews in the chooser until the user requests a theme.

@@ -17,7 +17,7 @@ export function startSceneSession(input, root, options = {}) {
   function render(next, transition) {
     const plan = planAnimatedLayers(work, { ...next, now: now() });
     if (active) active.update(plan, transition);
-    else active = mount(plan, root, { resolveBitmap, resolveVideo, readTime: now, todo: todoStore });
+    else active = mount(plan, root, { resolveBitmap, resolveVideo, readTime: now, todo: todoStore, mountCompanion: options.mountCompanion });
   }
 
   function validated(changes) {

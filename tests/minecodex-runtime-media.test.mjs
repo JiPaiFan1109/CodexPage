@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadRuntimeMedia } from '../engine/minecodex/runtime-media.mjs';
+import { loadRuntimeMedia, RUNTIME_MEDIA_CHUNK } from '../engine/minecodex/runtime-media.mjs';
+
+test('native and fallback decoding keep identical bytes across a chunk boundary', async () => {
+  const data = Buffer.alloc(RUNTIME_MEDIA_CHUNK + 2);
+  for (let i = 0; i < data.length; i++) data[i] = i & 255;
+  for (const view of [globalThis, { Blob, atob }]) {
+    let reads = 0, closes = 0;
+    const reader = {
+      size: data.length, type: 'image/webp',
+      next() {
+        const start = reads++ * RUNTIME_MEDIA_CHUNK;
+        return data.subarray(start, start + RUNTIME_MEDIA_CHUNK).toString('base64');
+      },
+      close() { closes++; },
+    };
+    const media = await loadRuntimeMedia(view, reader);
+    assert.deepEqual(Buffer.from(await media.arrayBuffer()), data);
+    assert.equal(reads, 2);
+    assert.equal(closes, 1);
+  }
+});
 
 test('cancels an in-flight chunk and closes its reader', { timeout: 2000 }, async () => {
   const controller = new AbortController();

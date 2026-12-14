@@ -75,13 +75,14 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
+| 2026-12-14 | [4.0.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.1) | Full-window wallpapers, responsive companions and improved tasks |
 | 2026-12-14 | [4.0.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.0) | MineCodex editor, 13 themes and sharing by code |
 | 2026-11-28 | [3.9.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.9.1) | Fixed hidden wallpapers on the Codex home and chat screens |
 | 2026-11-21 | [3.9.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.9.0) | Automatic wallpaper reconnection and on-demand video downloads |
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | Clearer messages, retry actions and copyable error details |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | Animated thumbnails and three video wallpapers |
 
-[4.0.0 release notes](docs/releases/v4.0.0.en.md) · [Full changelog](CHANGELOG.md)
+[4.0.1 release notes](docs/releases/v4.0.1.en.md) · [Full changelog](CHANGELOG.md)
 
 ## Media and troubleshooting
 

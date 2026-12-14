@@ -12,8 +12,8 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
   if (expectedFrame && (frame.id !== expectedFrame.id || frame.loaderId !== expectedFrame.loaderId ||
       frame.url + (frame.urlFragment ?? '') !== expectedUrl)) return null;
   const { executionContextId: contextId } = await session.send('Page.createIsolatedWorld', { frameId: frame.id, worldName });
-  const evaluate = async expression => {
-    const result = await session.send('Runtime.evaluate', { contextId, expression, awaitPromise: true, returnByValue: true });
+  const evaluate = async (expression, timeoutMs) => {
+    const result = await session.send('Runtime.evaluate', { contextId, expression, awaitPromise: true, returnByValue: true }, timeoutMs);
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   };
@@ -87,6 +87,9 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
   try {
     await evaluate(bundle);
     applyDay = launchDay(new Date());
+    // Applying a work includes every asset's open, transfer and decode. Allow
+    // extra time only for this operation. Individual reads and renewals keep
+    // their short deadlines and the renderer still expires on disconnect.
     const applying = evaluate(`(async () => {
       let expectedUrl = ${JSON.stringify(expectedUrl ?? null)};
       if (expectedUrl !== null && location.href !== expectedUrl) return null;
@@ -123,7 +126,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         },
       });
       return stale ? null : applied;
-    })()`);
+    })()`, 60000);
     // Keep the renderer lease alive while the apply request is reading media.
     if (contextAlive) scheduleRenewal();
     const applied = await applying;

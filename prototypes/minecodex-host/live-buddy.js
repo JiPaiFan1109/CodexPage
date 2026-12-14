@@ -118,17 +118,23 @@
         return { list: [one(m[1]), one(m[2])], skin: m[3], mouth }; })();
       this.wx = 0; this.rubbed = 0; this.rubAt = 0; this.near = false; this.noticedAt = -99;
       this.fx = []; this.pointer = null;
-      const img = new Image(); img.decoding = 'async';
-      img.onload = () => {
+      const prepare = img => {
         this.src = this.opt.clean ? cleanBorder(img) : img;
         if (!this.src.getContext) { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); this.src = c; }
         this.bounds = cellBounds(this.src, this.opt.cols, this.opt.rows);
         this.ready = true;
       };
+      canvas.style.pointerEvents = 'none';
+      this.on = false;
+      // The desktop renderer already decoded and budgeted this bitmap. It owns
+      // pointer routing, focus and disposal, independently of the editor stage.
+      if (opt.managed) { prepare(url); return; }
+      const img = new Image(); img.decoding = 'async';
+      img.onload = () => prepare(img);
       img.src = url;
       // The page above the companion (Codex's chat, the composer) would catch the pointer, so the canvas never takes
       // pointer events; a window-level listener asks each companion whether the press landed on its drawing.
-      canvas.style.pointerEvents = 'none'; this.on = false; LIVE.add(this); listen();
+      LIVE.add(this); listen();
     }
     // Rubbing the head pets the companion; a pointer arriving from afar gets noticed.
     sense(e, over) {
@@ -196,7 +202,14 @@
     hit(x, y) {
       if (!this.on || !this.ready || !this.layout || this.carry || !this.c.isConnected) return false;
       const r = this.c.getBoundingClientRect(), L = this.layout, lx = x - r.left, ly = y - r.top;
-      const u = (lx - (L.cx - L.fw / 2)) / L.fw, v = (ly - (L.foot - L.fh)) / L.fh;
+      if (!r.width || !r.height || lx < 0 || ly < 0 || lx >= r.width || ly >= r.height) return false;
+      let u = (lx - (L.cx - L.fw / 2)) / L.fw, v = (ly - (L.foot - L.fh)) / L.fh;
+      if (L.pose) {
+        const { a, b, c, d, ox, oy } = L.pose, det = a * d - b * c;
+        if (Math.abs(det) < .01) return false;
+        const dx = lx * this.c.clientWidth / r.width - ox, dy = ly * this.c.clientHeight / r.height - oy;
+        u = (dx * d - dy * c) / det; v = (a * dy - b * dx) / det;
+      }
       if (u < 0 || u > 1 || v < 0 || v > 1) return false;
       try {
         const c = L.cell, px = Math.floor(c.x + u * c.w), py = Math.floor(c.y + v * c.h);
@@ -207,6 +220,12 @@
     wake() { this.asleep = false; this.idleFor = 0; this.action = { kind: 'startle', at: this.t, dur: .55 }; this.emote('!'); }
     point(px, py) { if (this.pointer && Math.hypot(px - this.pointer[0], py - this.pointer[1]) > 2) { this.idleFor = 0; if (this.asleep) this.wake(); } this.pointer = [px, py]; }
     interactive(on) { this.on = on; }
+    poke() {
+      this.idleFor = 0;
+      if (this.asleep) this.wake();
+      this.action = { kind: 'poke', at: this.t, dur: .7 };
+      this.fx.push({ kind: 'heart', at: this.t, x: (Math.random() - .5) * .3 });
+    }
     // A press without moving is a poke. Moving picks the companion up by the back of its collar: the canvas moves to a
     // window-wide layer so it can be carried anywhere, the body swings under the collar and the legs kick. Letting go
     // drops it a short way; where it lands becomes its new place (opt.onMove receives the move in pixels).
@@ -228,7 +247,7 @@
         addEventListener('click', eat, true); setTimeout(() => removeEventListener('click', eat, true), 0);
         const carried = this.carry; this.press = null;
         if (carried) { carried.phase = 'falling'; carried.vy = Math.min(carried.vy * .55, 0); carried.vx = clamp(carried.vx * .7, -900, 900); }
-        else { this.action = { kind: 'poke', at: this.t, dur: .7 }; this.fx.push({ kind: 'heart', at: this.t, x: (Math.random() - .5) * .3 }); }
+        else this.poke();
         this.idleFor = 0; if (this.asleep) this.wake();
       };
       addEventListener('pointermove', move, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
@@ -360,8 +379,9 @@
     }
 
     draw(P, reduced) {
-      const c = this.c, x = this.x, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const c = this.c, x = this.x;
       const W = c.clientWidth, H = c.clientHeight; if (!W || !H) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2, this.opt.managed ? Math.sqrt(1024 * 1024 / (W * H)) : 2);
       if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
       x._dpr = dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
       const o = this.opt, st = this.state;
@@ -414,14 +434,23 @@
       const src = (i, j) => [cell.x + i / GX * cell.w, cell.y + j / GY * cell.h];
       const flip = P.turn < 0;
       x.save();
-      for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
+      // All free-standing poses are affine. A single draw avoids 120 clipped
+      // full-image draws per frame and gives the pointer the exact painted pose.
+      if (!K && this.opt.managed) {
+        const [ox, oy] = pts[0], right = pts[GX], bottom = pts[GY * (GX + 1)];
+        const a = right[0] - ox, b = right[1] - oy, c0 = bottom[0] - ox, d = bottom[1] - oy;
+        this.layout.pose = { a, b, c: c0, d, ox, oy };
+        x.imageSmoothingEnabled = !this.opt.pixel;
+        x.transform(a, b, c0, d, ox, oy);
+        x.drawImage(this.src, cell.x, cell.y, cell.w, cell.h, 0, 0, 1, 1);
+      } else for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
         const a = pts[j * (GX + 1) + i], b = pts[j * (GX + 1) + i + 1], cc = pts[(j + 1) * (GX + 1) + i], d = pts[(j + 1) * (GX + 1) + i + 1];
         const si = flip ? GX - i : i, si1 = flip ? GX - i - 1 : i + 1;
         tri(x, this.src, src(si, j), src(si1, j), src(si, j + 1), a, b, cc);
         tri(x, this.src, src(si1, j), src(si1, j + 1), src(si, j + 1), b, d, cc);
       }
       x.restore(); x.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (this.eyes && this.mood) this.closeEyes(x, pts, cell, flip, fh);
+      if (this.eyes && this.mood) this.closeEyes(x, pts, cell, !this.opt.managed && flip, fh);
       // Overlays above the head.
       const headX = K ? K.px : W / 2 + this.wx, headY = K ? fy0 : fy0 - lift;
       this.overlays(x, headX, headY, fw, fh, reduced);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { MAX_TODO_ITEMS, MAX_TODO_TEXT, normalizeTodo } from '../engine/minecodex/todo.mjs';
 import { readTodo, todoPath, writeTodo } from '../engine/minecodex/todo-store.mjs';
-import { createTodoStore } from '../engine/minecodex/todo-card.mjs';
+import { createTodoStore, restoreRemoved } from '../engine/minecodex/todo-card.mjs';
 import { attachRendererMediaBinding } from '../engine/minecodex/renderer-media-binding.mjs';
 import { validateWork } from '../engine/minecodex/schema.mjs';
 import { planLayers } from '../engine/minecodex/static-layers.mjs';
@@ -85,6 +85,48 @@ test('the page store saves every change and keeps local edits over a slower relo
   stop();
   assert.deepEqual(seen, [2, 2, 1, 1]);
   assert.equal(createTodoStore({}).canSave, false);
+});
+
+test('undo restores original places and preserves edits, new tasks and the item limit', () => {
+  const first = { id: 'first', text: '原任务', done: true };
+  const second = { id: 'second', text: '改过的内容', done: true };
+  const third = { id: 'third', text: '稍后', done: true };
+  const added = { id: 'new', text: '刚加的', done: false };
+  const removed = [{ item: first, index: 0 }, { item: third, index: 2 }];
+  const current = [second, added];
+  assert.deepEqual(restoreRemoved(current, removed), [first, second, third, added]);
+  assert.deepEqual(current, [second, added]);
+  assert.deepEqual(restoreRemoved([second, first], removed), [second, first, third]);
+  const full = Array.from({ length: MAX_TODO_ITEMS }, (_, i) => ({ id: 'id' + i, text: 'task ' + i }));
+  assert.deepEqual(restoreRemoved(full, removed), full);
+});
+
+test('a failed save is visible, keeps local changes on focus and can be retried', async () => {
+  let writes = 0, reads = 0;
+  let disk = normalizeTodo({});
+  const store = createTodoStore({
+    state: disk,
+    async save(value) {
+      if (++writes <= 2) throw new Error('disk temporarily unavailable');
+      disk = value;
+    },
+    async load() { reads++; return disk; },
+  });
+  const failures = [];
+  store.subscribe(() => failures.push(store.saveFailed));
+  store.update(state => { state.items.push({ id: 'new', text: '稍后保存' }); });
+  await store.refresh();
+  assert.equal(writes, 2);
+  assert.equal(reads, 0);
+  assert.equal(store.saveFailed, true);
+  assert.equal(store.state.items[0].text, '稍后保存');
+  await store.retry();
+  assert.equal(store.saveFailed, false);
+  assert.equal(writes, 3);
+  await store.refresh();
+  assert.equal(reads, 1);
+  assert.equal(disk.items[0].text, '稍后保存');
+  assert.deepEqual(failures, [false, true, false, false]);
 });
 
 test('the work keeps only the look of a to-do layer and the runtime adds the panel look', () => {

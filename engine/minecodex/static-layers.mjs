@@ -44,7 +44,8 @@ function planWork(input, { scene = 'home', time = 'day', now = new Date(), nickn
   const state = animate && ['thinking', 'done', 'error'].includes(hostState) ? hostState : 'idle';
   const palette = new Map(work.palette.map(({ id, v }) => [id, v]));
   palette.set('accent', work.theme.accent);
-  const assets = new Map(work.assets.map(({ id, kind, builtin }) => [id, Object.freeze(builtin ? { id, kind, builtin } : { id, kind })]));
+  const assets = new Map(work.assets.map(({ id, kind, builtin, eyes }) => [id,
+    Object.freeze({ id, kind, ...(builtin && { builtin }), ...(eyes && { eyes }) })]));
   const replacements = { ...clockLabels(now),
     称呼: typeof nickname === 'string' ? nickname.slice(0, 20).toWellFormed() : work.meta.nick,
     作品名: work.meta.name };
@@ -82,7 +83,7 @@ function planWork(input, { scene = 'home', time = 'day', now = new Date(), nickn
       }
     }
     // The to-do card borrows the work's panel look so it sits with the rest of the interface.
-    if (type === 'todo') Object.assign(props, { panel: work.theme.panel, blur: work.theme.blur, radius: work.theme.radius });
+    if (type === 'todo') Object.assign(props, { panel: work.theme.panel, blur: work.theme.blur, radius: work.theme.radius, look: work.theme.look });
     if (type === 'clock') {
       Object.assign(props, { clock: replacements.时间, dateLabel: props.date ? replacements.date : '' });
       if (animate) liveText.set(id, { minute: true, paint(node, labels) {
@@ -473,7 +474,9 @@ function buildLayer(doc, layer, resolveBitmap, budget, painters, animated, scene
     if (scene && type === 'media' && layer.asset?.kind === 'video') {
       prepareVideo(node, body, layer.asset, p, budget.videos, resolveVideo);
     }
-    const paint = body.firstElementChild ? null : drawMedia(body, type, layer.asset, p, resolveBitmap, budget, scene?.state);
+    const companion = type === 'sprite' && p.live && layer.asset && budget.mountCompanion
+      ? budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget) : null;
+    const paint = companion || (body.firstElementChild ? null : drawMedia(body, type, layer.asset, p, resolveBitmap, budget, scene?.state));
     if (animated && paint) painters.set(layer.id, paint);
   }
   const filter = reactionFilter(scene?.reactions.get(layer.id), scene?.accent);
@@ -490,7 +493,7 @@ function buildLayer(doc, layer, resolveBitmap, budget, painters, animated, scene
 // The caller supplies a positioned overlay root and retains ownership of its ImageBitmaps.
 // The optional --minecodex-sidebar-width CSS property describes the host's sidebar geometry.
 // todo: the page's to-do store (todo-card.mjs). With it, 待办清单 layers become clickable cards above Codex.
-export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, onLaunchEnd, readTime = () => new Date(), todo } = {}) {
+export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, onLaunchEnd, readTime = () => new Date(), todo, mountCompanion } = {}) {
   if (root?.nodeType !== 1 || !root.ownerDocument.defaultView) throw new TypeError('Expected a browser overlay element');
   if (hosts.has(root)) throw new Error('Static layers are already mounted in this overlay');
   const doc = root.ownerDocument;
@@ -498,6 +501,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
   let current = [];
   const renderer = root.hasAttribute('data-minecodex-overlay');
   let currentCanvases = [];
+  let currentEvents;
   let stopAnimation = () => {};
   let readAnimationClock = () => ({ time: 0, reactionStart: 0 });
   let playback;
@@ -513,7 +517,8 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
     if (disposed || updating) throw new Error('Static layer mount is unavailable');
     if (!plans.has(next)) throw new TypeError('Expected a plan from planLayers');
     updating = true;
-    const budget = { pixels: 16 * 1024 * 1024, canvases: [], particles: 300, particleLayers: 4, videos: [] };
+    const budget = { pixels: 16 * 1024 * 1024, canvases: [], particles: 300, particleLayers: 4, videos: [],
+      events: new AbortController(), buddies: 4, mountCompanion: renderer && next.scene !== 'launch' ? mountCompanion : null };
     let nextStop = () => {};
     const clock = carry ? readAnimationClock() : { time: 0, reactionStart: 0 };
     if (restartReaction) clock.reactionStart = clock.time;
@@ -539,7 +544,12 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       const split = renderer && next.scene !== 'launch';
       const background = split ? createContainer('background', -1) : createContainer(renderer ? 'opening' : undefined);
       const foreground = split ? createContainer('foreground', 2147483646) : null;
-      const widgets = split && todo?.canSave && next.layers.some(layer => layer.type === 'todo') ?
+      const isWidget = layer => (layer.type === 'todo' && todo?.canSave) ||
+        (layer.type === 'sprite' && layer.props.live && budget.mountCompanion);
+      const atLowerEdge = layer => layer.type === 'sprite' && isWidget(layer) &&
+        (layer.x <= 25 || layer.x >= 65) && layer.y >= 40;
+      const lowerBuddies = next.layers.filter(atLowerEdge);
+      const widgets = split && next.layers.some(isWidget) ?
         createContainer('widgets', 2147483646, true) : null;
       const containers = [background, foreground, widgets].filter(Boolean);
       const groups = new Map();
@@ -558,8 +568,16 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       const actors = [];
       const painters = new Map();
       const clockNodes = [];
+      // Some layouts stack a small digital clock above a to-do list. Desktop
+      // window controls occupy the top of that stack on current Codex builds.
+      const upperList = layer => layer.type === 'todo' && layer.x >= 60 && layer.y <= 20;
+      const clockAboveList = widgets && next.layers.find(layer =>
+        layer.type === 'clock' && layer.props.style === 'digital' && layer.x >= 60 && layer.y <= 10 &&
+        !animation?.tracks.get(layer.id)?.frames &&
+        next.layers.some(item => upperList(item) && item.region === layer.region && item.y > layer.y));
+      const clockSpace = clockAboveList ? Math.ceil(clockAboveList.props.size * (clockAboveList.props.date ? 2.2 : 1.2)) + 7 : 0;
       for (const layer of next.layers) {
-        const target = layer.type === 'todo' && widgets ? widgets : layer.region === 'front' && foreground ? foreground : background;
+        const target = widgets && isWidget(layer) ? widgets : layer.region === 'front' && foreground ? foreground : background;
         const groupKey = `${target === widgets ? 'widget:' : ''}${layer.region}`;
         if (!groups.has(groupKey)) {
           const group = doc.createElement('div');
@@ -572,6 +590,25 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
         }
         const track = animation?.tracks.get(layer.id);
         const node = buildLayer(doc, layer, resolveBitmap, budget, painters, track, animation, resolveVideo, takeCard);
+        // Leave the native titlebar and composer operable on a short display.
+        // Lists and companions can be paired on either side of the wallpaper.
+        if (layer === clockAboveList) {
+          style(node, { top: 'var(--minecodex-widget-top, ' + layer.y + '%)', height: clockSpace + 'px',
+            width: 'max(110px, ' + layer.w + '%)', left: 'min(' + layer.x + '%, calc(100% - 120px))' });
+        } else if (target === widgets && layer.type === 'todo' && !track?.frames) {
+          const width = `min(calc(100% - 20px), max(216px, ${layer.w}%))`;
+          const space = upperList(layer) && layer.region === clockAboveList?.region ? clockSpace : 0;
+          const top = `max(calc(var(--minecodex-widget-top, 0px) + ${space}px), ${layer.y}%)`;
+          const paired = layer.y <= 20 && lowerBuddies.some(other => other.region === layer.region &&
+            other.x < layer.x + layer.w && other.x + other.w > layer.x);
+          const share = paired ? .52 : 1;
+          style(node, { top, width, 'z-index': 1, left: `clamp(10px, ${layer.x}%, calc(100% - ${width} - 10px))`,
+            'max-height': `max(104px, calc((var(--minecodex-widget-bottom, 100%) - ${top}) * ${share}))` });
+        } else if (target === widgets && atLowerEdge(layer) && !track?.frames) {
+          const bottom = 'var(--minecodex-widget-bottom, 100%)';
+          const height = `min(${layer.h}%, calc((${bottom} - var(--minecodex-widget-top, 0px)) * .39))`;
+          style(node, { height, top: `min(${layer.y}%, calc(${bottom} - ${height}))` });
+        }
         groups.get(groupKey).append(node);
         const refreshText = animation?.liveText.get(layer.id);
         if (refreshText) clockNodes.push({
@@ -591,6 +628,8 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       nextVideos = prepareVideoPlayback(doc, budget.videos);
       nextStopClock = scheduleLiveText(doc, view, clockNodes, readTime);
       root.append(...containers);
+      currentEvents?.abort();
+      currentEvents = budget.events;
       for (const container of current) container.remove();
       current = containers;
       if (renderer && next.scene === 'launch' && typeof root.showPopover === 'function') {
@@ -627,6 +666,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       for (const entry of todoCards.values()) entry.dispose();
       todoCards = nextCards;
     } catch (error) {
+      budget.events.abort();
       for (const entry of createdCards) entry.dispose();
       for (const [key, entry] of nextCards) if (!createdCards.includes(entry)) todoCards.set(key, entry);
       nextStop();
@@ -643,6 +683,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
     if (disposed) return;
     disposed = true;
     stopAnimation();
+    currentEvents?.abort();
     playback?.stop();
     stopClock();
     currentVideos = [];
@@ -712,7 +753,7 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
     track.motion.parallax || (paint && layer.type === 'sprite' && layer.props.face));
   const continuous = actors.some(({ track, layer, paint }) =>
     track.frames || track.reaction === 'pulse' || (track.motion.speed > 0 && track.motion.loop !== 'none') ||
-    (paint && (layer.type === 'sprite' ? layer.props.frames > 1 : layer.props.speed > 0)));
+    (paint && (layer.type === 'sprite' ? paint.live || layer.props.frames > 1 : layer.props.speed > 0)));
   const enterEnd = Math.max(0, ...actors.map(({ track }) =>
     Math.max(track.reaction === 'shake' || track.reaction === 'bounce' ? reactionStart + .9 : 0,
       track.motion.enter === 'none' ? 0 : track.motion.delay + track.motion.ed)));

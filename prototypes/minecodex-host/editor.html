@@ -592,24 +592,10 @@ textarea.qinput{height:auto;padding:6px 9px;resize:vertical;line-height:1.5}
 .fortune-sample{display:flex;flex-wrap:wrap;gap:.35em .8em;margin:5px 0 12px;color:var(--mute);font-size:12px;line-height:1.5}
 .fortune-sample b{color:var(--ink)}
 /* 待办清单 preview in the stage; the clickable card lives in Codex itself */
-.tdc{position:relative;max-height:100%;overflow:hidden;box-sizing:border-box;padding:.8em .85em .65em;line-height:1.42;border:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 1cqw 3cqw rgba(0,0,0,.16)}
-.tdh{display:flex;align-items:center;gap:.5em;margin-bottom:.4em}
-.tdh b{flex:1;min-width:0;font-size:1.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tdh span{font-size:.8em;opacity:.68;white-space:nowrap}
-.tdi{display:flex;align-items:flex-start;gap:.45em;padding:.3em .25em}
-.tdi i{flex:none;position:relative;width:1.15em;height:1.15em;margin-top:.14em;border-radius:.3em;border:.13em solid color-mix(in srgb,currentColor 55%,transparent);box-sizing:border-box}
-.tdi.done i{background:var(--tda);border-color:var(--tda)}
-.tdi.done i::after{content:"";position:absolute;left:.3em;top:.08em;width:.28em;height:.55em;border:solid var(--tdon);border-width:0 .14em .14em 0;transform:rotate(45deg)}
-.tdi.done span{opacity:.55;text-decoration:line-through;text-decoration-color:var(--tda);text-decoration-thickness:.12em}
-.tdfoot{display:flex;justify-content:flex-end;gap:.7em;margin-top:.35em;font-size:.8em}
-.tdfoot span{opacity:.65;cursor:pointer}
-.tdfoot span:hover{opacity:1;text-decoration:underline}
-.tdfoot span.armed{opacity:1;color:#ff8a8a;font-weight:600}
-.tdempty{opacity:.6;font-size:.9em;padding:.3em .25em}
-.app.preview .tdc{pointer-events:auto}
-.app.preview .tdc [data-todo-act]{cursor:pointer}
-.tdadd{margin-top:.45em;padding:.42em .6em;border-radius:.6em;background:color-mix(in srgb,currentColor 8%,transparent);opacity:.8}
-.tdadd b{color:var(--tda);margin-right:.35em}
+.tdc[data-minecodex-todo]{pointer-events:none}
+.app.preview .tdc[data-minecodex-todo]{pointer-events:auto}
+.app.preview .tdc [data-todo-act],.app.preview .tdc [data-todo-act] .mct-text{cursor:pointer}
+.tdc .mct-input:disabled{opacity:1;-webkit-text-fill-color:currentColor}
 /* ===== 草图 4（2026-11-16）：按钮逻辑、手风琴卡片、可收起的时间轴、画面上直接改字和小工具条 ===== */
 /* 5: without motion or day/night tools the stage has no toolbar row */
 .app:not(.f-motion):not(.f-daynight) .stagetools{display:none}
@@ -1541,6 +1527,7 @@ dialog::backdrop{background:color-mix(in srgb,var(--ink) 30%,transparent);backdr
 </script>
 <script src="fortune-cards.js"></script>
 <script src="work-summary.js"></script>
+<script src="todo-view.js"></script>
 <script src="community-launch-assets.js"></script>
 <script src="live-buddy.js"></script>
 <script>
@@ -2297,19 +2284,32 @@ function buildContent(l,w,o,key,used){
   }else if(l.type==='clock'){
     const c=h('div',{class:'clk','data-clock':p.style,'data-date':p.date?'1':''});Object.assign(c.style,{fontFamily:FONTS[p.font],fontSize:`calc(${p.size} * .1cqw)`,color:p.color});ct.append(c);tickClock(c);
   }else if(l.type==='todo'){
-    // A preview with sample tasks; the real list is edited in Codex and stays on the user's computer.
-    const t=w.theme,card=h('div',{class:'tdc'});
-    Object.assign(card.style,{fontFamily:FONTS[p.font],fontSize:`calc(${p.size} * .1cqw)`,color:p.color,background:rgba(t.panel,p.glass),borderRadius:`calc(${t.radius} * .1cqw)`,backdropFilter:`blur(calc(${t.blur} * .1cqw))`});
-    card.style.setProperty('--tda',p.color2);card.style.setProperty('--tdon',onColor(p.color2));
-    // A sample list. In 预览 it can be ticked and cleared like the real card (2026-11-18), nothing is stored.
-    const T=TODO_DEMO,left=T.items.filter(x=>!x.done).length,fin=T.items.length-left;
-    card.append(h('div',{class:'tdh'},h('b',{},p.title),h('span',{},!T.items.length?'':left?'还剩 '+left+' 项':'全部完成')));
-    T.items.forEach((x,i)=>card.append(h('div',{class:'tdi'+(x.done?' done':''),'data-todo-act':'toggle','data-i':i},h('i',{}),h('span',{},x.text))));
-    if(!T.items.length)card.append(h('div',{class:'tdempty'},'还没有任务，在下面写一条吧'));
-    card.append(h('div',{class:'tdadd'},h('b',{},'+'),'添加任务'));
-    if(T.items.length||T.step?.kind==='undo')card.append(h('div',{class:'tdfoot'},fin?h('span',{'data-todo-act':'finished'},'清除已完成（'+fin+'）'):null,
-      h('span',{'data-todo-act':'all',class:T.step?.kind==='armed'?'armed':''},T.step?.kind==='armed'?'确认清空全部 '+T.items.length+' 项？':T.step?.kind==='undo'?'已清空 · 撤销':'清空全部')));
-    ct.append(card);
+    // Keep the preview separate from the computer's actual tasks, but render
+    // the same markup and theme mark as the live desktop card.
+    const t=w.theme,T=TODO_DEMO;
+    const ui=window.MineCodexTodoView.create(document,{...p,panel:t.panel,look:t.look,blur:t.blur,radius:t.radius},
+      {preview:true,fonts:FONTS,marks:window.sendMarks.marks});
+    ui.card.classList.add('tdc');
+    ui.sync(T,T.menu,T.step?.kind==='armed');
+    T.items.forEach((item,i)=>{
+      const row=ui.row(item);
+      row.node.dataset.todoAct='toggle';
+      row.node.dataset.i=i;
+      row.del.hidden=true;
+      row.label.removeAttribute('title');
+      row.grip.hidden=true;
+      ui.list.append(row.node);
+    });
+    ui.input.disabled=true;
+    ui.fold.dataset.todoAct='fold';
+    ui.more.dataset.todoAct='more';
+    ui.clear.dataset.todoAct='finished';
+    ui.clearAll.dataset.todoAct='all';
+    if(T.step?.kind==='undo'){
+      ui.feedback.hidden=false;ui.removed.textContent='已移除 '+T.step.items.length+' 项';ui.undo.dataset.todoAct='all';
+    }
+    ui.card.querySelectorAll('button,[tabindex]').forEach(n=>n.tabIndex=-1);
+    ct.append(ui.card);
   }else if(l.type==='sprite'){
     const url=assetUrl(w,p.asset);
     if(!url){ct.classList.add('miss');ct.textContent='选择一张精灵图'}
@@ -4339,11 +4339,13 @@ function moveCompanion(id,dx,dy,region){
 const TODO_DEMO={items:[{text:'写完周报',done:false},{text:'回复导师的邮件',done:true},{text:'给作品加一张待办清单',done:false}],step:null};
 function todoDemoAct(act,i){
   const T=TODO_DEMO,redraw=()=>draw({list:false});
-  if(act==='toggle'){T.items[i].done=!T.items[i].done}
-  else if(act==='finished'){T.items=T.items.filter(x=>!x.done)}
+  if(act==='fold'){T.collapsed=!T.collapsed;T.menu=false}
+  else if(act==='more'){T.menu=!T.menu}
+  else if(act==='toggle'){T.items[i].done=!T.items[i].done}
+  else if(act==='finished'){T.items=T.items.filter(x=>!x.done);T.menu=false}
   else if(act==='all'){clearTimeout(T.step?.timer);
     if(T.step?.kind==='undo'){T.items=T.step.items;T.step=null}
-    else if(T.step?.kind==='armed'){T.step={kind:'undo',items:T.items,timer:setTimeout(()=>{T.step=null;redraw()},5000)};T.items=[]}
+    else if(T.step?.kind==='armed'){T.step={kind:'undo',items:T.items,timer:setTimeout(()=>{T.step=null;redraw()},5000)};T.items=[];T.menu=false}
     else T.step={kind:'armed',timer:setTimeout(()=>{T.step=null;redraw()},3000)}}
   redraw();
 }

@@ -40,7 +40,7 @@ try {
     # ZIP readers get both guides and the screenshots. Inno only installs runtime files.
     'docs/images/codexpage-wordmark-night.png','docs/images/sea-letter.jpg','docs/images/sea-letter-en.jpg','docs/images/codexpage-library.jpg',
     'docs/images/minecodex-editor.jpg','docs/images/minecodex-library.jpg','docs/images/minecodex-states.jpg','docs/images/minecodex-states-en.jpg',
-    'docs/media/codexpage-4.en.vtt','docs/media/codexpage-4.zh-CN.vtt','docs/releases/v4.0.0.md','docs/releases/v4.0.0.en.md',
+    'docs/media/codexpage-4.en.vtt','docs/media/codexpage-4.zh-CN.vtt',"docs/releases/v$version.md","docs/releases/v$version.en.md",
     'docs/minecodex/quick-start.md','docs/minecodex/quick-start.en.md',
     'scripts/install.ps1','scripts/manage-background.ps1','scripts/media.ps1','scripts/media-tools.ps1','scripts/ffmpeg-runtime.json','scripts/prepare-media-tools.ps1','scripts/node-runtime.json',
     'scripts/wallpaper-library.ps1','scripts/cloud-catalog.ps1','scripts/manager-cloud.ps1','scripts/cloud-service.json','scripts/wallpaper-preview.ps1','scripts/wallpaper-engine.ps1','scripts/skin-manager.ps1','scripts/skin-manager.xaml',
@@ -65,7 +65,7 @@ try {
     'engine/minecodex/launch.mjs','engine/minecodex/particles.mjs','engine/minecodex/renderer-media-binding.mjs','engine/minecodex/renderer-work-session.mjs',
     'engine/minecodex/runtime-media.mjs','engine/minecodex/runtime-work-store.mjs','engine/minecodex/schema.mjs','engine/minecodex/share-code.mjs',
     'engine/minecodex/static-layers.mjs','engine/minecodex/timeline.mjs','engine/minecodex/work-file.mjs','engine/minecodex/work-follower.mjs',
-    'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-store.mjs',
+    'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-view.cjs','engine/minecodex/todo-store.mjs',
     'engine/minecodex/state-file.mjs','engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
     'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs'

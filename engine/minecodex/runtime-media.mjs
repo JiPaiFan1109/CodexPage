@@ -46,9 +46,11 @@ export async function loadRuntimeMedia(view, reader, signal) {
       if (typeof encoded !== 'string' || encoded.length !== Math.ceil(length / 3) * 4) {
         throw new TypeError('Invalid runtime media chunk');
       }
-      const chunk = view.atob(encoded);
-      if (chunk.length !== length) throw new TypeError('Incomplete runtime media chunk');
-      chunks.push(Uint8Array.from(chunk, character => character.charCodeAt(0)));
+      const bytes = typeof view.Uint8Array?.fromBase64 === 'function'
+        ? view.Uint8Array.fromBase64(encoded)
+        : Uint8Array.from(view.atob(encoded), character => character.charCodeAt(0));
+      if (bytes.length !== length) throw new TypeError('Incomplete runtime media chunk');
+      chunks.push(bytes);
     }
     return new view.Blob(chunks, { type });
   } finally {

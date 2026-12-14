@@ -1,6 +1,7 @@
 import { startSceneSession } from './scene-session.mjs';
 import { createChatStateObserver, readActiveChatKey, readChatSignals } from './chat-state.mjs';
 import { createSendButtonEffect, sendButtonStyles } from './football-send.mjs';
+import { buddyStyles, mountCompanion } from './renderer-buddy.mjs';
 
 // The caller provides a dedicated, unattached overlay and the shared selector contract.
 // getChatKey can identify a conversation when the host reuses the same route element.
@@ -19,7 +20,10 @@ export function connectRendererHost(work, root, contract, options = {}) {
   const readChatKey = options.getChatKey ?? (() => readActiveChatKey(doc));
   const observeDesktopChat = !options.onChatScope && !options.getChatKey;
   const composerSelector = selectors.get('composer-chrome');
-  const detectQuota = work.theme?.look === 'gallery-messi';
+  const sideSelector = selectors.get('left-panel') || 'aside.app-shell-left-panel';
+  const hasBuddy = work.layers.some(layer => layer.visible !== false && layer.type === 'sprite' && layer.props.live);
+  const detectQuota = hasBuddy || work.theme?.look === 'gallery-messi' ||
+    work.layers.some(layer => layer.visible !== false && layer.react?.error && layer.react.error !== 'none');
   const sendModule = work.layers.find(layer => layer.type === 'sendButton' && layer.visible !== false);
   const sendButton = composerSelector && sendModule ? createSendButtonEffect(doc, sendModule.props, work, options.resolveBitmap) : null;
   const sceneWork = sendModule ? { ...work, layers: work.layers.filter(layer => layer.type !== 'sendButton') } : work;
@@ -28,8 +32,15 @@ export function connectRendererHost(work, root, contract, options = {}) {
   // The root owns the lifecycle, while its two planes stack against the native content.
   const overlay = '[data-minecodex-overlay]';
   const background = '[data-minecodex-plane="background"]';
-  const shellWithBackground = `:is(${shellSelector}):has(> ${overlay} > ${background} > [data-minecodex-region])`;
+  const withLayers = `:has(> ${overlay} > ${background} > [data-minecodex-region])`;
+  const shellWithBackground = `:is(${shellSelector})${withLayers}`;
   const withoutWallpaper = `:root:not([data-dream-skin="active"]) ${shellWithBackground}`;
+  // Recent desktop builds paint main and the left rail in independent stacking contexts.
+  // A single fixed plane under their common frame keeps one crop across the divider.
+  const framed = `:is([data-app-shell-frame], body)${withLayers}`;
+  const greeting = ':is([class*="Greeting-"], [class*="_Greeting_"]):has([data-testid="home-icon"])';
+  const rail = Math.min(.62, Math.max(0, (work.theme?.sideA ?? .7) * .66));
+  const lightArtwork = work.theme?.ink === 'light';
   const styles = doc.createElement('style');
   styles.textContent = `
     ${overlay} { display: contents; }
@@ -39,6 +50,31 @@ export function connectRendererHost(work, root, contract, options = {}) {
       margin: 0; padding: 0; border: 0; background: transparent; color: inherit;
     }
     ${shellWithBackground} { isolation: isolate; }
+    ${framed} {
+      isolation: isolate;
+      --mc-ink-base: 251 252 255;
+      --mc-rail-tint: ${lightArtwork ? rail : Math.max(.61, rail + .09)};
+    }
+    :is(${contract.appearanceSignal.dark}, html[data-theme="dark"], html[data-dream-shell="dark"]) ${framed} {
+      --mc-ink-base: 9 12 24;
+      --mc-rail-tint: ${lightArtwork ? Math.max(.63, rail) : rail};
+    }
+    ${framed} :is([data-app-shell-surface-backing], ${shellSelector}, ${homeSelector}, ${chatSelector},
+                 [class*="WorkspaceContent-"], [class*="_WorkspaceContent_"]) {
+      background: transparent !important;
+    }
+    ${framed} :is(${sideSelector}, [data-ds-part="sidebar"]) {
+      background: rgb(var(--mc-ink-base) / var(--mc-rail-tint)) !important;
+    }
+    ${framed} :is([data-app-shell-titlebar], [data-ds-part="header"]) {
+      background: rgb(var(--mc-ink-base) / .32) !important;
+    }
+    ${framed} > [class*="--header-tint"] {
+      background: rgb(var(--mc-ink-base) / .55) !important;
+    }
+    ${framed}:has(> ${overlay}[data-minecodex-scene="chat"]) :is(${shellSelector}) {
+      background: rgb(var(--mc-ink-base) / .56) !important;
+    }
     ${withoutWallpaper},
     ${withoutWallpaper} :is(${homeSelector}, ${chatSelector}),
     ${shellWithBackground} :is([class*="WorkspaceContent-"], [class*="_WorkspaceContent_"]) {
@@ -46,7 +82,40 @@ export function connectRendererHost(work, root, contract, options = {}) {
       background-image: none !important;
     }
   `;
+  // This desktop puts a project switcher inside the greeting. Keep that
+  // button and the native home icon accessible when the work hides the text.
+  const welcome = `${framed}:has(> ${overlay}[data-minecodex-scene="home"]) ${greeting}`;
+  const icon = '[data-testid="home-icon"]';
+  if (work.theme?.hideGreeting) {
+    const controls = `${welcome} div:has(> ${icon} + .heading-xl)`;
+    styles.textContent += `
+      ${welcome}:has(${icon} + .heading-xl):not(:has(section:not(:empty))) { padding-bottom: 24px !important; }
+      ${welcome}:not(:has(section:not(:empty))) div:has(> ${icon} + .heading-xl) {
+        translate: 0 clamp(24px, 5vh, 56px);
+      }
+      ${controls} {
+        flex-direction: row; width: fit-content; max-width: 56%; gap: 6px; align-items: center;
+        background: rgb(var(--mc-ink-base) / .58); border-radius: 18px; padding: 5px 11px;
+        backdrop-filter: blur(12px);
+      }
+      ${controls} > ${icon} { width: 20px; height: 20px; opacity: .88; flex: none; }
+      ${controls} > .heading-xl { font-size: 0; line-height: 0; min-width: 0; }
+      ${controls} > .heading-xl:not(:has(button,a,[role="button"])) { display: none; }
+      ${controls} > .heading-xl :is(button,a,[role="button"]) {
+        font-size: 13px; line-height: 20px; max-width: 100%;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+    `;
+  } else {
+    styles.textContent += `
+      ${welcome} :is(${icon}, ${icon} + .heading-xl) {
+        color: ${lightArtwork ? '#352d26' : '#f9fbff'};
+        text-shadow: 0 1px 5px ${lightArtwork ? '#fff9' : '#000d'};
+      }
+    `;
+  }
   if (sendButton) styles.textContent += sendButtonStyles;
+  if (hasBuddy) styles.textContent += buddyStyles;
   root.append(styles);
   let active;
   let chatScope;
@@ -56,8 +125,48 @@ export function connectRendererHost(work, root, contract, options = {}) {
   let frame = null;
   let hiddenRefresh = null;
   let disposed = false;
+  let mountedShell;
+  let resize;
+  let observedComposer;
+  let observedTitlebar;
+
+  function measure() {
+    if (!mountedShell || !root.isConnected) return;
+    const { left, top } = mountedShell.getBoundingClientRect();
+    const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) + 10;
+    const input = observedComposer?.getBoundingClientRect();
+    const safeBottom = (input?.height && input.top > safeTop ? input.top : view.innerHeight) - 8;
+    const set = (name, n) => {
+      const value = `${Math.round(n * 100) / 100}px`;
+      if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+    };
+    set('--minecodex-sidebar-width', Math.max(0, Math.min(view.innerWidth, left)));
+    set('--minecodex-widget-top', safeTop);
+    set('--minecodex-widget-bottom', safeBottom);
+    root.toggleAttribute('data-compact-widgets', safeBottom - safeTop < 380);
+  }
+
+  function observeBounds() {
+    const titlebar = root.parentElement.querySelector('[data-app-shell-titlebar], [data-app-shell-header-edge-scroll]');
+    const input = composerSelector && findVisible(mountedShell, composerSelector);
+    const composer = input?.closest('[class*="ComposerChrome-"], [class*="_ComposerChrome_"]') ?? input;
+    if (composer === observedComposer && titlebar === observedTitlebar && root.style.getPropertyValue('--minecodex-widget-top')) return;
+    if (observedComposer) resize?.unobserve(observedComposer);
+    if (observedTitlebar) resize?.unobserve(observedTitlebar);
+    observedComposer = composer;
+    observedTitlebar = titlebar;
+    if (composer) resize?.observe(composer);
+    if (titlebar) resize?.observe(titlebar);
+    measure();
+  }
 
   function clear() {
+    resize?.disconnect();
+    resize = undefined;
+    observedComposer = observedTitlebar = undefined;
+    for (const name of ['sidebar-width', 'widget-top', 'widget-bottom']) root.style.removeProperty('--minecodex-' + name);
+    root.removeAttribute('data-compact-widgets');
+    mountedShell = undefined;
     sendButton?.reset();
     try { resetChat(); }
     finally {
@@ -91,24 +200,36 @@ export function connectRendererHost(work, root, contract, options = {}) {
       clear();
       return;
     }
-    if (root.parentNode !== shell) clear();
+    const parent = shell.closest('[data-app-shell-frame]') ??
+      (doc.querySelector(sideSelector) && !shell.querySelector(sideSelector) ? doc.body : shell);
+    if (root.parentNode !== parent || mountedShell !== shell) clear();
     const key = chat && readChatKey(chat);
     const changedScope = chatScope?.node !== chat || !Object.is(chatScope?.key, key);
     if (changedScope) resetChat();
     const context = { scene: home ? 'home' : 'chat', hostState,
       time: doc.documentElement.matches(contract.appearanceSignal.dark) ? 'night' : 'day' };
+    root.dataset.minecodexScene = context.scene;
     if (active) active.update(context);
     else {
       if (options.canMount && !options.canMount()) return;
-      shell.append(root);
+      parent.append(root);
+      mountedShell = shell;
+      if (parent !== shell) {
+        if (view.ResizeObserver) {
+          resize = new view.ResizeObserver(measure);
+          resize.observe(shell);
+          resize.observe(parent);
+        }
+      }
       try {
-        active = startSceneSession(sceneWork, root, { ...options, context, playOpening: !started && options.playOpening !== false });
+        active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion, playOpening: !started && options.playOpening !== false });
         started = true;
       } catch (error) {
         clear();
         throw error;
       }
     }
+    if (parent !== shell) observeBounds();
     if (changedScope && chat) {
       const scope = { node: chat, key, observe: observeDesktopChat && key && composerSelector ? createChatStateObserver() : null };
       chatScope = scope;
