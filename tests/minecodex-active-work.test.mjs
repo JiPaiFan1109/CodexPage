@@ -111,44 +111,53 @@ test('controller mounts, switches, pauses and releases followers with their sess
   assert.deepEqual(events, ['dispose:B:a']);
 });
 
-test('a missing renderer bundle disables works without throwing', async t => {
+test('a missing renderer bundle disables works without throwing', { timeout: 10000 }, async t => {
+  const unavailable = Promise.withResolvers();
   const logs = [];
   let followed = 0;
   const controller = createWorkFollowerController({
     stateRoot: 'C:\\missing-state', bundlePath: join(tmpdir(), 'no-such-bundle-' + Date.now() + '.js'), contractPath: 'nope.json',
     readSelection: async () => ({ id: ID }), readStamp: async () => 'one',
     follow: async () => { followed += 1; return { dispose: async () => {} }; },
-    log: message => logs.push(message),
+    log: message => { logs.push(message); unavailable.resolve(); },
   });
   const sessions = new Map([['a', { closed: false }]]);
   await controller.sync(sessions, false);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await unavailable.promise;
   await controller.sync(sessions, false);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await controller.disposeAll();
   assert.equal(followed, 0);
   assert.equal(logs.length, 1);
   assert.match(logs[0], /renderer unavailable/);
 });
 
-test('a follower that fails to start is retried after the back-off window', async t => {
+test('a follower that fails to start is retried after the back-off window', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'minecodex-retry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, 'bundle.js'), '');
   await writeFile(join(dir, 'selectors.json'), '{}');
   let clock = 0;
   let attempts = 0;
+  const firstFailure = Promise.withResolvers();
   const controller = createWorkFollowerController({
     stateRoot: dir, bundlePath: join(dir, 'bundle.js'), contractPath: join(dir, 'selectors.json'),
     readSelection: async () => ({ id: ID }), readStamp: async () => 'one',
     follow: async () => { attempts += 1; throw new Error('page not ready'); },
-    log: () => {}, now: () => clock,
+    // The failure is logged after the retry clock starts. Disk IO can take
+    // longer than a fixed sleep when the Windows runner is busy.
+    log: message => { if (message.includes('page not ready')) firstFailure.resolve(); },
+    now: () => clock,
   });
   const sessions = new Map([['a', { closed: false }]]);
-  const settle = () => new Promise(resolve => setTimeout(resolve, 10));
-  await controller.sync(sessions, false); await settle();
-  await controller.sync(sessions, false); await settle();
+  await controller.sync(sessions, false);
+  await firstFailure.promise;
   assert.equal(attempts, 1);
-  clock += 30000;
-  await controller.sync(sessions, false); await settle();
+  clock = 29999;
+  await controller.sync(sessions, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts, 1);
+  clock = 30000;
+  await controller.sync(sessions, false);
+  await controller.disposeAll();
   assert.equal(attempts, 2);
 });
