@@ -1,14 +1,10 @@
 ﻿[CmdletBinding()]
-param([string]$PackagePath,[string]$IsccPath,[switch]$SkipManagerLaunch)
+param([string]$PackagePath,[string]$IsccPath,[switch]$SkipManagerLaunch,[switch]$HostedRelease)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/finish-update.ps1')
 if(-not $PackagePath){$PackagePath=Join-Path $repo 'dist/app-package'}
 if(-not $IsccPath){$IsccPath=Join-Path $repo '.tools/inno/compiler/ISCC.exe'}
-$root=Join-Path ([IO.Path]::GetTempPath()) ('skin-setup-test-'+[guid]::NewGuid().ToString('N'))
-$installed=Join-Path $root '中文安装目录'
-New-Item $root -ItemType Directory|Out-Null
-$uninstalled=$false
 function Wait-SetupTestProcess([Diagnostics.Process]$Process,[string]$Phase){
   # A slow preflight must finish before the fixture releases its runtime lock.
   # Otherwise cleanup can start an uninstall while the test installer is still writing.
@@ -22,6 +18,68 @@ function Run-Setup($Path,$Arguments){
   Wait-SetupTestProcess $process (Split-Path $Path -Leaf)
   if($process.ExitCode -ne 0){throw "Setup process failed: $($process.ExitCode)"}
 }
+function Test-InstalledManager([string]$Installed,[switch]$NormalLaunch){
+  $manager=$null;$child=$null
+  try{
+    $options=@{FilePath=(Join-Path $Installed 'CodexSkinManager.exe');WindowStyle='Hidden';PassThru=$true}
+    if(!$NormalLaunch){$options.ArgumentList='--prepare-only'}
+    $manager=Start-Process @options
+    $deadline=[datetime]::UtcNow.AddSeconds(60)
+    do{
+      Start-Sleep -Milliseconds 200
+      $childInfo=Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$manager.Id+" AND Name='powershell.exe'")|Select-Object -First 1
+      if($childInfo){$child=Get-Process -Id $childInfo.ProcessId -ErrorAction SilentlyContinue}
+      if($manager.HasExited){throw 'Installed application exited before opening its manager window'}
+    }while(($null -eq $child -or $child.MainWindowTitle -ne 'CodexPage') -and [datetime]::UtcNow -lt $deadline)
+    if($null -eq $child -or $child.MainWindowTitle -ne 'CodexPage'){throw 'Installed application did not open the manager window'}
+    # Refresh/import startup can be busy briefly; Closing intentionally refuses during work.
+    do{
+      if(!$child.HasExited){$null=$child.CloseMainWindow()}
+      Start-Sleep -Milliseconds 300
+      $manager.Refresh();$child.Refresh()
+    }while(-not $manager.HasExited -and [datetime]::UtcNow -lt $deadline)
+    if(-not $manager.HasExited -or $manager.ExitCode -ne 0){throw 'Installed manager failed to close successfully'}
+    'PASS installed EXE launches the real WPF manager and exits cleanly'
+  }finally{
+    if($child -and -not $child.HasExited){Stop-Process -Id $child.Id -Force}
+    if($manager -and -not $manager.HasExited){Stop-Process -Id $manager.Id -Force}
+  }
+}
+# The normal lifecycle test below has a separate product ID. Only a disposable
+# GitHub Windows VM may install the actual public EXE and exercise its default path.
+if($HostedRelease){
+  if($env:GITHUB_ACTIONS -cne 'true' -or $env:CODEXPAGE_RUNNER_TYPE -cne 'github-hosted' -or
+     $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $SkipManagerLaunch){
+    throw 'A clean GitHub-hosted Windows push job is required for the production installer.'
+  }
+  $output=Join-Path $repo 'dist/application'
+  $setup=Join-Path $output 'CodexPage-Setup.exe'
+  $installed=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'CodexPage'
+  if(Test-Path -LiteralPath $installed){throw 'The default install directory is already in use.'}
+  $digest=([IO.File]::ReadAllText($setup+'.sha256').Trim() -split '\s+')[0]
+  if((Get-FileHash -LiteralPath $setup).Hash -ine $digest){throw 'Installer checksum mismatch.'}
+  $version=[IO.File]::ReadAllText((Join-Path $repo 'VERSION')).Trim()
+  Run-Setup $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+  $manifest=Join-Path $installed 'installed-files.json'
+  $expected=Join-Path $output 'app-package/installed-files.json'
+  if((Get-FileHash -LiteralPath $manifest).Hash -ne (Get-FileHash -LiteralPath $expected).Hash){throw 'Installed inventory mismatch.'}
+  Assert-DynamicInstalledUpdate $installed $version
+  if($env:GITHUB_REF -ceq 'refs/heads/main' -and $env:GITHUB_REPOSITORY -eq 'JiPaiFan1109/CodexPage'){
+    & (Join-Path $installed 'engine/runtime/node/node.exe') (Join-Path $repo 'scripts/check-packaged-sharing.mjs') $installed
+    if($LASTEXITCODE){throw 'Installed manager cannot share works.'}
+  }
+  Test-InstalledManager -Installed $installed -NormalLaunch
+  Run-Setup (Join-Path $installed 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+  if(Test-Path -LiteralPath (Join-Path $installed 'CodexSkinManager.exe')){throw 'Installed EXE remains after uninstall.'}
+  if((Get-FileHash -LiteralPath $setup).Hash -ine $digest){throw 'Installer changed during verification.'}
+  "PASS downloadable installer, default directory, installed payload, normal launch and uninstall: $digest"
+  return
+}
+
+$root=Join-Path ([IO.Path]::GetTempPath()) ('skin-setup-test-'+[guid]::NewGuid().ToString('N'))
+$installed=Join-Path $root '中文安装目录'
+New-Item $root -ItemType Directory|Out-Null
+$uninstalled=$false
 try{
   $version=(Get-Content (Join-Path $PackagePath 'VERSION') -Raw).Trim()
   & $IsccPath /Q ("/DSourceRoot=$PackagePath") ("/DAppVersion=$version") ("/DTestInstallRoot="+(Join-Path $root 'unused-default')) ("/O$root") (Join-Path $PSScriptRoot 'windows.iss')
@@ -39,31 +97,7 @@ try{
   }
   Assert-DynamicInstalledUpdate $installed $version
   # Exercise the actual installed EXE and its hidden PowerShell child, not just the XAML loader.
-  if(-not $SkipManagerLaunch){
-  $manager=$null;$child=$null
-  try{
-    $manager=Start-Process -FilePath (Join-Path $installed 'CodexSkinManager.exe') -ArgumentList '--prepare-only' -WindowStyle Hidden -PassThru
-    $deadline=[datetime]::UtcNow.AddSeconds(30)
-    do{
-      Start-Sleep -Milliseconds 200
-      $childInfo=Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$manager.Id+" AND Name='powershell.exe'")|Select-Object -First 1
-      if($childInfo){$child=Get-Process -Id $childInfo.ProcessId -ErrorAction SilentlyContinue}
-      if($manager.HasExited){throw 'Installed application exited before opening its manager window'}
-    }while(($null -eq $child -or $child.MainWindowTitle -ne 'CodexPage') -and [datetime]::UtcNow -lt $deadline)
-    if($null -eq $child -or $child.MainWindowTitle -ne 'CodexPage'){throw 'Installed application did not open the manager window'}
-    # Refresh/import startup can be busy briefly; Closing intentionally refuses during work.
-    do{
-      $null=$child.CloseMainWindow()
-      Start-Sleep -Milliseconds 300
-      $manager.Refresh();$child.Refresh()
-    }while(-not $manager.HasExited -and [datetime]::UtcNow -lt $deadline)
-    if(-not $manager.HasExited -or $manager.ExitCode -ne 0){throw 'Installed manager failed to close successfully'}
-    'PASS installed EXE launches the real WPF manager and exits cleanly'
-  }finally{
-    if($child -and -not $child.HasExited){Stop-Process -Id $child.Id -Force}
-    if($manager -and -not $manager.HasExited){Stop-Process -Id $manager.Id -Force}
-  }
-  }
+  if(-not $SkipManagerLaunch){Test-InstalledManager -Installed $installed}
   New-Item (Join-Path $installed 'wallpaper-library') -ItemType Directory -Force|Out-Null
   $kept=Join-Path $installed 'wallpaper-library/user-image.txt'
   Set-Content $kept 'keep my wallpaper'
