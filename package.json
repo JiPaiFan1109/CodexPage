@@ -1,6 +1,6 @@
 {
   "name": "codexpage",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "private": true,
   "description": "Local static and animated backgrounds for the Windows Codex desktop app",
   "type": "module",

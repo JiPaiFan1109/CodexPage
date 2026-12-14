@@ -667,24 +667,66 @@ function normalizeVideoPayloadConfig(videoConfig) {
   return { url: parsed.href, fileSize: videoConfig.fileSize, fileSha256: videoConfig.fileSha256 };
 }
 
+// The normal wallpaper stays on disk. Only the effective media for this
+// payload changes, so one-shot verification and the watcher agree.
+async function wallpaperWork(themeDir, previous) {
+  if (path.basename(themeDir).toLowerCase() !== 'active-theme') return null;
+  try {
+    const { stateRootForThemeDir, readActiveWork, readActiveWorkStamp } = await import('../minecodex/active-work.mjs');
+    const stateRoot = stateRootForThemeDir(themeDir);
+    const stamp = await readActiveWorkStamp(stateRoot, previous?.id);
+    if (previous?.stateRoot === stateRoot && previous.stamp === stamp) return previous;
+    const id = (await readActiveWork(stateRoot))?.id ?? null;
+    return { stateRoot, id, stamp: await readActiveWorkStamp(stateRoot, id) };
+  } catch {
+    return null; // Optional works support or an invalid selection.
+  }
+}
+
+async function wallpaperBackdrop(selection) {
+  if (!selection?.id) return null;
+  try {
+    await fs.access(path.join(root, 'minecodex', 'renderer-bundle.js'));
+    const { readWorkBackdrop } = await import('../minecodex/runtime-work-store.mjs');
+    const art = await readWorkBackdrop(selection.stateRoot, selection.id, MAX_ART_BYTES);
+    const metadata = art && readImageMetadata(art.bytes);
+    if (metadata) return { ...art, metadata };
+  } catch { /* A missing or damaged work must not disable the local wallpaper. */ }
+  return null;
+}
+
 export async function loadPayload(
   themeDir = path.join(root, "assets"), candidateTheme = null, videoConfig = null,
 ) {
   const loadedTheme = candidateTheme ?? await loadTheme(themeDir);
+  const workSelection = await wallpaperWork(themeDir);
+  return buildWallpaperPayload(loadedTheme, videoConfig, workSelection, await wallpaperBackdrop(workSelection));
+}
+
+function wallpaperArtKey(bytes) {
+  return createHash("sha256").update(bytes).digest("hex").slice(0, 20);
+}
+
+async function buildWallpaperPayload(loadedTheme, videoConfig, workSelection, backdrop) {
+  const artBytes = backdrop?.bytes ?? loadedTheme.imageBytes;
   const template = await fs.readFile(path.join(root, "assets", "renderer-inject.js"), "utf8");
   const combinedCss = await fs.readFile(path.join(root, "assets", "earth-background.css"), "utf8");
   const extension = path.extname(loadedTheme.imagePath).toLowerCase();
   const mime = extension === ".jpg" || extension === ".jpeg" ? "image/jpeg"
     : extension === ".webp" ? "image/webp" : "image/png";
-  const artDataUrl = `data:${mime};base64,${loadedTheme.imageBytes.toString("base64")}`;
+  const artDataUrl = `data:${backdrop?.type ?? mime};base64,${artBytes.toString("base64")}`;
   const styleRevision = createHash("sha256").update(combinedCss).digest("hex").slice(0, 20);
-  loadedTheme.theme.artKey = createHash("sha256")
-    .update(loadedTheme.imageBytes).digest("hex").slice(0, 20);
-  const normalizedVideo = normalizeVideoPayloadConfig(videoConfig);
+  const theme = { ...loadedTheme.theme, artKey: wallpaperArtKey(artBytes) };
+  if (backdrop) {
+    theme.artMetadata = backdrop.metadata;
+    theme.imageOpacity = 1;
+    delete theme.imageShade;
+  }
+  const normalizedVideo = backdrop ? null : normalizeVideoPayloadConfig(videoConfig);
   if (normalizedVideo && (loadedTheme.externalSource || loadedTheme.sourceDependencies)) normalizedVideo.persistentCache = false;
   const payloadTheme = normalizedVideo
-    ? { ...loadedTheme.theme, video: normalizedVideo }
-    : loadedTheme.theme;
+    ? { ...theme, video: normalizedVideo }
+    : theme;
   const revision = createHash("sha256")
     .update(SKIN_VERSION)
     .update(combinedCss)
@@ -719,7 +761,7 @@ export async function loadPayload(
     throw new Error(`Payload failed to parse as JavaScript: ${error.message}`);
   }
   const { imageBytes: _imageBytes, ...themeState } = loadedTheme;
-  return { ...themeState, payload, revision, video: normalizedVideo };
+  return { ...themeState, theme, workSelection, usesBackdrop: Boolean(backdrop), payload, revision, video: normalizedVideo };
 }
 
 async function fileExists(filePath) {
@@ -743,6 +785,29 @@ async function readThemeSourceStamp(loadedTheme) {
   ]);
   return `${themeStat.size}:${themeStat.mtimeMs}:${imageStat.size}:${imageStat.mtimeMs}:` +
     (cssStat ? `${cssStat.size}:${cssStat.mtimeMs}` : "none");
+}
+
+// Reuse the existing watcher polling and strong audit. Do not read or
+// re-encode the work image on each tick, or reinject on a widget-only edit.
+export async function refreshWallpaperPayload(themeDir, current, videoConfig, audit = false) {
+  const selection = await wallpaperWork(themeDir, current.workSelection);
+  if (!audit && selection === current.workSelection) {
+    const stamp = await readThemeSourceStamp(current).catch(() => null);
+    if (stamp === current.sourceStamp) return current;
+  }
+  const theme = await loadTheme(themeDir);
+  const backdrop = await wallpaperBackdrop(selection);
+  // On a strong audit, validate the asset again, but avoid rebuilding the
+  // full script if only the work's widgets or its file timestamps changed.
+  const sameArt = backdrop
+    ? current.usesBackdrop && wallpaperArtKey(backdrop.bytes) === current.theme.artKey
+    : !current.usesBackdrop;
+  if (theme.fingerprint !== current.fingerprint || !sameArt) {
+    return buildWallpaperPayload(theme, videoConfig, selection, backdrop);
+  }
+  current.workSelection = selection;
+  current.sourceStamp = theme.sourceStamp;
+  return current;
 }
 
 export async function probeSession(session, includeStructure = false) {
@@ -1815,23 +1880,9 @@ async function runWatch(options) {
       if (!nextPaused) {
         try {
           const now = Date.now();
-          let shouldAudit = !loadedPayload || now - lastStrongThemeAuditAt >= STRONG_THEME_AUDIT_MS;
-          if (!shouldAudit) {
-            try {
-              shouldAudit = await readThemeSourceStamp(loadedPayload) !== loadedPayload.sourceStamp;
-            } catch {
-              shouldAudit = true;
-            }
-          }
-          if (shouldAudit) {
-            const candidateTheme = await loadTheme(options.themeDir);
-            lastStrongThemeAuditAt = now;
-            if (!loadedPayload || candidateTheme.fingerprint !== loadedPayload.fingerprint) {
-              nextPayload = await loadPayload(options.themeDir, candidateTheme, videoConfig);
-            } else {
-              loadedPayload.sourceStamp = candidateTheme.sourceStamp;
-            }
-          }
+          const audit = now - lastStrongThemeAuditAt >= STRONG_THEME_AUDIT_MS;
+          nextPayload = await refreshWallpaperPayload(options.themeDir, loadedPayload, videoConfig, audit);
+          if (audit) lastStrongThemeAuditAt = now;
         } catch (error) {
           if (Date.now() - lastThemeErrorLogAt >= 30000) {
             console.error(`[dream-skin] theme update rejected: ${error.message}; keeping the active theme`);
@@ -1866,7 +1917,7 @@ async function runWatch(options) {
                 nextEarlyScript = await registerEarlyPayload(
                   session,
                   loadedPayload.payload,
-                  loadedPayload.fingerprint,
+                  loadedPayload.revision,
                 );
                 if (!nextEarlyScript) throw new Error("CDP did not return an early-script identifier");
                 fallbackTargets.set(id, false);
@@ -1956,10 +2007,10 @@ async function runWatch(options) {
               earlyScriptId = await registerEarlyPayload(
                 session,
                 loadedPayload.payload,
-                loadedPayload.fingerprint,
+                loadedPayload.revision,
               );
               if (!earlyScriptId) throw new Error("CDP did not return an early-script identifier");
-              await session.evaluate(earlyPayloadFor(loadedPayload.payload, loadedPayload.fingerprint));
+              await session.evaluate(earlyPayloadFor(loadedPayload.payload, loadedPayload.revision));
             } catch (error) {
               await removeEarlyPayload(session, earlyScriptId);
               earlyScriptId = null;
@@ -1989,7 +2040,7 @@ async function runWatch(options) {
           let earlyApplied = false;
           if (!paused && !earlyInjectionFallback) {
             earlyApplied = await session.evaluate(
-              `window.__CODEX_DREAM_SKIN_EARLY_APPLIED__ === ${JSON.stringify(loadedPayload.fingerprint)}`,
+              `window.__CODEX_DREAM_SKIN_EARLY_APPLIED__ === ${JSON.stringify(loadedPayload.revision)}`,
             ).catch(() => false);
           }
           if (paused) await removeFromSession(session);
