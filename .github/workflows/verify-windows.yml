@@ -40,6 +40,7 @@ jobs:
         run: |
           $failed = @()
           $mineCodexTests = @(
+            'animation-quality.tests.ps1',
             'release-docs.tests.ps1', 'cloud-catalog.tests.ps1', 'minecodex-manager-entry.tests.ps1',
             'minecodex-active-pointer.tests.ps1', 'minecodex-editor-placement.tests.ps1',
             'minecodex-cloud-manager.tests.ps1', 'minecodex-workspace-ui.tests.ps1'

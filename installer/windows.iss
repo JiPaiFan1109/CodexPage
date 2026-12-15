@@ -113,6 +113,7 @@ Filename: "{app}\CodexSkinManager.exe"; Description: "打开 CodexPage"; Flags: 
 var
   UpdateGate: THandle;
   UpdateGateHeld: Boolean;
+  FreshQualityDefaults: Boolean;
 
 function CreateFileW(FileName: String; Access, Share: LongWord; Security: NativeUInt; Creation, Flags: LongWord; Template: THandle): THandle;
   external 'CreateFileW@kernel32.dll stdcall';
@@ -152,6 +153,10 @@ begin
     end;
     UpdateGateHeld := True;
   end;
+  FreshQualityDefaults := not FileExists(ExpandConstant('{app}\VERSION')) and
+    not DirExists(ExpandConstant('{app}\minecodex')) and
+    not DirExists(ExpandConstant('{app}\wallpaper-library')) and
+    not DirExists(ExpandConstant('{app}\active-theme'));
   ExtractTemporaryFile('check-upgrade.ps1');
   Params := '-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + ExpandConstant('{tmp}\check-upgrade.ps1') + '" -InstallRoot "' + ExpandConstant('{app}') + '" -ResultPath "' + ExpandConstant('{tmp}\upgrade-check-result.txt') + '"';
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
@@ -187,6 +192,10 @@ var
   MonitorExitCode: Integer;
 begin
   if (CurStep = ssPostInstall) and UpdateGateHeld then begin
+    if FreshQualityDefaults and not FileExists(ExpandConstant('{app}\animation-quality.json')) then
+      if not SaveStringToFile(ExpandConstant('{app}\animation-quality.json'),
+          '{"schema":1,"mode":"auto","revision":"initial"}', False) then
+        Log('Could not initialize automatic quality. Keeping original rendering.');
     CloseHandle(UpdateGate);
     UpdateGateHeld := False;
   end;

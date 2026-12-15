@@ -153,6 +153,43 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Padding" Value="12,8" />
     </Style>
+    <Style x:Key="QualityChoice" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource ThemeBrush68}"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Margin" Value="2"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Choice" CornerRadius="10" BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource ThemeBrush31}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ThemeBrush71}"/>
+                <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Choice" Property="BorderThickness" Value="2"/>
+                <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Choice" Property="Opacity" Value=".72"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value=".5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="ListBoxItem">
       <Setter Property="AutomationProperties.Name" Value="{Binding Name, Mode=OneTime}" />
       <Setter Property="Margin" Value="0,0,16,18" />
@@ -859,7 +896,24 @@
                   </StackPanel>
                 </Button>
               </Grid>
-              <TextBlock x:Name="UpdateText" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,18,0,0" />
+              <Border Height="1" Background="{DynamicResource SoftLineBrush}" Margin="0,22,0,12"/>
+              <Grid>
+                <TextBlock Text="动画与画质" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                  <Button x:Name="QualityRecheck" Content="重新检测" Style="{StaticResource TextButton}" FontSize="13" Padding="10,7" Foreground="{DynamicResource AccentBrush}" ToolTip="自动模式下重新评估当前作品"/>
+                  <Button x:Name="QualityUndo" Content="恢复原设置" Style="{StaticResource TextButton}" FontSize="13" Padding="10,7" Foreground="{DynamicResource MutedBrush}" ToolTip="恢复打开本面板时的画质档位"/>
+                </StackPanel>
+              </Grid>
+              <Border Background="{DynamicResource ThemeBrush30}" CornerRadius="13" Padding="2" Margin="0,9,0,0">
+                <UniformGrid Rows="1" Columns="4" KeyboardNavigation.DirectionalNavigation="Cycle" AutomationProperties.Name="动画画质">
+                  <RadioButton x:Name="QualityAuto" GroupName="AnimationQuality" Tag="auto" Style="{StaticResource QualityChoice}" Content="自动" ToolTip="推荐，按实际流畅度自动选择档位"/>
+                  <RadioButton x:Name="QualityFine" GroupName="AnimationQuality" Tag="fine" Style="{StaticResource QualityChoice}" Content="精美" ToolTip="保留完整动画和特效"/>
+                  <RadioButton x:Name="QualityBalanced" GroupName="AnimationQuality" Tag="balanced" Style="{StaticResource QualityChoice}" Content="均衡" ToolTip="降低背景粒子刷新频率，保留玩偶互动"/>
+                  <RadioButton x:Name="QualityEco" GroupName="AnimationQuality" Tag="eco" Style="{StaticResource QualityChoice}" Content="节能" ToolTip="降低背景与待机玩偶刷新频率"/>
+                </UniformGrid>
+              </Border>
+              <TextBlock x:Name="QualityHint" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="2,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+              <TextBlock x:Name="UpdateText" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,16,0,0" />
             </StackPanel>
           </Border>
           <Border x:Name="AboutOverlay" Grid.RowSpan="4" Grid.ColumnSpan="2" Background="{DynamicResource ThemeBrush44}" CornerRadius="18" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">

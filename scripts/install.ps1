@@ -171,6 +171,15 @@ function Install-DynamicSkin {
       $migration=Copy-DynamicSkinLegacyStateToStage -LegacyRoot $legacyRoot -InstallRoot $root -StageRoot $stage
       if($migration.Migrated){Write-Output 'Migrated the existing Dream Skin theme to CodexPage.'}
     }
+    # A missing preference on an existing installation retains the original visuals.
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'VERSION')) -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'minecodex')) -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'wallpaper-library')) -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'active-theme')) -and
+        -not (Test-Path -LiteralPath (Join-Path $stage 'active-theme')) -and
+        -not (Test-Path -LiteralPath (Join-Path $root 'animation-quality.json'))) {
+      [IO.File]::WriteAllText((Join-Path $stage 'animation-quality.json'),'{"schema":1,"mode":"auto","revision":"initial"}',[Text.UTF8Encoding]::new($false))
+    }
     Get-ChildItem -LiteralPath $stage -Recurse -File | Unblock-File
     if (-not $SkipShortcuts) {
       $icon = "$env:SystemRoot\System32\shell32.dll,0"

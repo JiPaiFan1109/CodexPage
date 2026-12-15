@@ -2,6 +2,7 @@ import { connectRendererHost } from './renderer-host.mjs';
 import { validateWork } from './schema.mjs';
 import { drawSlimeSheet } from './slime-sheet.mjs';
 import { createTodoStore } from './todo-card.mjs';
+import { createAnimationQuality } from './animation-quality.mjs';
 
 function embeddedBlob(view, data) {
   const comma = data.indexOf(',');
@@ -20,7 +21,18 @@ export async function openRendererWork(input, root, contract, options = {}) {
   if (!view || root.parentNode) throw new TypeError('Expected a detached browser overlay');
   const bitmaps = new Map();
   const videos = new Map();
-  const referenced = new Set(work.layers.filter(layer => layer.visible).map(layer => layer.props.asset));
+  const referenced = new Set();
+  const openingOnly = new Set();
+  for (const layer of work.layers) {
+    if (!layer.visible || !layer.props.asset) continue;
+    (layer.region === 'launch' ? openingOnly : referenced).add(layer.props.asset);
+  }
+  for (const id of referenced) openingOnly.delete(id);
+  // A delayed shell can appear tomorrow or after a reduced-motion change. Only
+  // skip the transfer when the caller or the work has disabled the opening.
+  if (options.playOpening !== false && work.launch.when !== 'never') {
+    for (const id of openingOnly) referenced.add(id);
+  }
   let remainingPixels = 16 * 1024 * 1024;
   let remainingBytes = 384 * 1024 * 1024;
   const { signal } = options;
@@ -31,10 +43,22 @@ export async function openRendererWork(input, root, contract, options = {}) {
     videos.clear();
   }
 
+  function releaseOpening() {
+    for (const id of openingOnly) {
+      bitmaps.get(id)?.close();
+      bitmaps.delete(id);
+      videos.delete(id);
+    }
+    openingOnly.clear();
+  }
+
   try {
     for (const asset of work.assets) {
       signal?.throwIfAborted();
-      if (!referenced.has(asset.id)) continue;
+      if (!referenced.has(asset.id)) {
+        delete asset.data;
+        continue;
+      }
       try {
         const source = asset.builtin === 'slime' ? drawSlimeSheet(root.ownerDocument) :
           asset.data ? embeddedBlob(view, asset.data) : await options.loadAsset?.(asset.id, signal);
@@ -75,9 +99,12 @@ export async function openRendererWork(input, root, contract, options = {}) {
     const hasTodo = work.layers.some(layer => layer.type === 'todo' && layer.visible);
     const todoStore = hasTodo && typeof options.saveTodo === 'function' ?
       createTodoStore({ state: options.todo, save: options.saveTodo, load: options.loadTodo }) : undefined;
+    const quality = createAnimationQuality(view, work, options.quality);
     const host = connectRendererHost(work, root, contract, {
       ...options,
+      quality,
       todoStore,
+      releaseOpening,
       resolveBitmap: id => bitmaps.get(id) ?? options.resolveBitmap?.(id),
       resolveVideo: id => videos.get(id) ?? options.resolveVideo?.(id),
     });
@@ -91,7 +118,7 @@ export async function openRendererWork(input, root, contract, options = {}) {
       dispose();
       signal.throwIfAborted();
     }
-    return Object.freeze({ refresh: host.refresh, dispose });
+    return Object.freeze({ refresh: host.refresh, dispose, quality });
   } catch (error) {
     release();
     throw error;

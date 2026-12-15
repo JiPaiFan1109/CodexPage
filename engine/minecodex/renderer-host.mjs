@@ -211,7 +211,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
     if (changedScope) resetChat();
     const context = { scene: home ? 'home' : 'chat', hostState,
       time: doc.documentElement.matches(contract.appearanceSignal.dark) ? 'night' : 'day' };
-    root.dataset.minecodexScene = context.scene;
+    if (root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
     if (active) active.update(context);
     else {
       if (options.canMount && !options.canMount()) return;

@@ -427,8 +427,10 @@ function reactionFilter(reaction, accent) {
 
 function applyFrame(node, layer, animation, seconds, launch) {
   if (launch) {
-    node.hidden = seconds < animation.start || seconds >= animation.end;
-    if (node.hidden) return;
+    // Changing hidden also wakes the video playback observer.
+    const hidden = seconds < animation.start || seconds >= animation.end;
+    if (node.hidden !== hidden) node.hidden = hidden;
+    if (hidden) return;
   }
   const { frames, curve } = animation;
   if (!frames) return;
@@ -493,7 +495,7 @@ function buildLayer(doc, layer, resolveBitmap, budget, painters, animated, scene
 // The caller supplies a positioned overlay root and retains ownership of its ImageBitmaps.
 // The optional --minecodex-sidebar-width CSS property describes the host's sidebar geometry.
 // todo: the page's to-do store (todo-card.mjs). With it, 待办清单 layers become clickable cards above Codex.
-export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, onLaunchEnd, readTime = () => new Date(), todo, mountCompanion } = {}) {
+export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, onLaunchEnd, readTime = () => new Date(), todo, mountCompanion, quality } = {}) {
   if (root?.nodeType !== 1 || !root.ownerDocument.defaultView) throw new TypeError('Expected a browser overlay element');
   if (hosts.has(root)) throw new Error('Static layers are already mounted in this overlay');
   const doc = root.ownerDocument;
@@ -621,7 +623,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       }
       if (disposed) throw new Error('Static layer mount was unmounted during update');
       if (actors.length) {
-        const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock);
+        const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock, quality);
         nextStop = animationRun.stop;
         nextClock = animationRun.readClock;
       }
@@ -737,7 +739,7 @@ function scheduleLiveText(doc, view, updates, readTime) {
   };
 }
 
-function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { time: startTime, reactionStart }) {
+function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { time: startTime, reactionStart }, quality) {
   const motion = view.matchMedia('(prefers-reduced-motion: reduce)');
   let frame = null;
   let time = startTime;
@@ -751,12 +753,21 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
   let pendingPointer;
   const parallax = actors.some(({ track, layer, paint }) =>
     track.motion.parallax || (paint && layer.type === 'sprite' && layer.props.face));
-  const continuous = actors.some(({ track, layer, paint }) =>
-    track.frames || track.reaction === 'pulse' || (track.motion.speed > 0 && track.motion.loop !== 'none') ||
+  // The wrapper's entrance/reaction, keyframes and canvas have independent lifetimes.
+  // A live canvas must not keep resampling every finished entrance in the scene.
+  for (const actor of actors) {
+    const { motion, reaction } = actor.track;
+    actor.motionEnd = reaction === 'pulse' || (motion.speed > 0 && motion.loop !== 'none') ? Infinity :
+      Math.max(reaction === 'shake' || reaction === 'bounce' ? reactionStart + .9 : 0,
+        motion.enter === 'none' ? 0 : motion.delay + motion.ed);
+  }
+  const continuous = actors.some(({ track, layer, paint }) => track.frames ||
     (paint && (layer.type === 'sprite' ? paint.live || layer.props.frames > 1 : layer.props.speed > 0)));
-  const enterEnd = Math.max(0, ...actors.map(({ track }) =>
-    Math.max(track.reaction === 'shake' || track.reaction === 'bounce' ? reactionStart + .9 : 0,
-      track.motion.enter === 'none' ? 0 : track.motion.delay + track.motion.ed)));
+  const motionEnd = Math.max(0, ...actors.map(actor => actor.motionEnd));
+  const particles = actors.filter(({ layer, paint }) => layer.type === 'particles' && layer.props.speed > 0 && paint);
+  const shareFrames = actors.some(({ layer, paint, track, motionEnd }) => track.frames || motionEnd === Infinity ||
+    (layer.type === 'sprite' && paint && (paint.live || layer.props.frames > 1)));
+  let level, nextParticle, nextBuddy;
   const surface = actors[0].node.parentElement.parentElement;
   function move(event) {
     if (!active()) return;
@@ -780,17 +791,25 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
     resetPointer();
     if (active() && frame === null) frame = view.requestAnimationFrame(paintPointer);
   }
-  const render = (seconds, elapsed = seconds) => {
+  const render = (seconds, elapsed = seconds, drawParticles = true, drawBuddy = true) => {
     if (launch && seconds >= duration) {
       for (const { node } of actors) node.hidden = true;
       return;
     }
     readPointer();
-    for (const { node, layer, track, paint } of actors) {
-      applyFrame(node, layer, track, seconds, launch);
+    for (const actor of actors) {
+      const { node, layer, track } = actor;
+      if (launch || track.frames) applyFrame(node, layer, track, seconds, launch);
       if (node.hidden) continue;
-      const body = node.firstElementChild;
+      let paint = actor.paint;
+      if (paint && ((!drawParticles && layer.type === 'particles' && layer.props.speed > 0) ||
+          (!drawBuddy && paint.live && !paint.interacting?.()))) paint = null;
       const speed = track.reaction === 'speed' ? 2.6 : 1;
+      if (actor.settled && !motion.matches) {
+        paint?.(elapsed * speed, pointer.x);
+        continue;
+      }
+      const body = node.firstElementChild;
       const localTime = launch ? Math.max(0, elapsed - track.start) : elapsed;
       const reactionTime = launch ? localTime : Math.max(0, elapsed - reactionStart);
       const m = motion.matches ? null : sampleMotion(track.motion, localTime, speed);
@@ -806,6 +825,7 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
       const content = body.firstElementChild;
       content.style.backgroundSize = m?.flow == null ? '' : '220% 220%';
       content.style.backgroundPosition = m?.flow == null ? '' : `${m.flow * 100}% ${30 + m.flow * 40}%`;
+      actor.settled = !motion.matches && !strength && localTime >= actor.motionEnd;
       paint?.(motion.matches ? 0 : elapsed * speed, pointer.x);
     }
   };
@@ -816,7 +836,7 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
     view.queueMicrotask(() => { if (launchEnded) onLaunchEnd?.(outcome); });
   }
   const active = () => !doc.hidden && !motion.matches && (!launch || time < duration);
-  const needsTick = () => active() && (launch || continuous || time < enterEnd);
+  const needsTick = () => active() && (launch || continuous || time < motionEnd);
   function paintPointer(now) {
     frame = null;
     if (!active()) return;
@@ -835,10 +855,31 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
     if (!active()) return;
     if (last !== null) time += (now - last) / 1000;
     last = now;
-    if (time + paintTolerance >= nextPaint || !needsTick()) {
+    quality?.sample(now);
+    const nextLevel = quality?.level ?? 'fine';
+    if (level !== nextLevel) {
+      level = nextLevel;
+      const origin = nextPaint - paintInterval;
+      nextParticle = origin + (level === 'balanced' ? 1 / 20 : 1 / 15);
+      nextBuddy = origin + 1 / 15;
+    }
+    const paintScene = time + paintTolerance >= nextPaint || !needsTick();
+    // In a mixed scene, align the 20 Hz layer with the existing 30 Hz paints.
+    // Independent 20 + 30 Hz clocks would otherwise dirty the window up to 40 times/s.
+    const drawParticles = level === 'fine' || ((!shareFrames || paintScene) && time + paintTolerance >= nextParticle);
+    const drawBuddy = level !== 'eco' || time + paintTolerance >= nextBuddy;
+    if (level !== 'fine' && drawParticles) {
+      const fps = level === 'balanced' ? 20 : 15;
+      nextParticle += (1 + Math.floor((time + paintTolerance - nextParticle) * fps)) / fps;
+    }
+    if (paintScene) {
       // Keep the cadence across display frames and skip missed slots after a stall.
       nextPaint += Math.max(1, Math.floor((time + paintTolerance - nextPaint) / paintInterval) + 1) * paintInterval;
-      render(launch ? Math.min(time, duration) : time % duration, time);
+      if (level === 'eco' && drawBuddy) nextBuddy += (1 + Math.floor((time + paintTolerance - nextBuddy) * 15)) / 15;
+      render(launch ? Math.min(time, duration) : time % duration, time, drawParticles, drawBuddy);
+    } else if (level !== 'fine' && drawParticles) {
+      // A particle-only scene can use evenly spaced 20 Hz paints.
+      for (const { paint, track } of particles) paint(time * (track.reaction === 'speed' ? 2.6 : 1));
     }
     if (needsTick()) frame = view.requestAnimationFrame(tick);
     else if (time >= duration) completeLaunch('completed');
@@ -847,6 +888,8 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
     if (frame !== null) view.cancelAnimationFrame(frame);
     frame = null;
     last = null;
+    level = undefined;
+    quality?.interrupt();
     nextPaint = time + paintInterval;
     nextPointerPaint = 0;
     if (doc.hidden || motion.matches) resetPointer();
@@ -870,7 +913,8 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
     }
   }
   try {
-    render(launch ? time : time % duration, time);
+    // sync() already draws the initial frame unless the document starts hidden.
+    if (doc.hidden && !motion.matches) render(launch ? time : time % duration, time);
     doc.addEventListener('visibilitychange', sync);
     motion.addEventListener('change', sync);
     if (parallax) {

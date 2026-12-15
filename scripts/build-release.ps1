@@ -45,7 +45,7 @@ try {
     'scripts/install.ps1','scripts/manage-background.ps1','scripts/media.ps1','scripts/media-tools.ps1','scripts/ffmpeg-runtime.json','scripts/prepare-media-tools.ps1','scripts/node-runtime.json',
     'scripts/wallpaper-library.ps1','scripts/cloud-catalog.ps1','scripts/manager-cloud.ps1','scripts/cloud-service.json','scripts/wallpaper-preview.ps1','scripts/wallpaper-engine.ps1','scripts/skin-manager.ps1','scripts/skin-manager.xaml',
     'scripts/manager-theme.ps1','scripts/manager-theme.cs','scripts/manager-theme-palette.json','scripts/manager-thumbnails.cs',
-    'scripts/manager/connection.ps1','scripts/manager/dialogs.ps1','scripts/manager/gallery.ps1',
+    'scripts/manager/connection.ps1','scripts/manager/dialogs.ps1','scripts/manager/gallery.ps1','scripts/manager/quality.ps1',
     'scripts/manager/preview.ps1','scripts/manager/window.ps1','scripts/manager/work.ps1',
     'scripts/manager-launcher.cs','scripts/uninstall-app.ps1','appearance/skin-manager.ico','appearance/chatgpt-app-light.ico','appearance/wallpaper-engine.png','appearance/apply-wallpaper.png','appearance/confirmation-icon.png','appearance/codexpage-wordmark.png',
     'scripts/check-upgrade.ps1',
@@ -66,7 +66,7 @@ try {
     'engine/minecodex/runtime-media.mjs','engine/minecodex/runtime-work-store.mjs','engine/minecodex/schema.mjs','engine/minecodex/share-code.mjs',
     'engine/minecodex/static-layers.mjs','engine/minecodex/timeline.mjs','engine/minecodex/work-file.mjs','engine/minecodex/work-follower.mjs',
     'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-view.cjs','engine/minecodex/todo-store.mjs',
-    'engine/minecodex/state-file.mjs','engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
+    'engine/minecodex/state-file.mjs','engine/minecodex/quality-state.mjs','engine/minecodex/animation-quality.mjs','engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
     'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs','engine/minecodex/companion-library.mjs','engine/minecodex/buddy-sheet.cjs'
   )

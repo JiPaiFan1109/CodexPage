@@ -17,7 +17,8 @@ export function startSceneSession(input, root, options = {}) {
   function render(next, transition) {
     const plan = planAnimatedLayers(work, { ...next, now: now() });
     if (active) active.update(plan, transition);
-    else active = mount(plan, root, { resolveBitmap, resolveVideo, readTime: now, todo: todoStore, mountCompanion: options.mountCompanion });
+    else active = mount(plan, root, { resolveBitmap, resolveVideo, readTime: now, todo: todoStore, mountCompanion: options.mountCompanion,
+      quality: options.quality });
   }
 
   function validated(changes) {
@@ -43,6 +44,8 @@ export function startSceneSession(input, root, options = {}) {
     disposed = true;
     launch?.dispose();
     active?.unmount();
+    // Leaving the shell mid-opening also consumes the host's one opening.
+    if (!starting && !active) options.releaseOpening?.();
   }
 
   try {
@@ -60,6 +63,7 @@ export function startSceneSession(input, root, options = {}) {
           if (starting) throw error;
           options.onError?.(error);
         }
+        options.releaseOpening?.();
         onHandoff?.(outcome);
       },
     });

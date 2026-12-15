@@ -3,7 +3,7 @@ import { launchDay } from './launch.mjs';
 import { attachRendererMediaBinding } from './renderer-media-binding.mjs';
 
 // The caller owns and validates the test browser target before supplying a session.
-export async function applyRendererWorkSession(session, { bundle, contract, prepared, playOpening = true, expectedFrame, onExpired }) {
+export async function applyRendererWorkSession(session, { bundle, contract, prepared, playOpening = true, expectedFrame, onExpired, quality }) {
   const worldName = `MineCodex_${randomUUID().replaceAll('-', '')}`;
   const expectedUrl = expectedFrame && expectedFrame.url + (expectedFrame.urlFragment ?? '');
   await session.send('Runtime.enable');
@@ -58,7 +58,15 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
   }
   async function renew() {
     let renewed;
-    try { renewed = await evaluate('globalThis.mineCodexRenew?.() ?? false'); }
+    try {
+      // Use the existing lease check so that changing quality never remounts a work.
+      const pref = mounted && quality ? await quality.read() : null;
+      if (!contextAlive || closing) return;
+      renewed = await evaluate(pref
+        ? `globalThis.mineCodexRenew?.() ? (globalThis.mineCodexQuality?.(${JSON.stringify(pref)}) ?? true) : false`
+        : 'globalThis.mineCodexRenew?.() ?? false');
+      if (pref && renewed && !closing) void quality.report(renewed).catch(() => {});
+    }
     catch { /* Retry while the context is live. The page still enforces its expiry. */ }
     if (!contextAlive || closing) return;
     if (mounted && renewed === false) {
@@ -100,6 +108,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         entry.dispose();
         delete globalThis.mineCodexRelease;
         delete globalThis.mineCodexRenew;
+        delete globalThis.mineCodexQuality;
         delete globalThis.mineCodexAcceptDocument;
       };
       globalThis.mineCodexAcceptDocument = url => {
@@ -113,8 +122,10 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         return true;
       };
       globalThis.mineCodexRenew();
+      globalThis.mineCodexQuality = pref => entry.setQuality(pref);
       let stale = false;
       const applied = await entry.apply(${JSON.stringify(prepared.work)}, {
+        quality: ${JSON.stringify(quality ? await quality.read() : null)},
         openAsset: ${binding.openExpression}, lastDay: ${JSON.stringify(prepared.lastDay ?? null)}, playOpening: ${Boolean(playOpening)},
         markPlayed: day => { void ${binding.markExpression}(day).catch(() => {}); },
         ${prepared.saveTodo ? `todo: ${JSON.stringify(prepared.todo ?? null)},
@@ -148,7 +159,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
 }
 
 // The owner supplies the document check for its already verified target.
-export async function followRendererWorkSession(session, { bundle, contract, prepare, acceptsDocument, onError }) {
+export async function followRendererWorkSession(session, { bundle, contract, prepare, acceptsDocument, onError, quality }) {
   await session.send('Page.enable');
   let active;
   let activeLoader;
@@ -176,7 +187,7 @@ export async function followRendererWorkSession(session, { bundle, contract, pre
       if (!accepted) return;
       const prepared = await prepare();
       if (stopped || generation !== next) return;
-      const current = await applyRendererWorkSession(session, { bundle, contract, prepared, playOpening: !applied,
+      const current = await applyRendererWorkSession(session, { bundle, contract, prepared, quality, playOpening: !applied,
         expectedFrame: frame,
         onExpired: () => {
           void queue.then(() => {

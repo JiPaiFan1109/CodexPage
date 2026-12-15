@@ -63,6 +63,17 @@ For the sunrise reply shown at the end, import `CP-KR29ACVZ3D7QMQ`.
 
 A code uploads the design and the referenced media, up to 100 MiB of images and video in total. Anyone with the code can import the work. Check for private content first. To-do items stay on this device. Only the list design is shared.
 
+## Adjust animation quality
+
+Open **••• → 管理与更新 → 动画与画质** in the manager. Your choice stays on this device and is excluded from shared works. New installations start in Auto. Upgrades keep the previous quality setting.
+
+- **自动 (Auto)** starts at Fine, tries a lower frame rate after sustained frame drops and tests a higher rate when playback stabilizes. Select 重新检测 to start again.
+- **精美 (Fine)** keeps the original animation rates.
+- **均衡 (Balanced)** slows down background particle updates while keeping companions at their original frame rate.
+- **节能 (Energy Saver)** reduces updates for particles and idle companions. Companions return to their original frame rate during interaction.
+
+Manual presets stay in effect until you change them. Select 恢复原设置 to restore the choice you had when you opened the panel. All modes preserve video resolution.
+
 ## Troubleshooting
 
 - **No MineCodex tab** — Check the installed version. Versions up to 3.9.1 predate the editor.

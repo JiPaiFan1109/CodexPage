@@ -16,8 +16,11 @@ export function createParticles(canvas, props, count) {
   const particles = Array.from({ length: count }, () => ({ x: random(), y: random(), phase: random() * TAU, scale: .6 + random() * .8 }));
   const { kind, size, wind, color, speed } = props;
   const dy = velocity[kind];
+  let lastTime;
   return seconds => {
     const time = seconds * speed;
+    if (time === lastTime) return;
+    lastTime = time;
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = ctx.strokeStyle = color;
     for (const p of particles) {

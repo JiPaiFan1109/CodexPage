@@ -8,6 +8,7 @@ $script:DynamicGalleryPageSize=12
 . (Join-Path $PSScriptRoot 'manager/work.ps1')
 . (Join-Path $PSScriptRoot 'manager/dialogs.ps1')
 . (Join-Path $PSScriptRoot 'manager/preview.ps1')
+. (Join-Path $PSScriptRoot 'manager/quality.ps1')
 . (Join-Path $PSScriptRoot 'manager/window.ps1')
 
 function New-DynamicSkinManagerWindow {
@@ -137,6 +138,7 @@ namespace DynamicSkin {
   $version=if(Test-Path -LiteralPath $versionPath){([IO.File]::ReadAllText($versionPath)).Trim()}else{'未知'}
   $window.FindName('AboutVersion').Text='版本 '+$version
   Initialize-DynamicManagerTheme -Window $window -StateRoot $StateRoot
+  Initialize-DynamicAnimationQuality -Window $window -StateRoot $StateRoot
   return $window
 }
 

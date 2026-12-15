@@ -40,6 +40,8 @@ export function mountCompanion(body, layer, bitmap, scene, budget, positions = n
   const motion = view.matchMedia('(prefers-reduced-motion: reduce)');
   const paint = seconds => actor.tick(seconds * 1000, { state: scene.state, reduced: motion.matches });
   paint.live = true;
+  paint.interacting = () => scene.state !== 'idle' || actor.held || actor.pressing || actor.choosing ||
+    actor.controls?.follow || actor.action || actor.fx.length || actor.t - actor.lastInterest < .6;
   budget.events.signal.addEventListener('abort', () => actor.dispose(), { once: true });
   return paint;
 }

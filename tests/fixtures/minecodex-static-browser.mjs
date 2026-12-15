@@ -12,6 +12,7 @@ import { exportWorkFile, importWorkFile } from '../../engine/minecodex/work-file
 import { prepareRuntimeWork } from '../../engine/minecodex/runtime-work-store.mjs';
 import { RUNTIME_MEDIA_CHUNK } from '../../engine/minecodex/runtime-media.mjs';
 import { launchDay } from '../../engine/minecodex/launch.mjs';
+import { createQualityChannel } from '../../engine/minecodex/quality-state.mjs';
 
 const [playwrightModule, browserPath, evidencePath, rendererBundle, candidateRoot, acceptanceWorkFile, acceptanceFileDigest] = process.argv.slice(2);
 const [managerExportFile, managerExportDigest] = process.argv.slice(9);
@@ -39,6 +40,7 @@ const entries = new Map([
   ['/football-send.mjs', ['engine/minecodex/football-send.mjs', 'text/javascript']],
   ['/chat-state.mjs', ['engine/minecodex/chat-state.mjs', 'text/javascript']],
   ['/renderer-work.mjs', ['engine/minecodex/renderer-work.mjs', 'text/javascript']],
+  ['/animation-quality.mjs', ['engine/minecodex/animation-quality.mjs', 'text/javascript']],
   ['/slime-sheet.mjs', ['engine/minecodex/slime-sheet.mjs', 'text/javascript']],
   ['/todo.mjs', ['engine/minecodex/todo.mjs', 'text/javascript']],
   ['/todo-card.mjs', ['engine/minecodex/todo-card.mjs', 'text/javascript']],
@@ -282,6 +284,31 @@ fixture: try {
       check(!intro.hidden, 'Launch clip never became visible');
       step(12000);
       check(intro.hidden && queue.size === 0, 'Launch clip survived the work duration');
+      // One continuous layer must not restart work on its stationary siblings.
+      mounted.update(planAnimatedLayers({ ...work, layers: [
+        { id: 'wall', type: 'gradient', motion: { enter: 'fade', ed: .5 } },
+        { id: 'frozen', type: 'particles', props: { speed: 0 } },
+        { id: 'moving', type: 'particles', props: { kind: 'firefly' } },
+      ] }));
+      step(0);
+      step(250);
+      const wall = root.querySelector('[data-minecodex-layer="wall"]').firstElementChild;
+      check(Number(wall.style.opacity) === .5, 'Entrance skipped its midpoint');
+      step(1000);
+      check(Number(wall.style.opacity) === 1, 'Entrance did not settle');
+      const [frozen, moving] = root.querySelectorAll('canvas');
+      const before = moving.toDataURL();
+      let clears = 0, writes = 0;
+      const ctx = frozen.getContext('2d');
+      const clear = ctx.clearRect.bind(ctx);
+      ctx.clearRect = (...args) => { clears++; clear(...args); };
+      const style = wall.style;
+      Object.defineProperty(wall, 'style', { configurable: true, value: new Proxy(style, {
+        set(target, key, value) { writes++; target[key] = value; return true; },
+      }) });
+      for (let i = 1; i <= 60; i++) step(1000 + i * 1000 / 60);
+      check(before !== moving.toDataURL() && queue.size === 1, 'Active particles stopped with the still layers');
+      check(!clears && !writes, `Settled layers repeated ${clears} canvas clears and ${writes} style writes`);
     } finally {
       mounted.unmount();
       window.requestAnimationFrame = raf;
@@ -321,7 +348,7 @@ fixture: try {
     window.fixture.animationWork = work;
     window.fixture.animatedPlan = planAnimatedLayers;
     return { keyframeMidpoint: true, hiddenPause: true, loopWrap: true, launchEnd: true, frameCleanup: true,
-      particlesBounded: true, animationRollback: true, spriteAnimation: true };
+      particlesBounded: true, settledLayersSkipped: true, animationRollback: true, spriteAnimation: true };
   });
   const launch = await page.evaluate(async () => {
     const { playLaunch } = await import('/launch.mjs');
@@ -727,6 +754,60 @@ fixture: try {
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(outside, []);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const openingAssets = await page.evaluate(async () => {
+    const { openRendererWork } = await import('/renderer-work.mjs');
+    const contract = await (await fetch('/selectors')).json();
+    const shell = document.createElement('main');
+    shell.className = 'main-surface';
+    shell.innerHTML = '<section role="main"><i data-testid="home-icon">Home</i></section>';
+    document.body.append(shell);
+    const work = { v: 1, meta: {}, theme: {}, launch: { when: 'always', skip: true, duration: 4 },
+      assets: ['aopening', 'ashared'].map(id => ({ id, kind: 'image' })),
+      layers: [
+        { id: 'intro', type: 'media', region: 'launch', scenes: ['launch'], props: { asset: 'aopening' } },
+        { id: 'other', type: 'media', region: 'launch', scenes: ['launch'], props: { asset: 'ashared' } },
+        { id: 'wall', type: 'media', props: { asset: 'ashared' } },
+      ] };
+    const png = await new Promise(resolve => document.createElement('canvas').toBlob(resolve));
+    const decode = window.createImageBitmap.bind(window);
+    const bitmaps = [];
+    window.createImageBitmap = async source => {
+      const bitmap = await decode(source);
+      bitmaps.push(bitmap);
+      return bitmap;
+    };
+    try {
+      for (const mode of ['skip', 'never', 'play', 'interrupt']) {
+        const loads = [];
+        const root = document.createElement('div');
+        work.launch.when = mode === 'never' ? 'never' : 'always';
+        const instance = await openRendererWork(work, root, contract, {
+          playOpening: mode !== 'skip', loadAsset(id) { loads.push(id); return png; },
+        });
+        try {
+          if (mode === 'play' || mode === 'interrupt') {
+            if (!bitmaps[0]?.width || !bitmaps[1]?.width) throw new Error('Opening art released too early');
+            if (mode === 'interrupt') {
+              shell.hidden = true;
+              instance.refresh();
+              await new Promise(requestAnimationFrame);
+              if (root.isConnected) throw new Error('Interrupted opening remained attached');
+              shell.hidden = false;
+              instance.refresh();
+              await new Promise(requestAnimationFrame);
+            } else root.querySelector('button').click();
+            if (bitmaps[0].width) throw new Error('Opening-only art retained after handoff');
+          } else if (loads.join() !== 'ashared') throw new Error(`${mode} still loaded ${loads}`);
+          if (!bitmaps.at(-1)?.width || !root.querySelector('[data-minecodex-layer="wall"] canvas')) {
+            throw new Error('Shared art was lost during handoff');
+          }
+        } finally { instance.dispose(); }
+        if (bitmaps.some(bitmap => bitmap.width)) throw new Error('Decoded art leaked on unmount');
+        bitmaps.length = 0;
+      }
+      return true;
+    } finally { window.createImageBitmap = decode; shell.remove(); }
+  });
   await page.evaluate(async work => {
     const { openRendererWork } = await import('/renderer-work.mjs');
     const contract = await (await fetch('/selectors')).json();
@@ -927,6 +1008,13 @@ fixture: try {
       shell.innerHTML = '<section role="main"><i data-testid="home-icon">Home</i></section><div class="thread-scroll-container" hidden>Retained thread</div>';
       // The surrounding fixture requests reduced motion. The first handoff still counts as an opening.
       await waitFor(() => find('home') && root.isConnected && !find('thread'), 'Home route did not mount');
+      let repeated = false;
+      const observer = new MutationObserver(() => { repeated = true; });
+      observer.observe(root, { attributeFilter: ['data-minecodex-scene'] });
+      host.refresh();
+      await nextPaint();
+      observer.disconnect();
+      if (repeated) throw new Error('Refreshing the same route rewrote the scene attribute');
       shell.querySelector('section').hidden = true;
       shell.querySelector('.thread-scroll-container').hidden = false;
       document.documentElement.classList.add('electron-dark');
@@ -1017,6 +1105,69 @@ fixture: try {
     const evaluated = await cdp.send('Runtime.evaluate', { expression: await readFile(rendererBundle, 'utf8') });
     assert.equal(evaluated.exceptionDetails, undefined);
     const wallpaperRoot = path.join(candidateRoot ?? base, 'engine/assets');
+    const qualityCadence = await page.evaluate(async () => {
+      const shell = document.createElement('main');
+      shell.className = 'main-surface';
+      shell.innerHTML = '<section class="thread-scroll-container" style="height:600px">Chat</section>';
+      document.body.append(shell);
+      const entry = MineCodexRenderer.createRendererEntry(document, await (await fetch('/selectors')).json());
+      const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      const pending = new Map();
+      let id = 0, index = 0;
+      const random = Math.random;
+      Math.random = () => .75; // Keep spontaneous buddy actions outside the idle sample.
+      window.requestAnimationFrame = cb => { pending.set(++id, cb); return id; };
+      window.cancelAnimationFrame = key => pending.delete(key);
+      const step = () => {
+        const callbacks = [...pending.values()];
+        pending.clear();
+        for (const cb of callbacks) cb(index * 1000 / 60);
+        index++;
+      };
+      try {
+        await entry.apply({ v: 1, meta: {}, theme: {}, launch: { when: 'never' },
+          assets: [{ id: 'aslime', builtin: 'slime', kind: 'image' }],
+          layers: [
+            { id: 'weather', type: 'particles', scenes: ['chat'], props: { kind: 'firefly' } },
+            { id: 'buddy', type: 'sprite', scenes: ['chat'], region: 'main', w: 15, h: 25,
+              props: { asset: 'aslime', live: true, cols: 8, rows: 9, frames: 6 } },
+          ] });
+        const counts = {}, report = {};
+        const buddy = document.querySelector('[data-minecodex-buddy]');
+        if (!buddy) throw new Error('Expected a live buddy in ' + shell.innerHTML.slice(-550));
+        for (const key of ['weather','buddy']) {
+          const ctx = document.querySelector('[data-minecodex-layer="'+key+'"] canvas').getContext('2d');
+          const clear = ctx.clearRect.bind(ctx);
+          ctx.clearRect = (...args) => { counts[key]++; clear(...args); };
+        }
+        for (const mode of ['fine','balanced','eco']) {
+          if (entry.setQuality({ mode }).level !== mode) throw new Error('Tier did not change');
+          step();
+          counts.weather = counts.buddy = 0;
+          let painted = 0;
+          for (let i = 0; i < 60; i++) {
+            const before = counts.weather + counts.buddy;
+            step();
+            if (before !== counts.weather + counts.buddy) painted++;
+          }
+          if (painted > 30) throw new Error('Tier added extra composite frames');
+          if (!buddy.isConnected) throw new Error('Changing quality remounted the buddy');
+          report[mode] = { ...counts };
+        }
+        buddy.click();
+        counts.buddy = 0;
+        for (let i = 0; i < 20; i++) step();
+        report.interaction = counts.buddy;
+        return report;
+      } finally {
+        Math.random = random;
+        entry.dispose(); shell.remove();
+        window.requestAnimationFrame = raf;
+        window.cancelAnimationFrame = cancel;
+      }
+    });
+    assert.deepEqual(qualityCadence, { fine: { weather: 30, buddy: 30 }, balanced: { weather: 20, buddy: 30 },
+      eco: { weather: 15, buddy: 15 }, interaction: 10 });
     const wallpaperCss = await readFile(path.join(wallpaperRoot, 'earth-background.css'), 'utf8');
     const wallpaperTemplate = await readFile(path.join(wallpaperRoot, 'renderer-inject.js'), 'utf8');
     const png = `data:image/png;base64,${(await readFile(path.join(base, 'engine/assets/demo-background.png'))).toString('base64')}`;
@@ -1367,11 +1518,12 @@ fixture: try {
           desktopChatCancelledTurn: cancelledTurn, desktopChatBackgroundCompletion: backgroundCompletion };
       } finally { entry.dispose(); wallpaperState()?.cleanup(); shell.remove(); }
     }, { png, wallpaperCss, wallpaperTemplate, videoFixture });
+    bundleEntry.qualityCadence = qualityCadence;
     await page.emulateMedia({ reducedMotion: 'reduce' });
     if (process.env.MINECODEX_BUNDLE_ONLY === '1') {
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(outside, []);
-      const result = { bundleEntry, pageErrors, outside };
+      const result = { ...animation, openingAssets, bundleEntry, pageErrors, outside };
       await writeFile(path.join(evidencePath, 'browser-result.json'), `${JSON.stringify(result, null, 2)}\n`);
       console.log(JSON.stringify(result));
       break fixture;
@@ -1550,13 +1702,26 @@ fixture: try {
       const contract = JSON.parse(await readFile(path.join(candidateRoot ?? base, 'engine/assets/selectors.json'), 'utf8'));
       const dailyWork = { ...prepared.work, launch: { when: 'daily', duration: 12, skip: true },
         layers: [...prepared.work.layers, { id: 'opening', type: 'text', region: 'launch', scenes: ['launch'], end: 12 }] };
-      const live = await applyRendererWorkSession(workCdp, { bundle, contract, prepared: { ...prepared, work: dailyWork } });
+      const quality = createQualityChannel(runtimeDirectory);
+      const live = await applyRendererWorkSession(workCdp, { bundle, contract, quality, prepared: { ...prepared, work: dailyWork } });
       try {
         assert.equal(await page.getByRole('button', { name: '跳过启动动画' }).count(), 1);
         await page.getByRole('button', { name: '跳过启动动画' }).click();
         await page.waitForFunction(() => document.querySelector('[data-minecodex-overlay] video')?.currentTime > .12);
         assert.deepEqual(live.stats(), { chunks: expected, closed: 1, open: false, recorded: true, writeFailed: false });
         assert.equal(await createWorkStore(runtimeDirectory).lastLaunchDay(prepared.id), launchDay(new Date()));
+        const beforeQuality = await page.locator('[data-minecodex-overlay] video').elementHandle();
+        const pref = { schema: 1, mode: 'auto', revision: 'c'.repeat(32) };
+        await writeFile(path.join(runtimeDirectory, 'animation-quality.json'), JSON.stringify(pref));
+        const timeout = Date.now() + 6000;
+        let status;
+        while (Date.now() < timeout) {
+          const json = await readFile(path.join(runtimeDirectory, 'animation-quality-status.json'), 'utf8').catch(() => null);
+          if (json && (status = JSON.parse(json)).revision === pref.revision) break;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        assert.equal(status?.revision, pref.revision);
+        assert.equal(await beforeQuality.evaluate(node => node.isConnected && !node.paused), true);
         await live.dispose();
         assert.equal(await page.locator('[data-minecodex-overlay]').count(), 0);
         const reopened = await prepareRuntimeWork(runtimeDirectory, prepared.id);
@@ -2068,7 +2233,7 @@ fixture: try {
   } finally { await rm(runtimeDirectory, { recursive: true, force: true }); }
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(outside, []);
-  const result = { browser: browserVersion.Browser.split('/').at(-1), deviceScaleFactor: 1, ...checks, ...animation, launch, reactions, sceneClockContinuity, displayCadence, pointerCadence, liveClock, sceneSession, rendererHost, videos, videoContinuity, portableMedia, builtinParity, bundleEntry, savedMedia, chunkedMedia, processMedia, workSession, reducedMotion: true, pageErrors, outside };
+  const result = { browser: browserVersion.Browser.split('/').at(-1), deviceScaleFactor: 1, ...checks, ...animation, openingAssets, launch, reactions, sceneClockContinuity, displayCadence, pointerCadence, liveClock, sceneSession, rendererHost, videos, videoContinuity, portableMedia, builtinParity, bundleEntry, savedMedia, chunkedMedia, processMedia, workSession, reducedMotion: true, pageErrors, outside };
   await writeFile(path.join(evidencePath, 'browser-result.json'), `${JSON.stringify(result, null, 2)}\n`);
   console.log(JSON.stringify(result));
 } finally {

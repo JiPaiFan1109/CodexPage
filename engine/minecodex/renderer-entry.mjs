@@ -32,6 +32,11 @@ export function createRendererEntry(document, contract) {
       }
     },
     refresh() { active?.refresh(); },
+    setQuality(preference) {
+      if (!active) return null;
+      active.quality.configure(preference);
+      return active.quality.status();
+    },
     dispose() {
       pending?.abort();
       pending = undefined;

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { acceptsCodexDocument, readActiveWork, readActiveWorkStamp } from './active-work.mjs';
 import { prepareRuntimeWork } from './runtime-work-store.mjs';
 import { followRendererWorkSession } from './renderer-work-session.mjs';
+import { createQualityChannel } from './quality-state.mjs';
 
 const RETRY_MS = 30000;
 const LOG_INTERVAL_MS = 30000;
@@ -84,6 +85,7 @@ export function createWorkFollowerController({
       if (!loaded) return undefined;
       return follow(session, {
         bundle: loaded.bundle, contract: loaded.contract,
+        quality: createQualityChannel(stateRoot),
         prepare: () => prepare(stateRoot, workId),
         acceptsDocument: url => { try { return acceptsCodexDocument(url); } catch { return false; } },
         onError: error => note(`work:${targetId}`, `MineCodex work deferred for ${targetId}: ${error.message}`),

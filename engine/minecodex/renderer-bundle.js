@@ -1004,8 +1004,11 @@ var MineCodexRenderer = (() => {
     const particles = Array.from({ length: count }, () => ({ x: random(), y: random(), phase: random() * TAU, scale: 0.6 + random() * 0.8 }));
     const { kind, size, wind, color: color2, speed } = props;
     const dy = velocity[kind];
+    let lastTime;
     return (seconds) => {
       const time = seconds * speed;
+      if (time === lastTime) return;
+      lastTime = time;
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = ctx.strokeStyle = color2;
       for (const p of particles) {
@@ -1973,8 +1976,9 @@ var MineCodexRenderer = (() => {
   }
   function applyFrame(node, layer, animation, seconds, launch) {
     if (launch) {
-      node.hidden = seconds < animation.start || seconds >= animation.end;
-      if (node.hidden) return;
+      const hidden = seconds < animation.start || seconds >= animation.end;
+      if (node.hidden !== hidden) node.hidden = hidden;
+      if (hidden) return;
     }
     const { frames, curve } = animation;
     if (!frames) return;
@@ -2040,7 +2044,7 @@ var MineCodexRenderer = (() => {
     } else node.append(body);
     return node;
   }
-  function mount(plan, root, { resolveBitmap = () => null, resolveVideo, onLaunchEnd, readTime = () => /* @__PURE__ */ new Date(), todo, mountCompanion: mountCompanion2 } = {}) {
+  function mount(plan, root, { resolveBitmap = () => null, resolveVideo, onLaunchEnd, readTime = () => /* @__PURE__ */ new Date(), todo, mountCompanion: mountCompanion2, quality } = {}) {
     if (root?.nodeType !== 1 || !root.ownerDocument.defaultView) throw new TypeError("Expected a browser overlay element");
     if (hosts.has(root)) throw new Error("Static layers are already mounted in this overlay");
     const doc = root.ownerDocument;
@@ -2182,7 +2186,7 @@ var MineCodexRenderer = (() => {
         }
         if (disposed) throw new Error("Static layer mount was unmounted during update");
         if (actors.length) {
-          const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock);
+          const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock, quality);
           nextStop = animationRun.stop;
           nextClock = animationRun.readClock;
         }
@@ -2293,7 +2297,7 @@ var MineCodexRenderer = (() => {
       if (hasCalendar) view.removeEventListener("focus", sync);
     };
   }
-  function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { time: startTime, reactionStart }) {
+  function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { time: startTime, reactionStart }, quality) {
     const motion = view.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = null;
     let time = startTime;
@@ -2306,11 +2310,18 @@ var MineCodexRenderer = (() => {
     const pointer = { x: 0, y: 0 };
     let pendingPointer;
     const parallax = actors.some(({ track, layer, paint }) => track.motion.parallax || paint && layer.type === "sprite" && layer.props.face);
-    const continuous = actors.some(({ track, layer, paint }) => track.frames || track.reaction === "pulse" || track.motion.speed > 0 && track.motion.loop !== "none" || paint && (layer.type === "sprite" ? paint.live || layer.props.frames > 1 : layer.props.speed > 0));
-    const enterEnd = Math.max(0, ...actors.map(({ track }) => Math.max(
-      track.reaction === "shake" || track.reaction === "bounce" ? reactionStart + 0.9 : 0,
-      track.motion.enter === "none" ? 0 : track.motion.delay + track.motion.ed
-    )));
+    for (const actor of actors) {
+      const { motion: motion2, reaction: reaction2 } = actor.track;
+      actor.motionEnd = reaction2 === "pulse" || motion2.speed > 0 && motion2.loop !== "none" ? Infinity : Math.max(
+        reaction2 === "shake" || reaction2 === "bounce" ? reactionStart + 0.9 : 0,
+        motion2.enter === "none" ? 0 : motion2.delay + motion2.ed
+      );
+    }
+    const continuous = actors.some(({ track, layer, paint }) => track.frames || paint && (layer.type === "sprite" ? paint.live || layer.props.frames > 1 : layer.props.speed > 0));
+    const motionEnd = Math.max(0, ...actors.map((actor) => actor.motionEnd));
+    const particles = actors.filter(({ layer, paint }) => layer.type === "particles" && layer.props.speed > 0 && paint);
+    const shareFrames = actors.some(({ layer, paint, track, motionEnd: motionEnd2 }) => track.frames || motionEnd2 === Infinity || layer.type === "sprite" && paint && (paint.live || layer.props.frames > 1));
+    let level, nextParticle, nextBuddy;
     const surface = actors[0].node.parentElement.parentElement;
     function move(event) {
       if (!active()) return;
@@ -2334,17 +2345,24 @@ var MineCodexRenderer = (() => {
       resetPointer();
       if (active() && frame === null) frame = view.requestAnimationFrame(paintPointer);
     }
-    const render = (seconds, elapsed = seconds) => {
+    const render = (seconds, elapsed = seconds, drawParticles = true, drawBuddy = true) => {
       if (launch && seconds >= duration) {
         for (const { node } of actors) node.hidden = true;
         return;
       }
       readPointer();
-      for (const { node, layer, track, paint } of actors) {
-        applyFrame(node, layer, track, seconds, launch);
+      for (const actor of actors) {
+        const { node, layer, track } = actor;
+        if (launch || track.frames) applyFrame(node, layer, track, seconds, launch);
         if (node.hidden) continue;
-        const body = node.firstElementChild;
+        let paint = actor.paint;
+        if (paint && (!drawParticles && layer.type === "particles" && layer.props.speed > 0 || !drawBuddy && paint.live && !paint.interacting?.())) paint = null;
         const speed = track.reaction === "speed" ? 2.6 : 1;
+        if (actor.settled && !motion.matches) {
+          paint?.(elapsed * speed, pointer.x);
+          continue;
+        }
+        const body = node.firstElementChild;
         const localTime = launch ? Math.max(0, elapsed - track.start) : elapsed;
         const reactionTime = launch ? localTime : Math.max(0, elapsed - reactionStart);
         const m = motion.matches ? null : sampleMotion(track.motion, localTime, speed);
@@ -2360,6 +2378,7 @@ var MineCodexRenderer = (() => {
         const content = body.firstElementChild;
         content.style.backgroundSize = m?.flow == null ? "" : "220% 220%";
         content.style.backgroundPosition = m?.flow == null ? "" : `${m.flow * 100}% ${30 + m.flow * 40}%`;
+        actor.settled = !motion.matches && !strength && localTime >= actor.motionEnd;
         paint?.(motion.matches ? 0 : elapsed * speed, pointer.x);
       }
     };
@@ -2371,7 +2390,7 @@ var MineCodexRenderer = (() => {
       });
     }
     const active = () => !doc.hidden && !motion.matches && (!launch || time < duration);
-    const needsTick = () => active() && (launch || continuous || time < enterEnd);
+    const needsTick = () => active() && (launch || continuous || time < motionEnd);
     function paintPointer(now) {
       frame = null;
       if (!active()) return;
@@ -2389,9 +2408,27 @@ var MineCodexRenderer = (() => {
       if (!active()) return;
       if (last !== null) time += (now - last) / 1e3;
       last = now;
-      if (time + paintTolerance >= nextPaint || !needsTick()) {
+      quality?.sample(now);
+      const nextLevel = quality?.level ?? "fine";
+      if (level !== nextLevel) {
+        level = nextLevel;
+        const origin = nextPaint - paintInterval;
+        nextParticle = origin + (level === "balanced" ? 1 / 20 : 1 / 15);
+        nextBuddy = origin + 1 / 15;
+      }
+      const paintScene = time + paintTolerance >= nextPaint || !needsTick();
+      const drawParticles = level === "fine" || (!shareFrames || paintScene) && time + paintTolerance >= nextParticle;
+      const drawBuddy = level !== "eco" || time + paintTolerance >= nextBuddy;
+      if (level !== "fine" && drawParticles) {
+        const fps = level === "balanced" ? 20 : 15;
+        nextParticle += (1 + Math.floor((time + paintTolerance - nextParticle) * fps)) / fps;
+      }
+      if (paintScene) {
         nextPaint += Math.max(1, Math.floor((time + paintTolerance - nextPaint) / paintInterval) + 1) * paintInterval;
-        render(launch ? Math.min(time, duration) : time % duration, time);
+        if (level === "eco" && drawBuddy) nextBuddy += (1 + Math.floor((time + paintTolerance - nextBuddy) * 15)) / 15;
+        render(launch ? Math.min(time, duration) : time % duration, time, drawParticles, drawBuddy);
+      } else if (level !== "fine" && drawParticles) {
+        for (const { paint, track } of particles) paint(time * (track.reaction === "speed" ? 2.6 : 1));
       }
       if (needsTick()) frame = view.requestAnimationFrame(tick);
       else if (time >= duration) completeLaunch("completed");
@@ -2400,6 +2437,8 @@ var MineCodexRenderer = (() => {
       if (frame !== null) view.cancelAnimationFrame(frame);
       frame = null;
       last = null;
+      level = void 0;
+      quality?.interrupt();
       nextPaint = time + paintInterval;
       nextPointerPaint = 0;
       if (doc.hidden || motion.matches) resetPointer();
@@ -2423,7 +2462,7 @@ var MineCodexRenderer = (() => {
       }
     }
     try {
-      render(launch ? time : time % duration, time);
+      if (doc.hidden && !motion.matches) render(launch ? time : time % duration, time);
       doc.addEventListener("visibilitychange", sync);
       motion.addEventListener("change", sync);
       if (parallax) {
@@ -2512,7 +2551,14 @@ var MineCodexRenderer = (() => {
     function render(next, transition) {
       const plan = planAnimatedLayers(work, { ...next, now: now() });
       if (active) active.update(plan, transition);
-      else active = mount(plan, root, { resolveBitmap, resolveVideo, readTime: now, todo: todoStore, mountCompanion: options.mountCompanion });
+      else active = mount(plan, root, {
+        resolveBitmap,
+        resolveVideo,
+        readTime: now,
+        todo: todoStore,
+        mountCompanion: options.mountCompanion,
+        quality: options.quality
+      });
     }
     function validated(changes) {
       const next = { ...context };
@@ -2534,6 +2580,7 @@ var MineCodexRenderer = (() => {
       disposed = true;
       launch?.dispose();
       active?.unmount();
+      if (!starting && !active) options.releaseOpening?.();
     }
     try {
       context = validated(options.context ?? {});
@@ -2555,6 +2602,7 @@ var MineCodexRenderer = (() => {
             if (starting) throw error;
             options.onError?.(error);
           }
+          options.releaseOpening?.();
           onHandoff?.(outcome);
         }
       });
@@ -5766,6 +5814,7 @@ var MineCodexRenderer = (() => {
     const motion = view.matchMedia("(prefers-reduced-motion: reduce)");
     const paint = (seconds) => actor.tick(seconds * 1e3, { state: scene.state, reduced: motion.matches });
     paint.live = true;
+    paint.interacting = () => scene.state !== "idle" || actor.held || actor.pressing || actor.choosing || actor.controls?.follow || actor.action || actor.fx.length || actor.t - actor.lastInterest < 0.6;
     budget.events.signal.addEventListener("abort", () => actor.dispose(), { once: true });
     return paint;
   }
@@ -5984,7 +6033,7 @@ var MineCodexRenderer = (() => {
         hostState,
         time: doc.documentElement.matches(contract.appearanceSignal.dark) ? "night" : "day"
       };
-      root.dataset.minecodexScene = context.scene;
+      if (root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
       if (active) active.update(context);
       else {
         if (options.canMount && !options.canMount()) return;
@@ -6198,6 +6247,115 @@ var MineCodexRenderer = (() => {
     return canvas;
   }
 
+  // engine/minecodex/animation-quality.mjs
+  var levels = ["eco", "balanced", "fine"];
+  var windowMs = 5e3;
+  function createAnimationQuality(view, work, preference) {
+    const background = work.layers.some((l) => l.visible && l.region !== "launch" && l.type === "particles" && l.props.speed > 0);
+    const companion = work.layers.some((l) => l.visible && l.region !== "launch" && l.type === "sprite" && l.props.live);
+    const choices = background ? levels : companion ? ["eco", "fine"] : ["fine"];
+    let mode, revision, level, reason, display, settleUntil;
+    let previous, elapsed, missed, total, slow, fast, cooldown, trial;
+    let period = 1e3 / 60;
+    const intervals = [];
+    function clearSamples() {
+      elapsed = missed = total = 0;
+      intervals.length = 0;
+    }
+    function interrupt() {
+      previous = void 0;
+      slow = fast = 0;
+      clearSamples();
+    }
+    function restart() {
+      level = mode === "auto" ? "fine" : mode;
+      reason = mode !== "auto" ? "manual" : choices.length === 1 ? "static" : "sampling";
+      trial = null;
+      cooldown = 0;
+      period = 1e3 / 60;
+      interrupt();
+    }
+    function configure(next) {
+      const value = next?.mode === "auto" || levels.includes(next?.mode) ? next.mode : "fine";
+      if (value === mode && revision === next?.revision) return;
+      mode = value;
+      revision = next?.revision;
+      restart();
+    }
+    function evaluate(loss, highLoad) {
+      const threshold = highLoad ? 0.16 : 0.2;
+      if (trial) {
+        trial.samples.push(loss);
+        if (trial.samples.length < 2) return;
+        const after = (trial.samples[0] + loss) / 2;
+        const improved = trial.down ? after < trial.before - 0.04 : after < threshold / 2;
+        if (!improved) level = trial.original;
+        reason = improved ? trial.down ? "relief" : "stable" : "retained";
+        trial = null;
+        cooldown = improved ? 3 : 12;
+        return;
+      }
+      if (cooldown > 0) {
+        cooldown--;
+        return;
+      }
+      slow = loss > threshold ? slow + 1 : 0;
+      fast = loss < 0.025 ? fast + 1 : 0;
+      const down = slow >= 3;
+      const index = choices.indexOf(level);
+      if (down && index > 0 || fast >= 6 && index < choices.length - 1) {
+        trial = { original: level, down, before: loss, samples: [] };
+        level = choices[index + (down ? -1 : 1)];
+        reason = down ? "testing" : "recovering";
+        slow = fast = 0;
+      } else if (loss <= threshold && level === "fine") reason = "stable";
+    }
+    function sample(now) {
+      if (mode !== "auto" || choices.length === 1) return;
+      const w = view.innerWidth, h = view.innerHeight, scale = view.devicePixelRatio || 1;
+      if (!display || w !== display.w || h !== display.h || scale !== display.scale) {
+        display = { w, h, scale };
+        restart();
+        settleUntil = now + 1200;
+      }
+      if (now < settleUntil) return;
+      const dt = now - previous;
+      previous = now;
+      if (!(dt > 0) || dt > 250) {
+        interrupt();
+        previous = now;
+        return;
+      }
+      if (intervals.length < 120) intervals.push(dt);
+      elapsed += dt;
+      const slots = Math.max(1, Math.round(dt / period));
+      missed += slots - 1;
+      total += slots;
+      if (elapsed < windowMs) return;
+      intervals.sort((a, b) => a - b);
+      const estimate = Math.max(1e3 / 240, Math.min(1e3 / 60, intervals[Math.floor(intervals.length / 10)]));
+      if (Math.abs(period - estimate) > 1.5) {
+        period = estimate;
+        interrupt();
+        return;
+      }
+      evaluate(missed / total, w * h * scale * scale >= 4e6 && background && companion);
+      clearSamples();
+    }
+    configure(preference);
+    return {
+      get level() {
+        return level;
+      },
+      configure,
+      sample,
+      interrupt,
+      status() {
+        return { mode, revision, level, reason: view.document.hidden ? "hidden" : view.matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : reason };
+      }
+    };
+  }
+
   // engine/minecodex/renderer-work.mjs
   function embeddedBlob(view, data) {
     const comma = data.indexOf(",");
@@ -6214,7 +6372,16 @@ var MineCodexRenderer = (() => {
     if (!view || root.parentNode) throw new TypeError("Expected a detached browser overlay");
     const bitmaps = /* @__PURE__ */ new Map();
     const videos = /* @__PURE__ */ new Map();
-    const referenced = new Set(work.layers.filter((layer) => layer.visible).map((layer) => layer.props.asset));
+    const referenced = /* @__PURE__ */ new Set();
+    const openingOnly = /* @__PURE__ */ new Set();
+    for (const layer of work.layers) {
+      if (!layer.visible || !layer.props.asset) continue;
+      (layer.region === "launch" ? openingOnly : referenced).add(layer.props.asset);
+    }
+    for (const id2 of referenced) openingOnly.delete(id2);
+    if (options.playOpening !== false && work.launch.when !== "never") {
+      for (const id2 of openingOnly) referenced.add(id2);
+    }
     let remainingPixels = 16 * 1024 * 1024;
     let remainingBytes = 384 * 1024 * 1024;
     const { signal } = options;
@@ -6222,6 +6389,14 @@ var MineCodexRenderer = (() => {
       for (const bitmap of bitmaps.values()) bitmap.close();
       bitmaps.clear();
       videos.clear();
+    }
+    function releaseOpening() {
+      for (const id2 of openingOnly) {
+        bitmaps.get(id2)?.close();
+        bitmaps.delete(id2);
+        videos.delete(id2);
+      }
+      openingOnly.clear();
     }
     try {
       let dispose = function() {
@@ -6234,7 +6409,10 @@ var MineCodexRenderer = (() => {
       };
       for (const asset of work.assets) {
         signal?.throwIfAborted();
-        if (!referenced.has(asset.id)) continue;
+        if (!referenced.has(asset.id)) {
+          delete asset.data;
+          continue;
+        }
         try {
           const source = asset.builtin === "slime" ? drawSlimeSheet(root.ownerDocument) : asset.data ? embeddedBlob(view, asset.data) : await options.loadAsset?.(asset.id, signal);
           signal?.throwIfAborted();
@@ -6271,9 +6449,12 @@ var MineCodexRenderer = (() => {
       }
       const hasTodo = work.layers.some((layer) => layer.type === "todo" && layer.visible);
       const todoStore = hasTodo && typeof options.saveTodo === "function" ? createTodoStore({ state: options.todo, save: options.saveTodo, load: options.loadTodo }) : void 0;
+      const quality = createAnimationQuality(view, work, options.quality);
       const host = connectRendererHost(work, root, contract, {
         ...options,
+        quality,
         todoStore,
+        releaseOpening,
         resolveBitmap: (id2) => bitmaps.get(id2) ?? options.resolveBitmap?.(id2),
         resolveVideo: (id2) => videos.get(id2) ?? options.resolveVideo?.(id2)
       });
@@ -6282,7 +6463,7 @@ var MineCodexRenderer = (() => {
         dispose();
         signal.throwIfAborted();
       }
-      return Object.freeze({ refresh: host.refresh, dispose });
+      return Object.freeze({ refresh: host.refresh, dispose, quality });
     } catch (error) {
       release();
       throw error;
@@ -6356,6 +6537,11 @@ var MineCodexRenderer = (() => {
       },
       refresh() {
         active?.refresh();
+      },
+      setQuality(preference) {
+        if (!active) return null;
+        active.quality.configure(preference);
+        return active.quality.status();
       },
       dispose() {
         pending?.abort();
