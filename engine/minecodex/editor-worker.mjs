@@ -1,5 +1,6 @@
 import { createWorkStore } from './work-store.mjs';
 import { createEditorSession } from './editor-session.mjs';
+import { importCompanion, listCompanions } from './companion-library.mjs';
 import { createAssetStore } from './asset-store.mjs';
 import { decodeWork } from './share-code.mjs';
 import { clearCloudKey, cloudShareSize, createCloudClient, downloadWork, isCloudCode, readCloudConfig, rememberCloudShare,
@@ -144,7 +145,14 @@ async function dispatch(command, emit = () => {}) {
         },
         importAsset: (kinds, file) => file ? assets.importFile(file, kinds) : cancelled(),
         resolveAssets: ids => assets.resolve(ids),
-        getCatalog: () => fixtureCatalog ?? loadEditorCatalog(root, assets),
+        importCompanion: path => importCompanion(root, assets, path),
+        getCatalog: async () => {
+          const [catalog, companions] = await Promise.all([
+            fixtureCatalog ?? loadEditorCatalog(root, assets),
+            listCompanions(root, assets, store).catch(() => [])
+          ]);
+          return { ...catalog, companions };
+        },
         getPreset: async key => installPreset({ root, key, assets, store, entries: (await readReferences()).entries ?? [] }),
         // Same file the library's “应用到 Codex” writes.
         applyWork: async id => {

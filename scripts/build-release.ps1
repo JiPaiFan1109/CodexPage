@@ -68,7 +68,7 @@ try {
     'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-view.cjs','engine/minecodex/todo-store.mjs',
     'engine/minecodex/state-file.mjs','engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
-    'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs'
+    'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs','engine/minecodex/companion-library.mjs','engine/minecodex/buddy-sheet.cjs'
   )
   $files += @('engine/assets/default-wallpapers/manifest.json','engine/assets/default-wallpapers/SOURCE.md')
   $defaults=Get-Content -LiteralPath (Join-Path $repo 'engine/assets/default-wallpapers/manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -153,7 +153,7 @@ try {
   }finally{$sdkZip.Dispose()}
   $hostTarget=Join-Path $stage 'scripts/minecodex'
   New-Item -ItemType Directory -Path $hostTarget -Force | Out-Null
-  foreach($name in 'workspace-view.ps1','run-probe.ps1','editor-adapter.js','editor.html','live-buddy.js','community-launch-assets.js','line-md-license.txt','svg-loaders-license.txt'){
+  foreach($name in 'workspace-view.ps1','run-probe.ps1','editor-adapter.js','editor.html','buddy-library.js','buddy-art.js','buddy-play.js','buddy-controls.js','live-buddy.js','community-launch-assets.js','line-md-license.txt','svg-loaders-license.txt'){
     Copy-Item -LiteralPath (Join-Path $repo ('prototypes/minecodex-host/'+$name)) -Destination (Join-Path $hostTarget $name)
   }
   $posterTarget=Join-Path $hostTarget 'theme-art/pillars'

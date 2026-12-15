@@ -29,13 +29,23 @@ Choose 新建作品 (New work) to start from scratch. Raise the slider on the ri
 | Pick a photo or video | 背景 · Background |
 | Change the first scene | 启动动画 · Opening animation |
 | Place a list or clock | 模块 · Modules. Add one, then drag it in the preview |
-| Choose a companion | Open a downloaded Hashira theme and select 模块 → 小玩偶 |
+| Choose a companion | Open 模块 → 小玩偶 and select a character from the list |
 | Try task reactions | 进阶工具 → 状态联动. Click 试一下 on each row |
 | Design an animation | 进阶 unlocks the Send button. 专业 opens the workspace with layers, scenes, and timeline |
 
 ![Companion while running, after an error and on success](../images/minecodex-states-en.jpg)
 
 The slider has five levels. Opening a work restores the highest level its features use. Lowering the slider hides advanced controls and keeps the edits.
+
+## Create a companion from one character image
+
+1. In 模块 (Modules), open or add 小玩偶 (Companion). The list includes the app’s companions, characters from downloaded themes and your own imports.
+2. Click 复制提示词 (Copy prompt). Send it with a character image you have permission to use to an AI that supports image editing and code execution. Review the resulting animation before importing.
+3. Click 导入精灵图 (Import sprite sheet) and choose the generated PNG. If it passes, the new companion joins the local list and replaces the selected one. If a check fails, the original stays in place. Send the row, column and error details to your AI for corrections.
+
+Use a transparent 1536 × 1872 PNG with 8 columns and 9 rows. Each row contains 6 poses followed by 2 fully transparent cells. The checks cover layout. Review the character’s likeness, expressions and motion in the preview.
+
+With 互动玩偶 (Interactive) on, drag in the preview, double-click to follow the pointer or right-click to play fetch. Unlock the position before dragging. Undo restores the previous companion and keeps the import in your local list.
 
 ## Try the opening from the film
 

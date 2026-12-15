@@ -22,7 +22,7 @@
       const waitMs = type === 'editor.ready' ? 60000 : 10000;
       const timeout = setTimeout(() => {
         if (indefinite) {
-          if (type === 'theme.install') return;
+          if (type === 'theme.install' || payload.purpose === 'companion') return;
           $('#saved').textContent = type === 'asset.import' ? '正在等待素材导入…' : '保存仍在进行…';
           return;
         }
@@ -59,7 +59,11 @@
       // The host waits for this reply, so the library thumbnail gets a short time budget.
       const budget = 1400 - (performance.now() - started);
       if (saved && budget > 0 && !closing && change > 0) {
+        // A busy WebView can pause JS timers during capture. Let the host
+        // distinguish a saved work from an unfinished optional thumbnail.
+        api.postMessage({ v: 1, id: token, type: 'editor.closeResult', payload: { saved: true, pendingThumbnail: true } });
         await Promise.race([refreshThumbnail(), new Promise(resolve => setTimeout(resolve, budget))]);
+        saved = persisted === change;
       }
     }
     finally {
@@ -333,6 +337,8 @@
     thumbnailRevision = reply.payload.needsThumbnail ? null : revision;
     S.work = reply.payload.work;
     for (const [assetId, url] of Object.entries(reply.payload.assetUrls ?? {})) ASSET_URL.set(assetId, url);
+    buddyLibrary.setOwned(reply.payload.companions ?? []);
+    window.mcImportCompanion = () => request('asset.import', { kinds: ['image'], purpose: 'companion' });
     setLocalThemes(reply.payload.themes,reply.payload.limits?.assets,reply.payload.openingTimings);
     setDownloadThemes(reply.payload.downloads, async key => {
       const reply = await request('theme.install', { key });

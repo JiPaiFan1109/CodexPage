@@ -75,6 +75,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
+| 2026-12-15 | [4.0.3](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.3) | One companion list with characters from downloaded themes, checked sprite sheet imports and new interactions |
 | 2026-12-14 | [4.0.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.2) | Fixed flashes of the previous wallpaper when switching between Home and chats |
 | 2026-12-14 | [4.0.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.1) | Full-window wallpapers, responsive companions and improved tasks |
 | 2026-12-14 | [4.0.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.0) | MineCodex editor, 13 themes and sharing by code |
@@ -83,7 +84,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | Clearer messages, retry actions and copyable error details |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | Animated thumbnails and three video wallpapers |
 
-[4.0.2 release notes](docs/releases/v4.0.2.en.md) · [Full changelog](CHANGELOG.md)
+[4.0.3 release notes](docs/releases/v4.0.3.en.md) · [Full changelog](CHANGELOG.md)
 
 ## Media and troubleshooting
 

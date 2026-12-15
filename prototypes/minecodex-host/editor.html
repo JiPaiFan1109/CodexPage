@@ -232,6 +232,10 @@ dialog[open]{animation:dlgIn .22s cubic-bezier(.2,.7,.2,1)}
 .stage .send-fx.grass{width:.28cqw;height:.7cqw;border-radius:40% 40% 10% 10%;background:var(--fx-c,#6fcf72)}
 .comp .send.custom-send.send-hold>:is(svg,img){opacity:0}
 .inp-card .comp{background:color-mix(in srgb,var(--panel) 80%,rgba(255,255,255,.08));box-shadow:0 .4cqw 1.6cqw rgba(0,0,0,.18)}
+/* The simulated controls stay readable when artwork or a pet passes below
+   a nearly transparent panel. Keep the selected wallpaper itself clear. */
+.stage.buddy-backdrop .chips span,.stage.buddy-backdrop .inp-card .comp{
+  color:var(--ink-c);background:color-mix(in srgb,var(--panel-base) 80%,transparent)}
 .inp-line .comp{border:1px solid color-mix(in srgb,var(--ink-c) 30%,transparent)}
 .inp-glow .comp{border:1px solid color-mix(in srgb,var(--accent) 70%,transparent);box-shadow:0 0 1.6cqw color-mix(in srgb,var(--accent) 35%,transparent),inset 0 0 1cqw color-mix(in srgb,var(--accent) 12%,transparent)}
 .stage[data-state=thinking] .inp-glow .comp{box-shadow:0 0 2.6cqw color-mix(in srgb,var(--accent) 60%,transparent)}
@@ -290,7 +294,11 @@ dialog[open]{animation:dlgIn .22s cubic-bezier(.2,.7,.2,1)}
 @keyframes rxPop{0%{transform:scale(1)}40%{transform:scale(1.14)}100%{transform:scale(1)}}
 .stage[data-tod=day] .ly[data-time=night],.stage[data-tod=night] .ly[data-time=day]{display:none}
 .ct{overflow:hidden}
-.ct:has(>canvas.buddy){overflow:visible}
+.ct:has(canvas.buddy){overflow:visible}
+.ly .buddy-touch{all:initial;display:block;position:relative;width:100%;height:100%;pointer-events:none;border-radius:32%}
+.ly .buddy-touch:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.ly .buddy-touch[data-hover] canvas{filter:drop-shadow(0 1px 3px #fff6)}
+.ly .buddy-touch[data-carry] canvas{filter:drop-shadow(0 4px 6px #14223640)}
 .ct img,.ct video{width:100%;height:100%;display:block}
 .ct canvas{width:100%;height:100%;display:block}
 .ct.miss{display:grid;place-items:center;background:repeating-linear-gradient(45deg,rgba(255,255,255,.07) 0 10px,rgba(255,255,255,.02) 10px 20px);border:1px dashed rgba(255,255,255,.35);color:rgba(255,255,255,.75);font:1.1cqw var(--ui)}
@@ -313,6 +321,7 @@ dialog[open]{animation:dlgIn .22s cubic-bezier(.2,.7,.2,1)}
 .stage.edit:not(.is-launch) button.send.custom-send{pointer-events:auto}
 .stage.edit .ly.hit{pointer-events:auto;cursor:move}
 .stage.edit .ly.hit.locked{cursor:default}
+.stage.edit .ly.hit:not(.locked):has(canvas.buddy){touch-action:none}
 .stage.edit .ly.sel{outline:1.5px dashed #5b8cff;outline-offset:-1px;z-index:50}
 .stage.edit .ly.sel::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 9999px rgba(91,140,255,.06);pointer-events:none}
 .hdl{display:none;position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border-radius:3px;background:#fff;border:1.5px solid #5b8cff;cursor:nwse-resize;z-index:5}
@@ -808,9 +817,18 @@ h2,h3,h4,h5{text-wrap:balance}
 #quick .qpet.on{background:var(--acc1)}
 #quick .qpet.on::after{content:'';position:absolute;right:6px;top:6px;width:5px;height:8px;border:solid var(--blue);border-width:0 2px 2px 0;transform:rotate(45deg)}
 #quick .qpet img{height:clamp(44px,7.9vh,72px);width:95%;transition:transform .18s var(--ease)}
+#quick .qpet canvas{position:absolute;left:-25%;width:150%;pointer-events:none}
 #quick .qpet:hover img{transform:translateY(-2px)}
 #quick .qpet:active img{transform:scale(.95)}
 #quick .qpet span{font-size:12px}
+#quick .buddy-demo{margin-top:12px;padding-top:10px;border-top:1px solid var(--hair)}
+#quick .buddy-demo .qfc{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#quick .buddy-demo button{justify-content:center;padding:0 4px;white-space:nowrap;min-width:0;font-size:12px}
+#quick .buddy-demo button:active{background:var(--acc1);color:var(--blue)}
+#quick .buddy-demo .qnote{margin-top:6px}
+#quick .buddy-demo .qf{margin:0}
+.simple-edit #stage .ly.hit:has(.buddy):not(.locked){cursor:grab}
+.simple-edit #stage .ly.hit:has(.buddy):not(.locked):active{cursor:grabbing}
 #quick .qmods{margin:0 -4px 10px 8px;padding-left:9px;border-left:1px solid var(--hair2);gap:1px}
 #quick .qmod{padding:7px 3px 7px 6px;gap:6px}
 #quick .module-open{gap:8px}
@@ -1340,8 +1358,201 @@ dialog::backdrop{background:color-mix(in srgb,var(--ink) 30%,transparent);backdr
 .qtile .install-mark svg{box-sizing:border-box;padding:4px;background:#fffffff0;width:23px;height:23px;border-radius:50%;color:#17243e}
 .qtile[aria-busy=true] .install-mark{background:#09213fb0;color:white;font-size:12px;font-weight:550}
 </style>
+<style>
+/* Companion roster and checked PNG import. */
+:root{--pu-blue:color-mix(in srgb,var(--blue) 87%,var(--ink));--pu-ok:#167056;--pu-bad:#b43139;--pu-tint:#fff1f1;--pu-good:#ebf8f3;--pu-warn:#86530b;--pu-card:#f2f6ff;--pu-wash:#e6efff}
+html[data-host-night]{--pu-ok:#8ee3c3;--pu-bad:#ffacab;--pu-tint:#462e3a;--pu-good:#1f403e;--pu-warn:#ffce8a;--pu-card:#2c3d58;--pu-wash:#32496b}
+.pu-silent{position:fixed!important;left:-10000px!important;top:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;white-space:pre}
+#quick .pu-area{position:relative;display:grid;gap:10px;color:var(--ink);margin:0;padding:0;min-width:0;grid-template-columns:minmax(0,1fr);container-type:inline-size}
+#quick .pu-card{min-width:0;position:relative;padding:9px 13px 12px;border-radius:13px;background:linear-gradient(155deg,var(--pu-card),color-mix(in srgb,var(--pu-card) 76%,var(--card)));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 9%,transparent)}
+#quick .pu-lead{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:29px}
+#quick .pu-lead strong{color:var(--ink);font-weight:650;font-size:13.5px;letter-spacing:0;white-space:nowrap}
+#quick .pu-area button{cursor:pointer}
+#quick .pu-copy.btn{font-size:12.5px;line-height:1.25;font-weight:550;border-radius:7px;color:var(--pu-blue);background:var(--card);box-shadow:0 1px 3px #1428660b,0 0 0 1px color-mix(in srgb,var(--blue) 15%,transparent);padding:0 9px;gap:5px;justify-content:center;min-width:100px;height:29px;white-space:nowrap;flex:none}
+#quick .pu-copy .i{width:14px;height:14px;stroke-width:1.85}
+#quick .pu-copy.btn:hover{background:var(--acc1);box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 30%,transparent)}
+#quick .pu-copy.pu-copied{color:var(--pu-ok);background:var(--pu-good);box-shadow:0 0 0 1px color-mix(in srgb,var(--pu-ok) 22%,transparent)}
+#quick .pu-how{color:var(--sub);font-size:12.5px;line-height:1.65;padding:0;margin:7px 0 0;letter-spacing:.02px;overflow-wrap:break-word}
+#quick .pu-actions{min-width:0;display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
+#quick .pu-import.btn{display:flex;align-items:center;justify-content:center;min-width:0;width:100%;height:37px;border-radius:9px;gap:7px;font-size:13px;line-height:1.2;font-weight:600;color:#fff;background:linear-gradient(to bottom,#416ee2,#3564dc);box-shadow:inset 0 0 0 1px #2555cc66,0 2px 4px #305dcc1c}
+#quick .pu-import .i{width:16px;height:16px;stroke-width:1.9}
+#quick .pu-import.btn:hover:enabled{background:linear-gradient(#3769e3,#2a55cc);box-shadow:0 3px 6px #305dcc26}
+#quick .pu-import.btn:active:enabled{transform:scale(.985);background:#274fb8}
+[data-host-night] #quick .pu-import.btn{color:#11203b;background:linear-gradient(#9abcff,var(--blue));box-shadow:inset 0 0 0 1px #a4c8ff94}
+[data-host-night] #quick .pu-import.btn:hover:enabled{background:#a9c7ff}
+#quick .pu-import:disabled{cursor:wait;opacity:.76}
+#quick .pu-caption{font-size:12px;text-align:center;color:var(--faint);line-height:1.55;letter-spacing:.02px}
+#quick .pu-status{display:flex;align-items:flex-start;gap:7px;min-width:0;font-size:12px;color:var(--ink);padding:10px;border-radius:10px;text-align:left;line-height:1.53;animation:puEnter .18s var(--ease) both}
+#quick .pu-status.pu-error{background:var(--pu-tint);--pu-sign:var(--pu-bad)}
+#quick .pu-status.pu-ok{background:var(--pu-good);--pu-sign:var(--pu-ok)}
+#quick .pu-text{min-width:0;flex:1}
+#quick .pu-status .pu-text strong{color:var(--pu-sign);font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:5px}
+#quick .pu-status .pu-text strong span{flex:none}
+#quick .pu-status .pu-file-name{white-space:nowrap;display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#quick .pu-status p{margin:2px 0 0;color:var(--sub);overflow-wrap:anywhere}
+#quick .pu-status p.pu-caution{color:var(--pu-warn)}
+#quick .pu-status>.i{color:var(--pu-sign);width:16px;height:16px;margin-top:2px;flex:none}
+#quick .pu-status .pu-revert{border:0;background:transparent;flex:none;padding:4px;margin:-3px -3px 0 0;color:var(--pu-sign);font-size:12.5px;font-weight:600;border-radius:5px}
+#quick .pu-status .pu-revert:hover{text-decoration:underline;text-underline-offset:3px}
+#quick .pu-status .pu-close{flex:none;color:var(--sub);width:24px;height:24px;margin:-3px -4px 0 -4px;display:flex;align-items:center;justify-content:center}
+#quick .pu-status .pu-close svg.i{width:13px;height:13px}
+#quick .pu-status summary{margin-top:4px;color:var(--pu-bad);cursor:pointer}
+#quick .pu-status ul{padding-left:16px;overflow:auto;max-height:132px;overscroll-behavior:contain;margin:5px 0 0;font-size:12px}
+#quick .pu-status ul li{margin:0 0 5px}
+#quick .pu-loader{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:puSpin .8s linear infinite}
+@keyframes puEnter{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+@keyframes puSpin{to{transform:rotate(360deg)}}
+@container (width < 269px){
+ #quick .pu-card{padding:8px 10px 10px}
+ #quick .pu-lead strong{font-size:13px}
+ #quick .pu-copy.btn{font-size:12px;min-width:93px;padding:0 6px}
+ #quick .pu-how{font-size:12px;line-height:1.6}
+}
+@container (width < 224px){
+ #quick .pu-lead{flex-wrap:wrap;gap:5px}
+ #quick .pu-copy.btn{width:100%}
+}
+#pu-manual{width:min(610px,92vw);max-height:90vh;padding:22px;border-radius:18px;background:var(--card);color:var(--ink);font-size:14px}
+#pu-manual::backdrop{background:#10234660}
+#pu-manual h2{margin:0;font-size:18px}#pu-manual p{font-size:13px;color:var(--sub);margin:8px 0 12px}
+#pu-manual textarea{display:block;width:100%;font:inherit;line-height:1.7;min-height:130px;height:42vh;resize:none;background:var(--n1);border:1px solid var(--hair);color:var(--ink);padding:12px;box-sizing:border-box;border-radius:10px}
+#pu-manual .btn{display:flex;align-items:center;margin:15px 0 0 auto}
+/* The detail page uses the inspection column in the actual editor. */
+.right:has(#quick:not([hidden]) .cast-workspace):not(:has(#rightPage[hidden])) #themeHead{
+ height:clamp(68px,10.5vh,112px);margin-top:14px;padding:13px 17px;gap:2px 10px;
+}
+.right:has(.cast-workspace) #workDepth{height:37px;margin-top:3px}
+.right:has(.cast-workspace) .dock-body{grid-template-columns:minmax(0,1fr) 80px}
+#rightPage:has(.cast-workspace){padding-bottom:10px;scrollbar-width:thin;scrollbar-color:var(--hair2) transparent}
+#rightPage:has(.cast-workspace) #advanced,
+#branches:has(.cast-workspace)>.branch:not(:has(.cast-workspace)),
+#branches:has(.cast-workspace)>.branch>.branch-head{display:none}
+#branches:has(.cast-workspace)>.branch::before,#branches:has(.cast-workspace)>.branch::after,#branches:has(.cast-workspace)::before{content:none}
+#rightPage #branches:has(.cast-workspace),#rightPage #branches:has(.cast-workspace)>.branch{margin:0;padding:0;border:none}
+#rightPage #quick:has(.cast-workspace){padding:0;margin:0;min-width:0}
+#quick .cast-workspace{
+ --cast-gap:7px;--cast-h:clamp(44px,calc(13vh - 49px),78px);--cast-pad:5px;
+ border-top:1px solid var(--hair);color:var(--ink);margin:0;padding-top:5px;
+}
+.cast-head{display:flex;align-items:center;justify-content:space-between;min-height:34px;gap:5px;margin:0 0 2px}
+#quick .cast-head [data-module-back]{flex:none;margin:0 0 0 -6px;padding:5px 6px;gap:4px}
+.cast-now{padding:2px 3px;min-width:0;display:inline-flex;align-items:center;gap:5px;color:var(--sub);background:none;border:0;border-radius:7px;cursor:pointer;font:inherit;font-size:12px}
+.cast-now span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%;line-height:1.6}
+.cast-now img,.cast-now .i{width:23px;height:23px;object-fit:contain;flex:none}
+.cast-now:hover{background:var(--n1);color:var(--pu-blue)}
+.cast-workspace button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.cast-panel{margin:0 0 13px;min-width:0}
+#quick .cast-panel .qpets{gap:var(--cast-gap);margin:0;grid-template-columns:repeat(3,minmax(0,1fr))}
+#quick .cast-panel .qpet{position:relative;display:flex;align-items:center;justify-content:center;gap:3px;min-width:0;border:0;box-shadow:none;border-radius:11px;background:var(--n1);padding:var(--cast-pad) 4px calc(var(--cast-pad) + 1px);transition:background-color .15s,box-shadow .16s,transform .2s var(--ease)}
+#quick .cast-panel .qpet img{display:block;border:0;object-fit:contain;width:92%;height:var(--cast-h);user-select:none;flex:none}
+#quick .cast-panel .qpet span{color:var(--sub);font-weight:480;line-height:17px;font-size:12px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#quick .cast-panel .qpet:hover{background:var(--acc1);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 24%,transparent)}
+#quick .cast-panel .qpet:active{transform:scale(.968)}
+#quick .cast-panel .qpet.on{background:var(--acc1);box-shadow:inset 0 0 0 1.5px var(--blue)}
+#quick .cast-panel .qpet.on span{color:var(--pu-blue);font-weight:600}
+#quick .cast-panel .qpet.on::before{content:'';position:absolute;z-index:2;top:5px;right:5px;width:16px;height:16px;background:var(--blue);border-radius:50%;box-shadow:0 0 0 1.5px var(--card)}
+#quick .cast-panel .qpet.on::after{z-index:3;top:8px;right:10px;height:7px;width:4px;border-color:var(--card);border-width:0 1.8px 1.8px 0}
+#quick .cast-workspace .pu-area{gap:9px}
+#quick .cast-workspace .pu-card{padding:10px 12px;border-radius:12px}
+#quick .cast-workspace .pu-how{margin-top:5px;line-height:1.58}
+#quick .cast-workspace .pu-how span{display:block}
+#quick .cast-workspace .pu-actions{gap:5px}
+#quick .cast-workspace .pu-caption{color:var(--sub);font-size:12px}
+.cast-trial{margin-top:10px;border-top:1px solid var(--hair);padding-top:10px}
+#quick .cast-trial .qf,#quick .cast-trial .buddy-demo{margin:0;padding:0;border:0}
+#quick .cast-trial .buddy-demo{margin-top:7px}
+#quick .cast-trial .qnote{margin:6px 0 1px;line-height:1.55}
+#quick .cast-trial .qfc{min-width:0}
+#quick .cast-trial .qlab{color:var(--sub)}
+#quick .cast-trial>.qf>.qfc{display:grid;grid-template-columns:1fr 1fr;gap:0;background:var(--n2);border-radius:9px;padding:2px}
+#quick .cast-trial>.qf .qchip{background:transparent;color:var(--sub);font-size:12px;box-shadow:none;border:none;font-weight:450;padding:4px 6px;min-height:27px}
+#quick .cast-trial>.qf .qchip.on{color:var(--ink);background:var(--card);box-shadow:0 1px 3px #0d24431c,0 0 0 1px var(--hair);border-radius:7px;font-weight:600}
+#quick .cast-trial .buddy-demo .btn{font-size:12.5px}
+@media(min-width:741px) and (max-width:1180px){
+ .right:has(.cast-workspace) .dock-body{grid-template-columns:minmax(0,1fr) 70px}
+ .right:has(.cast-workspace) #themeHead{margin:10px 11px 0}
+ #quick .cast-workspace{--cast-gap:6px}
+ #quick .cast-workspace .pu-card{padding:9px 10px}
+ #quick .cast-trial .buddy-demo .btn{font-size:12px;padding-inline:3px}
+}
+@media(max-height:780px){
+ .right:has(.cast-workspace) #workDepth{height:32px;margin-top:1px}
+ .right:has(#quick:not([hidden]) .cast-workspace):not(:has(#rightPage[hidden])) #themeHead{height:68px;margin-top:10px;padding:9px 14px;gap:0}
+ .right:has(.cast-workspace) #themeHead strong{font-size:18px;line-height:26px}
+ #quick .cast-workspace{--cast-h:clamp(39px,calc(13vh - 40px),60px);--cast-pad:3px;--cast-gap:5px;padding-top:3px}
+ .cast-head{min-height:30px;margin-bottom:0}
+ .cast-panel{margin-bottom:10px}
+ #quick .cast-workspace .pu-card{padding-block:8px}
+ #quick .cast-workspace .pu-how{margin-top:4px}
+ #quick .cast-workspace .pu-area{gap:7px}
+ .cast-trial{margin-top:8px;padding-top:8px}
+}
+.cast-panel{container-type:inline-size;margin:4px 0 10px}
+#quick .cast-panel .qpets{
+ --cast-h:clamp(43px,6.7vh,76px);--cast-pad:4px;
+ max-height:clamp(181px,calc(100vh - 510px),505px);
+ overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--hair2) transparent;
+ padding:2px;gap:var(--cast-gap);scroll-padding:2px;align-content:start;
+}
+.cast-count{flex:none;color:var(--sub);font:500 12px/1.3 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;margin-left:1px}
+#quick .cast-panel .qpets{scrollbar-color:color-mix(in srgb,var(--sub) 55%,transparent) transparent}
+#quick .cast-panel .qpets::-webkit-scrollbar{width:6px}
+#quick .cast-panel .qpets::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--sub) 48%,transparent);border:1px solid transparent;background-clip:padding-box}
+#quick .cast-panel .qpets::-webkit-scrollbar-thumb:hover{background-color:var(--sub)}
+#quick .cast-panel .qpet:focus-visible{outline-offset:0}
+#quick .cast-panel .qpet>.i{height:var(--cast-h);width:24px}
+#quick .cast-panel .qpet .cast-hover{position:absolute;inset:-3px 0 0;overflow:hidden;pointer-events:none}
+#quick .cast-panel .qpet.on::before{height:14px;width:14px;top:4px;right:4px}
+#quick .cast-panel .qpet.on::after{top:6px;right:8.5px}
+#quick .cast-panel.many .qpets{--cast-h:clamp(34px,calc(9.3vh - 33px),68px);--cast-pad:3px;gap:5px}
+@container (min-width:254px){
+ #quick .cast-panel.many .qpets{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #quick .cast-panel.many .qpet{padding-inline:2px}
+ #quick .cast-panel.many .qpet span{font-size:11.5px}
+}
+@container (min-width:254px) and (max-width:276px){
+ #quick .cast-panel.many .qpet{padding-inline:1px}
+ #quick .cast-panel.many .qpet span{font-size:11px}
+}
+@media(max-height:880px){
+ .right:has(.cast-workspace) #workDepth{height:32px;margin-top:1px}
+ .cast-trial{padding-top:7px;margin-top:7px}
+ #quick .cast-panel.many .qpets{--cast-pad:2px}
+ #quick .cast-workspace .pu-card{padding-block:8px}
+}
+@media(max-height:815px){
+ #quick .cast-panel .qpets{max-height:clamp(174px,calc(100vh - 466px),330px)}
+ #quick .cast-panel.many .qpets{--cast-h:clamp(33px,calc(8vh - 24px),40px);--cast-pad:2px}
+ #quick .cast-workspace .pu-card{padding-block:7px}
+ #quick .cast-workspace .pu-how{line-height:1.48;margin-top:4px}
+ #quick .cast-trial .buddy-demo{margin-top:5px}
+ #quick .cast-trial .qnote{margin-top:5px}
+}
+@media(max-height:748px){
+ .right:has(#quick:not([hidden]) .cast-workspace):not(:has(#rightPage[hidden])) #themeHead{height:52px;padding:5px 14px;margin-top:8px}
+ .right:has(.cast-workspace) #themeHead .theme-caption{display:none}
+ .right:has(.cast-workspace) #themeHead{align-content:center;align-items:center}
+ .right:has(.cast-workspace) #themeHead .theme-action{grid-row:1}
+ #quick .cast-workspace{padding-top:0}
+ .cast-panel{margin:2px 0 7px}
+ #quick .cast-panel .qpets{max-height:clamp(135px,calc(100vh - 451px),278px)}
+ #quick .cast-workspace .pu-import.btn{height:34px}
+ #quick .cast-workspace .pu-area{gap:6px}
+}
+[data-host-reduced-motion] .cast-workspace *{animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){
+ .cast-workspace *{animation:none!important;transition:none!important}
+}
+</style>
 </head>
 <body>
+<div id="pu-live" class="pu-silent" role="status" aria-live="polite" aria-atomic="true"></div>
+<dialog id="pu-manual" aria-labelledby="pu-manual-title">
+  <h2 id="pu-manual-title">手动复制提示词</h2>
+  <p>浏览器不允许自动复制。已为你选中全文，按 Ctrl+C 复制，再和角色图片一起发给 AI。</p>
+  <textarea id="pu-prompt" readonly spellcheck="false" aria-label="完整提示词"></textarea>
+  <button class="btn pri" type="button" id="pu-manual-close">返回小玩偶</button>
+</dialog>
 <div class="app" id="app">
   <header class="top">
     <div class="topl">
@@ -1529,7 +1740,12 @@ dialog::backdrop{background:color-mix(in srgb,var(--ink) 30%,transparent);backdr
 <script src="work-summary.js"></script>
 <script src="todo-view.js"></script>
 <script src="community-launch-assets.js"></script>
+<script src="buddy-art.js"></script>
+<script src="buddy-play.js"></script>
+<script src="buddy-controls.js"></script>
 <script src="live-buddy.js"></script>
+<script src="buddy-sheet.js"></script>
+<script src="buddy-library.js"></script>
 <script>
 "use strict";
 /* ================= utilities ================= */
@@ -2133,8 +2349,19 @@ class PSys{
 let lastT=performance.now();
 const STAGES=new Set();
 function applyDyn(n,l,t,el){
-  if(hasKf(l)){const v=k=>kfEval(l,k,t),s=n.style;s.left=v('x')+'%';s.top=v('y')+'%';s.width=v('w')+'%';s.height=v('h')+'%';s.opacity=v('opacity');s.transform=`rotate(${v('rotate')}deg) scale(${v('scale')})`;const b=v('kblur');s.filter=b?`blur(${b*.1}cqw)`:''}
-  if(n._buddy){const b=n._buddy;b.interactive(!el.classList.contains('edit')&&!el.hasAttribute('data-work-thumbnail'));if(LAST_POINTER)b.point(LAST_POINTER[0],LAST_POINTER[1]);b.tick(performance.now(),{state:el.dataset.state,reduced:reduceStageMotion(el)});return}
+  if(hasKf(l)&&!n._movingBuddy){const v=k=>kfEval(l,k,t),s=n.style;s.left=v('x')+'%';s.top=v('y')+'%';s.width=v('w')+'%';s.height=v('h')+'%';s.opacity=v('opacity');s.transform=`rotate(${v('rotate')}deg) scale(${v('scale')})`;const b=v('kblur');s.filter=b?`blur(${b*.1}cqw)`:''}
+  if(n._buddy){
+    const b=n._buddy;
+    if(!b.controls&&LAST_POINTER)b.point(...LAST_POINTER);
+    b.tick(performance.now(),{state:el.dataset.state,reduced:reduceStageMotion(el)||el.hasAttribute('data-work-thumbnail')});
+    if(el===stage&&n._nap!==!!b.asleep){
+      n._nap=!!b.asleep;
+      for(const btn of document.querySelectorAll('[data-buddy-action="sleep"]')){
+        if(btn.dataset.buddyFor===l.id)btn.textContent=n._nap?'叫醒它':'打个盹';
+      }
+    }
+    return;
+  }
   if(l.type==='sprite'&&n._spr){const p=l.props,st=el.dataset.state,sp=n._spr,reduced=reduceStageMotion(el);const row=st==='thinking'?p.rowThinking:st==='done'?p.rowDone:st==='error'?p.rowError:p.rowIdle;const tt=l.scenes[0]==='launch'&&el.classList.contains('is-launch')?Math.max(0,t-l.start):performance.now()/1000;const f=reduced?0:Math.floor(tt*p.fps)%Math.max(1,p.frames);sp.style.backgroundPosition=`${p.cols>1?f/(p.cols-1)*100:0}% ${p.rows>1?row/(p.rows-1)*100:0}%`;if(p.face&&!reduced){const mx=parseFloat(el.style.getPropertyValue('--mx'))||0;sp.style.transform=mx<-.05?'scaleX(-1)':''}else sp.style.transform=''}
 }
 function frame(now){const dt=Math.min(.05,(now-lastT)/1000);lastT=now;
@@ -2311,14 +2538,36 @@ function buildContent(l,w,o,key,used){
     ui.card.querySelectorAll('button,[tabindex]').forEach(n=>n.tabIndex=-1);
     ct.append(ui.card);
   }else if(l.type==='sprite'){
-    const url=assetUrl(w,p.asset);
+    const url=assetUrl(w,p.asset),asset=w.assets.find(a=>a.id===p.asset);
     if(!url){ct.classList.add('miss');ct.textContent='选择一张精灵图'}
-    else if(p.live&&window.MineCodexBuddy&&!isLaunchL(l)){
-      // 灵动伙伴: one buddy per layer and picture, kept across redraws so its motion is not interrupted.
-      const bk=key+':'+l.id+':'+p.asset+':'+p.cols+'x'+p.rows;used.add(bk);let b=BUDDIES.get(bk);
-      if(!b){const cv=h('canvas',{class:'buddy','aria-hidden':'true'});b=new MineCodexBuddy.Buddy(cv,url,{cols:p.cols,rows:p.rows,frames:p.frames,fps:p.fps,rowIdle:p.rowIdle,rowThinking:p.rowThinking,rowDone:p.rowDone,rowError:p.rowError,accent:w.theme.accent,eyes:w.assets.find(x=>x.id===p.asset)?.eyes,onMove:(dx,dy,region)=>moveCompanion(l.id,dx,dy,region)});BUDDIES.set(bk,b)}
-      // While it is carried the canvas stays in the window-wide layer; it comes back here when it lands.
-      b.opt.accent=w.theme.accent;b.home=ct;if(!b.carry)ct.append(b.c);ct._buddy=b}
+    else if(p.live&&window.MineCodexBuddy&&!isLaunchL(l)&&o.buddySlots>0&&!asset?.anim&&!(asset?.w*asset?.h>2048*2048)){
+      o.buddySlots--;
+      const variant=asset?.builtin==='slime'?[p.frames,p.pixel,p.rowIdle,p.rowThinking,p.rowDone,p.rowError].join('.'):'';
+      const bk=key+':'+l.id+':'+p.asset+':'+p.cols+'x'+p.rows+':'+variant;
+      used.add(bk);
+      let b=BUDDIES.get(bk);
+      if(!b){
+        const cv=h('canvas',{class:'buddy','aria-hidden':'true'});
+        b=new MineCodexBuddy.Buddy(cv,url,{...p,eyes:asset?.eyes,builtin:asset?.builtin});
+        BUDDIES.set(bk,b);
+      }
+      Object.assign(b.opt,p,{accent:w.theme.accent});
+      b.controls?.dispose();
+      b.opt.onError=reason=>{
+        if(!o.edit)return;
+        ct.classList.add('miss');ct.textContent=reason;
+      };
+      if(b.error){b.opt.onError(b.error);return ct}
+      if(key==='ed'&&!o.edit&&o.scene!=='launch'){
+        const anchor=h('button',{type:'button',class:'buddy-touch','aria-label':'和小玩偶互动',
+          'aria-description':l.locked?'位置已锁定，按回车或空格逗玩。':'按回车或空格逗玩，方向键移动，Home 键回到预览前的位置。'});
+        anchor.append(b.c);
+        ct.append(anchor);
+        MineCodexControls.bind(b,anchor,{fixed:l.locked,reset:()=>resetCompanion(l.id),
+          commit:(dx,dy,region)=>moveCompanion(l.id,dx,dy,region)});
+      }else ct.append(b.c);
+      ct._buddy=b;
+    }
     else{const sp=h('div',{class:'spr'});Object.assign(sp.style,{position:'absolute',inset:0,backgroundImage:`url("${url}")`,backgroundSize:`${p.cols*100}% ${p.rows*100}%`,backgroundRepeat:'no-repeat',imageRendering:p.pixel?'pixelated':'auto'});ct.append(sp);ct._spr=sp}
   }else if(l.type==='effect'){
     const a=p.amount;
@@ -2414,6 +2663,7 @@ function buildLayer(l,w,o,key,used){
 }
 function renderStage(el,w,o){
   const key=o.key,used=new Set();
+  o.buddySlots=4; // Same live-actor limit as the desktop renderer.
   o.now=new Date();
   o.reducedMotion=reduceStageMotion(el)||el.hasAttribute('data-work-thumbnail');
   el.className='stage'+(o.edit?' edit':'')+(o.scene==='launch'?' is-launch':'')+(o.handoff?' handoff':'')+(o.playing?' playing':'')+(o.openingReveal?' opening-reveal':'');
@@ -2436,9 +2686,10 @@ function renderStage(el,w,o){
       }
     }else if(inScene(l,o.scene))R[l.region]?.append(buildLayer(l,w,o,key,used));
   }
+  if(w.theme.panelA<.35&&!GALLERY_LOOK.test(w.theme.look)&&o.dyn.some(n=>n._buddy))el.classList.add('buddy-backdrop');
   el._dyn=o.dyn;el._ctx={timeFn:o.timeFn||(()=>o.scene==='launch'?(el._lt||0):(reduceStageMotion(el)?0:(performance.now()/1000)%(w.loopLen||8)))};STAGES.add(el);
   for(const k of[...PSYS.keys()])if(k.startsWith(key+':')&&!used.has(k))PSYS.delete(k);
-  for(const k of[...BUDDIES.keys()])if(k.startsWith(key+':')&&!used.has(k))BUDDIES.delete(k);
+  for(const [k,b] of BUDDIES)if(k.startsWith(key+':')&&!used.has(k)){b.dispose();BUDDIES.delete(k)}
   for(const k of[...VIDS.keys()])if(k.startsWith(key+':')&&!used.has(k)){VIDS.get(k).pause();VIDS.delete(k)}
   for(const k of[...IMGS.keys()])if(k.startsWith(key+':')&&!used.has(k))IMGS.delete(k);
   if(o.scene==='launch')setLaunchT(el,w,o.t??w.launch.duration*.6);
@@ -2537,6 +2788,7 @@ stage.addEventListener('pointerdown',e=>{
   if(S.sel!==l.id)select(l.id);
   if(l.locked)return;
   e.preventDefault();
+  if(node._buddy&&(e.button!==0||!e.isPrimary))return;
   const resize=e.target.classList.contains('hdl');
   const par=node.parentElement,pr=par.getBoundingClientRect(),sx=e.clientX,sy=e.clientY,t=curT();
   const o={x:kfEval(l,'x',t),y:kfEval(l,'y',t),w:kfEval(l,'w',t),h:kfEval(l,'h',t)};let moved=false;
@@ -2545,13 +2797,41 @@ stage.addEventListener('pointerdown',e=>{
   const gx=h('div',{class:'guide gv'}),gy=h('div',{class:'guide gh'});par.append(gx,gy);
   const near=(vals,cands)=>{let best=null;for(const v of vals)for(const c of cands){const d=c-v;if(Math.abs(d)<1.2&&(!best||Math.abs(d)<Math.abs(best.d)))best={d,c}}return best};
   const show=(g,s,prop)=>{g.style.display=s?'block':'none';if(s)g.style[prop]=s.c+'%'};
+  // Defer companion coordinates until release. Escape, capture loss and
+  // window switches leave both the draft and its undo/redo history intact.
+  const next=node._buddy?{}:null;
+  const update=(key,value)=>{if(next)next[key]=value;else setLV(l,key,value)};
   node.setPointerCapture(e.pointerId);
-  const mv=ev=>{const dx=(ev.clientX-sx)/pr.width*100,dy=(ev.clientY-sy)/pr.height*100;if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<3)return;if(!moved){snap();moved=true;S.dragging=true;$('#selTools')?.remove()}
+  const mv=ev=>{if(ev.pointerId!==e.pointerId)return;const dx=(ev.clientX-sx)/pr.width*100,dy=(ev.clientY-sy)/pr.height*100;if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<3)return;if(!moved){if(next)node._movingBuddy=true;else snap();moved=true;S.dragging=true;$('#selTools')?.remove();if(!resize)node._buddy?.hold(true)}
     const free=ev.altKey,r1=v=>+v.toFixed(1);
-    if(resize){let nw=Math.max(2,o.w+dx),nh=Math.max(2,o.h+dy);const a=free?null:near([o.x+nw],VX),b=free?null:near([o.y+nh],VY);if(a)nw+=a.d;if(b)nh+=b.d;show(gx,a,'left');show(gy,b,'top');setLV(l,'w',r1(nw));setLV(l,'h',r1(nh));node.style.width=r1(nw)+'%';node.style.height=r1(nh)+'%'}
-    else{let nx=o.x+dx,ny=o.y+dy;const a=free?null:near([nx,nx+o.w/2,nx+o.w],VX),b=free?null:near([ny,ny+o.h/2,ny+o.h],VY);if(a)nx+=a.d;if(b)ny+=b.d;show(gx,a,'left');show(gy,b,'top');setLV(l,'x',r1(nx));setLV(l,'y',r1(ny));node.style.left=r1(nx)+'%';node.style.top=r1(ny)+'%'}};
-  const up=()=>{node.removeEventListener('pointermove',mv);node.removeEventListener('pointerup',up);gx.remove();gy.remove();S.dragging=false;if(moved){hintSeen();save();renderInsp();draw({list:false,quick:true})}};
-  node.addEventListener('pointermove',mv);node.addEventListener('pointerup',up);
+    if(resize){let nw=Math.max(2,o.w+dx),nh=Math.max(2,o.h+dy);const a=free?null:near([o.x+nw],VX),b=free?null:near([o.y+nh],VY);if(a)nw+=a.d;if(b)nh+=b.d;show(gx,a,'left');show(gy,b,'top');update('w',r1(nw));update('h',r1(nh));node.style.width=r1(nw)+'%';node.style.height=r1(nh)+'%'}
+    else{let nx=o.x+dx,ny=o.y+dy;const a=free?null:near([nx,nx+o.w/2,nx+o.w],VX),b=free?null:near([ny,ny+o.h/2,ny+o.h],VY);if(a)nx+=a.d;if(b)ny+=b.d;show(gx,a,'left');show(gy,b,'top');update('x',r1(nx));update('y',r1(ny));node.style.left=r1(nx)+'%';node.style.top=r1(ny)+'%'}};
+  const up=ev=>{
+    if(ev.pointerId!==e.pointerId)return;
+    node.removeEventListener('pointermove',mv);
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])node.removeEventListener(type,up);
+    window.removeEventListener('blur',cancel);
+    document.removeEventListener('keydown',escape,true);
+    if(node.hasPointerCapture(e.pointerId))node.releasePointerCapture(e.pointerId);
+    gx.remove();gy.remove();S.dragging=false;node._movingBuddy=false;
+    if(moved){
+      if(!resize)node._buddy?.hold(false);
+      if(next){
+        if(ev.type!=='pointerup'||!W().layers.includes(l)){draw({list:false});return}
+        snap();S.grp=null;
+        for(const [key,value] of Object.entries(next))setLV(l,key,value);
+      }
+      hintSeen();save();renderInsp();draw({list:false,quick:true});
+    }else if(!resize&&ev.type==='pointerup'&&node._buddy){
+      const part=node._buddy.partAt(ev.clientX,ev.clientY,true);
+      if(part)node._buddy.poke(part);
+    }
+  };
+  const cancel=()=>up({pointerId:e.pointerId,type:'cancel'});
+  const escape=ev=>{if(ev.key==='Escape'&&!ev.isComposing){ev.preventDefault();ev.stopImmediatePropagation();cancel()}};
+  if(next){window.addEventListener('blur',cancel);document.addEventListener('keydown',escape,true)}
+  node.addEventListener('pointermove',mv);
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])node.addEventListener(type,up);
 });
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.isComposing||e.target.closest('input:not([type=color]):not([type=range]),textarea,select,dialog'))return;
@@ -2609,8 +2889,19 @@ function placeSelTools(){
   wrap.append(bar);
   // Above the selection's right edge and inside the stage; below the selection when the top is too close.
   const bw=bar.offsetWidth,bh=bar.offsetHeight;
-  const x=Math.max(sr.left,Math.min(r.right,sr.right)-bw);
+  let x=Math.max(sr.left,Math.min(r.right,sr.right)-bw);
   let y=Math.max(r.top,sr.top)-bh-6;if(y<wr.top+4)y=Math.min(Math.min(r.bottom,sr.bottom)+6,wr.bottom-bh-4);
+  if(l.type==='sprite'){
+    // Do not place the selection tools across a neighbouring task card.
+    const others=$$('.ly',stage).filter(el=>el!==node&&W().layers.some(item=>item.id===el.dataset.id&&isModule(item)&&item.visible&&item.type!=='particles')).map(el=>el.getBoundingClientRect());
+    const hits=(a,b)=>others.some(t=>a<t.right+3&&a+bw>t.left-3&&b<t.bottom+3&&b+bh>t.top-3);
+    if(hits(x,y)){
+      const sideY=Math.max(sr.top+3,Math.min(r.top+4,sr.bottom-bh-3));
+      const candidates=[[r.left-bw-10,sideY],[r.right+10,sideY],[x,r.bottom+8],[x,r.top-bh-12]];
+      const open=candidates.find(([a,b])=>a>sr.left+2&&a+bw<sr.right-2&&b>sr.top+2&&b+bh<sr.bottom-2&&!hits(a,b));
+      if(open)[x,y]=open;
+    }
+  }
   bar.style.left=Math.round(x-wr.left)+'px';bar.style.top=Math.round(y-wr.top)+'px';
 }
 function hintSeen(){if($('#app').classList.contains('hint-seen'))return;$('#app').classList.add('hint-seen');try{localStorage.setItem('minecodex-editor-hint','seen')}catch{}}
@@ -2832,13 +3123,13 @@ function renderInsp(){
     if(l.type==='todo')T.push(F('标题',PP+'title',{t:'text'},{...o,list:false}),F('字体',PP+'font',{t:'select',opts:FONT_OPTS},o),F('字号',PP+'size',{t:'range',min:11,max:22},o),F('文字颜色',PP+'color',{t:'color'},o),F('勾选颜色',PP+'color2',{t:'color'},o),F('背景浓度',PP+'glass',{t:'range',min:0,max:1,step:.01,pct:1},o),h('p',{class:'note'},'任务在 Codex 主页里直接添加、勾选和修改，只保存在这台电脑上，不会跟作品一起分享。'));
     if(l.type==='clock')T.push(F('样式',PP+'style',{t:'seg',opts:[['digital','横排'],['stack','竖排'],['analog','指针']]},o),F('显示日期',PP+'date',{t:'toggle'},o),F('字体',PP+'font',{t:'select',opts:FONT_OPTS},o),F('字号',PP+'size',{t:'range',min:8,max:80},o),F('颜色',PP+'color',{t:'color'},o));
     if(l.type==='effect'){T.push(F('效果',PP+'kind',{t:'select',opts:[['vignette','暗角'],['grain','胶片颗粒'],['scan','扫描线'],['leak','漏光']]},{...o,insp:true}),F('强度',PP+'amount',{t:'range',min:0,max:1,step:.01,pct:1},o));if(p.kind!=='grain')T.push(F('颜色',PP+'color',{t:'color'},o))}
-    if(l.type==='sprite'){const rows=Array.from({length:p.rows},(_,i)=>[i,'第 '+(i+1)+' 行']);
+    if(l.type==='sprite'){if(!isLaunchL(l))T.push(F('玩偶互动',PP+'live',{t:'toggle'},{...o,quick:true}));const rows=Array.from({length:p.rows},(_,i)=>[i,'第 '+(i+1)+' 行']);
       T.push(F('精灵图',PP+'asset',{t:'select',opts:[['','未选择'],...W().assets.filter(a=>a.kind==='image').map(a=>[a.id,a.name])]},{...o,nopin:true,insp:true}),
         h('div',{class:'row',style:{margin:'4px 0 6px'}},h('button',{class:'btn',onclick:()=>edit(()=>Object.assign(l.props,{cols:8,rows:9,frames:6,rowIdle:0,rowThinking:7,rowDone:3,rowError:5}),null,{insp:true})},'Petdex 8×9'),h('button',{class:'btn',onclick:()=>edit(()=>Object.assign(l.props,{cols:8,rows:11}),null,{insp:true})},'Petdex 8×11')),
         F('列数',PP+'cols',{t:'range',min:1,max:16},{...o,insp:true}),F('行数',PP+'rows',{t:'range',min:1,max:16},{...o,insp:true}),F('每行帧数',PP+'frames',{t:'range',min:1,max:16},o),F('帧率',PP+'fps',{t:'range',min:1,max:24},o),
         F('空闲时',PP+'rowIdle',{t:'select',num:1,opts:rows},o),F('思考中',PP+'rowThinking',{t:'select',num:1,opts:rows},o),F('完成时',PP+'rowDone',{t:'select',num:1,opts:rows},o),F('出错时',PP+'rowError',{t:'select',num:1,opts:rows},o),
         F('朝向鼠标',PP+'face',{t:'toggle'},o),F('像素风',PP+'pixel',{t:'toggle'},o),
-        h('p',{class:'note'},'精灵图按网格排列，每行是一种状态。Codex 状态变化时播放对应的行。可在素材页导入自己的精灵图。'))}
+        h('p',{class:'note'},'精灵图按网格排列，每行是一种状态。Codex 状态变化时播放对应的行。要添加小玩偶，请在「模块 → 小玩偶」中选择「导入精灵图」。'))}
     box.append(sec(TYPES[l.type].name,...T));
     const K=k=>({...o,kf:k,kfl:l});
     box.append(sec(['位置与外观',h('small',{},'菱形按钮添加关键帧')],
@@ -3036,11 +3327,15 @@ $('#bPreview').onclick=()=>setPreview(!S.preview);
 function setPreview(on){S.preview=on;$('#app').classList.toggle('preview',on);
   $('.left').inert=on||!feat('layers');$('.right').inert=on;
   {const b=$('#bPreview');b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));b.title=on?'结束预览，回到编辑':'全屏预览';b.setAttribute('aria-label',on?'结束预览':'预览');const l=b.querySelector('.bl');if(l)l.textContent=on?'结束预览':'预览'}
-  if(on){S.beforePreview=S.sel;S.sel=null;closeAdd()}
+  if(on){
+    S.beforePreview=S.sel;S.sel=null;closeAdd();
+    S.buddyHomes=new Map(W().layers.filter(l=>l.type==='sprite'&&l.props.live)
+      .map(l=>[l.id,{x:kfEval(l,'x',curT()),y:kfEval(l,'y',curT())}]));
+  }
   else{
     S.sel=S.beforePreview??null;
     if(S.sel&&(!selL()||!editable(selL())))S.sel=null;
-    S.beforePreview=null;
+    S.beforePreview=null;S.buddyHomes=null;
   }
   draw({insp:true,replay:on});if(on&&S.scene==='launch')setTimeout(togglePlay,60)}
 function simulateChat(){
@@ -3221,22 +3516,6 @@ function isCharacter(l){
     (Object.hasOwn(CHARS,l.name)||GALLERY_CHAR_KEYS.has(l.name));
 }
 const petName=a=>(a?.name||'').replace(/^伙伴 · /,'');
-function characterName(l){
-  const a=W().assets.find(x=>x.id===l.props.asset);
-  if(l.type==='media')return a?.name||'我的角色';
-  return /^伙伴 · /.test(a?.name||'')?petName(a):l.name;
-}
-function companionChoices(l){
-  const key=GALLERY_CHAR_KEYS.get(l.name);
-  if(!key)return [];
-  const sources=key==='giyu'?[...PILLAR_LOOKS.map(k=>GALLERY_ART.get(k.slice(8))?.work),GALLERY_ART.get(key)?.work,W()]:[GALLERY_ART.get(key)?.work];
-  const choices=new Map();
-  for(const w of sources)for(const a of w?.assets||[]){
-    if(a.kind!=='image'||!/^伙伴 · /.test(a.name||'')||choices.has(a.id))continue;
-    const url=assetUrl(w,a.id);if(url)choices.set(a.id,{a,url});
-  }
-  return [...choices.values()];
-}
 function changeCharacter(id,update){
   const w=W(),cur=w.layers.find(x=>x.id===id);
   if(!isCharacter(cur))return;
@@ -3245,45 +3524,79 @@ function changeCharacter(id,update){
     x.type===cur.type&&x.props.asset===cur.props.asset);
   edit(()=>{for(const x of [cur,...linked])update(x,w);prunePresetAssets(w)},null,{insp:true});
 }
+function singleBuddy(asset){
+  return {...TYPES.sprite.props,asset,cols:1,rows:1,frames:1,fps:1,rowIdle:0,rowThinking:0,rowDone:0,rowError:0,face:false,live:true};
+}
+function canUseStill(a){return a.kind==='image'&&!a.anim&&a.w*a.h>0&&a.w*a.h<=2048*2048}
 function setCharacter(id,a){
   if(!a)return;
   changeCharacter(id,x=>{
+    if(canUseStill(a)){x.type='sprite';x.props=singleBuddy(a.id);x.props.live=!isLaunchL(x);return}
     if(x.type!=='media'){x.type='media';x.props={...TYPES.media.props,fit:'contain'}}
     x.props.asset=a.id;
   });
 }
-function resetCharacter(id,a){
-  changeCharacter(id,(x,w)=>{
-    const key=GALLERY_CHAR_KEYS.get(x.name),kind=CHARS[x.name],opening=isLaunchL(x);
-    if(a&&!w.assets.some(item=>item.id===a.id))w.assets.push({...a});
-    if(a&&x.type==='sprite'&&x.props.cols===1&&x.props.rows===1){
-      x.props.asset=a.id;
-      return;
-    }
-    x.type='sprite';
-    if(key){
-      const source=GALLERY_ART.get(key)?.work.layers.find(layer=>layer.name===x.name&&layer.type==='sprite'&&isLaunchL(layer)===opening);
-      const props=source?.props||(a?{cols:1,rows:1,frames:1,fps:1,rowIdle:0,rowThinking:0,rowDone:0,rowError:0,face:false,live:true}:gallerySpriteProps(key,opening));
-      x.props={...TYPES.sprite.props,...props,asset:a?.id||ensureGallerySprite(w,key)};
-    }else{
-      x.props={...TYPES.sprite.props,...SPRITE_PROPS,asset:ensureBuiltin(w,kind),...(opening?{rowIdle:4,fps:kind==='cat'?4:8}:{})};
-    }
-  });
+function buddyDemo(l){
+  const node=[...stage._dyn||[]].find(n=>n._l?.id===l.id);
+  const a=W().assets.find(a=>a.id===l.props.asset);
+  if(a?.w*a?.h>2048*2048||a?.anim)return h('p',{class:'qnote'},'此素材按原图播放。互动玩偶可用不超过 419 万像素的静态图或精灵图。');
+  if(node&&!node._buddy&&a)return h('p',{class:'qnote'},'同一画面最多同时有 4 个互动玩偶。这个玩偶会按原图播放。');
+  const run=kind=>{
+    const actor=[...stage._dyn||[]].find(n=>n._l?.id===l.id)?._buddy;
+    if(!actor?.ready){toast(actor?.error||'小玩偶还没有显示，请回到它所在的画面再试。');return}
+    if(kind==='sleep'&&actor.asleep)kind='wake';
+    if(kind==='hop')actor.asleep=false;
+    actor.play(kind);
+    if(actor.reduced)actor.controls?.repaint();
+  };
+  return h('div',{class:'buddy-demo'},
+    qf('试动作',...[['pat','摸摸头'],['hop','跳一跳'],['sleep',node?._buddy?.asleep?'叫醒它':'打个盹']].map(([kind,name])=>
+      h('button',{type:'button',class:'btn sm','data-buddy-action':kind,'data-buddy-for':l.id,onclick:()=>run(kind)},name))),
+    h('p',{class:'qnote'},l.locked?'位置已锁定。预览时可以轻点或长按。':
+      reduceStageMotion(stage)?'已减弱动态。可轻点、拖动，右键打开菜单。':
+      a?.eyes||a?.builtin==='slime'?'预览时可摸头、拖动、双击跟随，右键可抛球。':
+      '预览时可轻点、拖动、双击跟随，右键可抛球。'));
 }
-function quickCharacter(l){
-  const choices=companionChoices(l),name=characterName(l),choose=a=>setCharacter(l.id,a);
-  const picker=choices.length?h('div',{class:'qpets',role:'group','aria-label':'选择小玩偶'},choices.map(({a,url})=>{
-    const on=l.type==='sprite'&&l.props.asset===a.id;
-    return h('button',{class:'qpet'+(on?' on':''),title:petName(a),'aria-label':petName(a),'aria-pressed':String(on),
-      'data-companion':a.id,onclick:()=>{if(!on)resetCharacter(l.id,a)}},
-      h('img',{src:url,alt:'',draggable:'false'}),h('span',{},petName(a).replace(/（.*）/,'')));
-  })):null;
-  return h('div',{class:'qchar'},
-    qf('当前角色',h('b',{class:'qcharname',title:name},name)),picker,
-    h('div',{class:'qrow'},
-      h('button',{class:'btn sm',title:'选择图片、动图或视频',onclick:()=>pickAsset(choose)},icon('pc'),'从电脑选择'),
-      h('button',{class:'btn sm',disabled:!window.mcOpenLibrary,title:window.mcOpenLibrary?null:'从 CodexPage 打开编辑器时可用',onclick:()=>openLib(choose)},icon('lib'),'从壁纸库选择'),
-      l.type==='media'&&(picker||GALLERY_CHAR_KEYS.get(l.name)!=='giyu')?h('button',{class:'btn sm',onclick:()=>resetCharacter(l.id,choices.find(c=>c.a.id===lookWork(W().theme.look).layers.find(x=>x.name===l.name)?.props.asset)?.a||choices[0]?.a)},icon('replay'),'恢复预设角色'):null));
+// Only the tile under the hand (or keyboard focus) plays. No permanent
+// thumbnail clocks, draft edits, or canvases kept by a hidden panel.
+let activePortraitStop=null;
+function companionTile(l,a,url,choose){
+  const on=l.type==='sprite'&&l.props.asset===a.id;
+  const image=h('img',{src:url,alt:'',draggable:'false'});
+  const button=h('button',{type:'button',class:'qpet'+(on?' on':''),title:petName(a),'aria-label':petName(a),'aria-pressed':String(on),
+    'data-companion':a.id,onclick:()=>{if(!on)choose()}},
+    image,h('span',{},petName(a).replace(/（.*）/,'')));
+  if(!a.eyes)return button;
+  let actor,frameId,clip;
+  const stop=()=>{
+    cancelAnimationFrame(frameId);
+    if(activePortraitStop===stop)activePortraitStop=null;
+    if(!actor)return;
+    clip?.remove();clip=null;actor.c.remove();actor.dispose();actor=null;image.style.visibility='';
+  };
+  const start=()=>{
+    if(actor||!image.naturalWidth||reduceStageMotion(stage))return;
+    activePortraitStop?.();activePortraitStop=stop;
+    const cv=h('canvas',{'aria-hidden':'true'});
+    actor=new MineCodexBuddy.Buddy(cv,image,{managed:true,eyes:a.eyes});
+    if(!actor.ready){stop();return}
+    cv.style.top=(3+image.offsetTop-image.offsetHeight*.34)+'px';
+    cv.style.height=(image.offsetHeight*1.39)+'px';
+    image.style.visibility='hidden';clip=h('div',{class:'cast-hover','aria-hidden':'true'},cv);button.append(clip);
+    actor.play(on?'wink':'greet',-1);
+    const tick=now=>{
+      if(!button.isConnected||reduceStageMotion(stage)){stop();return}
+      actor.tick(now);
+      if(actor.action)frameId=requestAnimationFrame(tick);
+      else stop();
+    };
+    tick(performance.now());
+  };
+  button.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch')start()});
+  button.addEventListener('focus',()=>{if(button.matches(':focus-visible'))start()});
+  button.addEventListener('pointerleave',stop);
+  button.addEventListener('blur',stop);
+  return button;
 }
 // A tiny picture of a theme's decorations for its tile, built once per theme and time of day.
 const LOOK_THUMB={};
@@ -3319,6 +3632,7 @@ function setLocalThemes(list,limit,timings={}){
       const sprite=t.work.layers.find(l=>l.type==='sprite'&&l.name===GALLERY_COMPANIONS[key]?.[0]);
       GALLERY_ART.set(key,{work:t.work,sprite});
     }
+    buddyLibrary.addTheme(t.work);
     const name=String(t.name||t.work.meta?.name||'本机主题').slice(0,12);
     LOOKS.push([t.key,name,()=>reidLayers(clone(t.work))]);
   }
@@ -4028,7 +4342,7 @@ const COMMUNITY_LAUNCH_ASSET_IDS=new Set(Object.keys(COMMUNITY_OPENINGS).map(key
 function prunePresetAssets(work){
   const used=new Set(work.layers.map(l=>l.props.asset));
   // Keep user imports and hidden layers. Undo has its own complete reference set.
-  work.assets=work.assets.filter(a=>used.has(a.id)||!(a.builtin||PRESET_MEDIA.has(a.id)||COMMUNITY_LAUNCH_ASSET_IDS.has(a.id)));
+  work.assets=work.assets.filter(a=>used.has(a.id)||!(a.builtin||buddyLibrary.managed.has(a.id)||PRESET_MEDIA.has(a.id)||COMMUNITY_LAUNCH_ASSET_IDS.has(a.id)));
 }
 function chooseLaunch(k){
   if(k==='none'){
@@ -4083,23 +4397,20 @@ function leaveModule(){
 }
 function moduleLabel(l){return isCharacter(l)||l.type==='sprite'?'小玩偶':l.type==='todo'?'待办事项':l.name}
 function moduleIcon(l){
-  if(!isCharacter(l))return icon(modIcon(l));
-  if(l.type==='sprite'&&l.props.cols===1&&l.props.rows===1){
-    const asset=W().assets.find(a=>a.id===l.props.asset);
-    const src=asset?.name?.startsWith('伙伴 · ')&&assetUrl(W(),asset.id);
-    if(src)return h('img',{src,alt:'',draggable:'false',onerror:e=>e.currentTarget.replaceWith(icon('pet'))});
-  }
-  return icon('pet');
+  if(l.type==='sprite'||isCharacter(l))return buddyLibrary.thumbNode(l);
+  return icon(modIcon(l));
 }
 function quickModules(){
   const priority=l=>isCharacter(l)||l.type==='sprite'?0:l.type==='todo'?1:l.type==='particles'?3:2;
   const mods=W().layers.filter(isModule).sort((a,b)=>priority(a)-priority(b)),current=mods.find(l=>l.id===S.sel);
   if(current){
     const title=moduleLabel(current);
-    return h('section',{class:'qcard','data-card':'mods','aria-label':title},
-      h('button',{class:'dock-back','data-module-back':'','aria-label':'返回模块',onclick:leaveModule},
-        icon('back'),h('span',{class:'crumb'},'模块 /'),h('span',{class:'nm',title},title)),
-      moduleEditor(current));
+    const back=h('button',{class:'dock-back','data-module-back':'','aria-label':'返回模块',onclick:leaveModule},
+      icon('back'),h('span',{class:'crumb'},'模块 /'),h('span',{class:'nm',title},title));
+    const buddy=current.type==='sprite'||isCharacter(current);
+    const editor=moduleEditor(current);
+    return h('section',{class:'qcard'+(buddy?' cast-workspace':''),'data-card':'mods','aria-label':title},
+      buddy?buddyLibrary.rosterHeader(current,back,$('.qpets',editor).childElementCount):back,editor);
   }
   const list=h('div',{class:'qmods'});
   if(!mods.length)list.append(h('p',{class:'qnote'},'还没有模块。可以添加文字、时钟、待办清单或贴图。'));
@@ -4109,7 +4420,7 @@ function quickModules(){
       select(l.id);
       $('#quick [data-module-back]')?.focus({preventScroll:true});
     };
-    const label=moduleLabel(l),summary=isCharacter(l)?characterName(l).replace(/（.*）/,''):l.type==='todo'?(l.props.title||l.name):l.part==='theme'?'主题自带':'自己添加';
+    const label=moduleLabel(l),summary=(isCharacter(l)||l.type==='sprite')?buddyLibrary.currentName(l).replace(/ · [^ ]柱$/,''):l.type==='todo'?(l.props.title||l.name):l.part==='theme'?'主题自带':'自己添加';
     list.append(h('div',{class:'qmod'},
       h('button',{class:'module-open','data-module':l.id,title:label+' · '+summary,onclick:open},
         h('span',{class:'mic'},moduleIcon(l)),h('span',{class:'nm'},label),
@@ -4267,10 +4578,6 @@ function moduleEditor(l){
   const assetRow=(ok,apply)=>h('div',{class:'qrow',style:{marginBottom:'6px'}},
     h('button',{class:'btn sm',onclick:()=>pickAsset(a=>ok(a)&&edit(()=>{const x=find();if(x)apply(x,a)},null,{insp:true}))},icon('pc'),'从电脑选择'),
     h('button',{class:'btn sm',disabled:!window.mcOpenLibrary,onclick:()=>openLib(a=>ok(a)&&edit(()=>{const x=find();if(x)apply(x,a)},null,{insp:true}))},icon('lib'),'从壁纸库选择'));
-  if(isCharacter(l)){
-    ed.append(quickCharacter(l));
-    return ed;
-  }
   if(l.type==='text'){
     const ta=h('textarea',{class:'field',rows:'2','aria-label':'文字内容'});ta.value=l.props.text;
     const set=()=>edit(()=>{const x=find();if(x)x.props.text=ta.value},'qt'+l.id,{list:false});
@@ -4294,12 +4601,35 @@ function moduleEditor(l){
       h('p',{class:'qnote'},'在 Codex 主页管理待办，拖动任务左侧的小点排序。任务仅保存在本机，切换或分享作品时不会随作品转移。'));
   }
   else if(l.type==='particles')ed.append(F('数量',P+'count',{t:'range',min:0,max:300},o),F('颜色',P+'color',{t:'color'},o));
-  else if(l.type==='sprite')ed.append(h('div',{class:'qrow',style:{marginBottom:'6px'}},
-      h('button',{class:'btn sm',onclick:()=>edit(()=>{const x=find();if(x)Object.assign(x.props,{asset:ensureSlime(W()),cols:8,rows:9,frames:6,rowIdle:0,rowThinking:7,rowDone:3,rowError:5})},null,{insp:true})},icon('pet'),'团子（内置）'),
-      h('button',{class:'btn sm',onclick:()=>pickAsset(a=>{if(a.kind!=='image'){toast('伙伴需要一张精灵图图片。');return}edit(()=>{const x=find();if(x)x.props.asset=a.id},null,{insp:true})})},icon('pc'),'导入精灵图')),
-    h('p',{class:'qnote'},'每行代表一种状态。将复杂度调至「专业」，开启「图层与属性」后可调整行列。'));
+  else if(l.type==='sprite'||isCharacter(l)){
+    ed.append(buddyLibrary.buildRoster(l),buddyLibrary.build(l));
+    if(l.type==='sprite'){
+      const mode=qf('模式',...qChips([[true,'互动玩偶'],[false,'播放原图']],!!l.props.live,v=>{if(v!==l.props.live)setProp('live',v)}));
+      const demo=l.props.live?buddyDemo(l):h('p',{class:'qnote'},l.props.cols===1?'保留原图。选「互动玩偶」可在预览中摸头、拖动或抛球。':'按精灵图的动作帧播放。选「互动玩偶」可在预览中与它互动。');
+      ed.append(h('div',{class:'cast-trial'},mode,demo));
+    }
+  }
   else if(l.type==='media')ed.append(assetRow(()=>true,(x,a)=>{x.props.asset=a.id}),F('不透明度',`layers.#${l.id}.opacity`,{t:'range',min:0,max:1,step:.01,pct:1},o));
   return ed;
+}
+// Start new companions near the lower corners. If a card or character
+// is already there, choose the slot with the smallest covered area.
+function companionSpot(){
+  const modules=W().layers.filter(l=>isModule(l)&&l.visible&&l.region==='main'&&
+    l.scenes.some(scene=>scene==='home'||scene==='chat'));
+  const w=13,h=21;
+  let best,area=Infinity;
+  for(const y of [57,31,6])for(const x of [82,5,66,21,50,35]){
+    let overlap=0;
+    for(const other of modules){
+      const dx=Math.min(x+w+1,other.x+other.w)-Math.max(x-1,other.x);
+      const dy=Math.min(y+h+1,other.y+other.h)-Math.max(y-1,other.y);
+      overlap+=Math.max(0,dx)*Math.max(0,dy);
+    }
+    if(overlap<area){area=overlap;best={x,y,w,h}}
+    if(!overlap)return best;
+  }
+  return best;
 }
 function addModule(k){
   if(k==='sticker'){pickAsset(a=>addModuleLayer('media',{name:a.kind==='video'?'视频贴图':'贴图',region:'front',x:62,y:38,w:24,h:a.w&&a.h?Math.min(60,24*a.h/a.w*1.6):24,props:{asset:a.id,fit:'contain'}},false,['home','chat']));return}
@@ -4313,9 +4643,11 @@ function addModule(k){
   const defs={text:['text',{name:'文字',region:'main',x:10,y:58,w:80,h:14,props:{text:'写点什么',color:ink,size:28}},['home']],
     clock:['clock',{name:'时钟',region:'main',x:66,y:4,w:30,h:12,props:{color:ink}},['home']],
     todo:['todo',{name:'待办清单',region:'main',x:70,y:9,w:27,h:46,props:{color:ink,color2:'@accent'}},['home']],
-    sprite:['sprite',{name:'伙伴',region:'main',x:84,y:62,w:10,h:16},['home','chat']],
+    sprite:['sprite',{name:'伙伴',region:'main',props:{live:true}},['home','chat']],
     sendButton:['sendButton',{name:'发送按钮',region:'front'},['home','chat']]};
-  const[type,o,scenes]=defs[k];addModuleLayer(type,o,false,scenes);
+  const[type,o,scenes]=defs[k];
+  if(k==='sprite')Object.assign(o,companionSpot());
+  addModuleLayer(type,o,false,scenes);
   if(k==='todo')toast('待办清单放在了主页右上角。到 Codex 主页里就能直接添加和勾选任务。',4200);
 }
 function addModuleLayer(type,o,replaceWeather,scenes){
@@ -4329,12 +4661,20 @@ function addModuleLayer(type,o,replaceWeather,scenes){
 }
 
 /* send button: one entry for every theme. A theme may bring its own; without one Codex keeps its standard button. */
-// A companion carried by its collar and put down somewhere else keeps that place in the work.
+// A completed preview drag is one edit. A click, a cancelled drag or a
+// temporary chase never writes to the work.
 function moveCompanion(id,dx,dy,region){
-  if(!region?.w||!region?.h)return;
-  edit(()=>{const l=W().layers.find(x=>x.id===id);if(!l)return;
-    l.x=+Math.max(-2,Math.min(100-l.w+2,l.x+dx/region.w*100)).toFixed(1);
-    l.y=+Math.max(-2,Math.min(100-l.h+2,l.y+dy/region.h*100)).toFixed(1)},null,{list:false});
+  const l=W().layers.find(x=>x.id===id);
+  if(!l||l.locked||!region?.w||!region.h||Math.hypot(dx,dy)<.5)return;
+  edit(()=>{
+    const place=(k,d,extent,span)=>setLV(l,k,+Math.max(0,Math.min(100-extent,kfEval(l,k,curT())+d/span*100)).toFixed(1));
+    place('x',dx,kfEval(l,'w',curT()),region.w);place('y',dy,kfEval(l,'h',curT()),region.h);
+  },null,{list:false});
+}
+function resetCompanion(id){
+  const l=W().layers.find(x=>x.id===id),home=S.buddyHomes?.get(id);
+  if(!l||l.locked||!home||(kfEval(l,'x',curT())===home.x&&kfEval(l,'y',curT())===home.y))return;
+  edit(()=>{setLV(l,'x',home.x);setLV(l,'y',home.y)},null,{list:false});
 }
 const TODO_DEMO={items:[{text:'写完周报',done:false},{text:'回复导师的邮件',done:true},{text:'给作品加一张待办清单',done:false}],step:null};
 function todoDemoAct(act,i){
@@ -4471,6 +4811,7 @@ new ResizeObserver(()=>{fitStage();requestAnimationFrame(placeSelTools)}).observ
 
 // Restore editing tools across works. Older versions stored individual features.
 (()=>{
+  buddyLibrary.setup();
   setupDock();
   try{if(localStorage.getItem('minecodex-editor-hint')==='seen')$('#app').classList.add('hint-seen')}catch{}
   try{const v=localStorage.getItem('minecodex-editor-timeline-h');if(/^\d+px$/.test(v||'')){$('#tl').style.setProperty('--tlh',v);$('#tl').classList.add('sized')}}catch{}

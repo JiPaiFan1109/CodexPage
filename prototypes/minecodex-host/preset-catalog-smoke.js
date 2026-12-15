@@ -62,8 +62,17 @@
     doll.click();
     const before = giyu.props.asset;
     const options = choices();
-    assert(options.length === 9 && new Set(options.map(b => b.dataset.companion)).size === 9 &&
-      options.every(b => b.getClientRects().length) && selected().join() === before, 'Expected nine distinct doll options and one selection');
+    assert(options.length === 15 && new Set(options.map(b => b.dataset.companion)).size === 15 &&
+      options.every(b => b.getClientRects().length) && selected().join() === before, 'Expected all nine downloaded dolls and six built-ins in one list with one selection');
+    assert(!document.querySelector('#quick [role="tablist"]') &&
+      document.querySelectorAll('#quick #pu-import').length === 1 && document.querySelector('#quick #pu-copy'),
+      'Expected one flat roster, a copy button and one sprite-sheet import');
+    const actions = [...document.querySelectorAll('#quick [data-buddy-action]')];
+    assert(['pat','hop','sleep'].every(action => actions.some(b => b.dataset.buddyAction === action && b.getClientRects().length)),
+      'Missing companion action previews');
+    const beforeDemo = JSON.stringify(W()), edits = S.undo.length;
+    for (const action of actions) action.click();
+    assert(beforeDemo === JSON.stringify(W()) && S.undo.length === edits, 'Preview actions must not change the work or its history');
     const another = options.find(b => b.dataset.companion !== before);
     const unchangedParts = () => JSON.stringify([W().theme, W().launch, W().layers.filter(l => l.id !== giyu.id)]);
     const original = unchangedParts();
@@ -76,7 +85,7 @@
     document.querySelector('#quick [data-module-back]').click();
     assert(!choices().length && document.querySelector('#quick [data-module]'), 'Cannot return from the doll to the module list');
     openCard('theme');
-    return { choices: options.length, switched: true, undone: true, moduleDetails: ids.length };
+    return { choices: options.length, actions: actions.length, switched: true, undone: true, moduleDetails: ids.length };
   }
 
   function verifyComplexity() {

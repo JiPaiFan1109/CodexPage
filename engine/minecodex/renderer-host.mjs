@@ -22,6 +22,9 @@ export function connectRendererHost(work, root, contract, options = {}) {
   const composerSelector = selectors.get('composer-chrome');
   const sideSelector = selectors.get('left-panel') || 'aside.app-shell-left-panel';
   const hasBuddy = work.layers.some(layer => layer.visible !== false && layer.type === 'sprite' && layer.props.live);
+  // One placement per layer for this work, across theme, state and route remounts.
+  const positions = new Map();
+  const attachBuddy = (...args) => mountCompanion(...args, positions);
   const detectQuota = hasBuddy || work.theme?.look === 'gallery-messi' ||
     work.layers.some(layer => layer.visible !== false && layer.react?.error && layer.react.error !== 'none');
   const sendModule = work.layers.find(layer => layer.type === 'sendButton' && layer.visible !== false);
@@ -222,7 +225,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
         }
       }
       try {
-        active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion, playOpening: !started && options.playOpening !== false });
+        active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion: attachBuddy, playOpening: !started && options.playOpening !== false });
         started = true;
       } catch (error) {
         clear();

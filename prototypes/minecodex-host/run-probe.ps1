@@ -94,7 +94,10 @@ Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/work-summary.cjs') -De
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/fortune-cards.cjs') -Destination (Join-Path $app 'fortune-cards.js')
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/todo-view.cjs') -Destination (Join-Path $app 'todo-view.js')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'community-launch-assets.js') -Destination (Join-Path $app 'community-launch-assets.js')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'live-buddy.js') -Destination (Join-Path $app 'live-buddy.js')
+Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/buddy-sheet.cjs') -Destination (Join-Path $app 'buddy-sheet.js')
+foreach ($script in 'buddy-library.js','buddy-art.js','buddy-play.js','buddy-controls.js','live-buddy.js') {
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $app $script)
+}
 # Show only lightweight previews in the chooser until the user requests a theme.
 $previewDirectory=Join-Path $repo 'engine/minecodex/previews'
 if(Test-Path -LiteralPath $previewDirectory -PathType Container){
@@ -535,7 +538,7 @@ chrome.webview.addEventListener('message', event => {
         if(!$Smoke){$layout.Close()}
       }
     }.GetNewClosure())
-    $windowClose=@{token=$null;showingFailure=$false;requests=0;failures=0;elapsedMs=$null;clock=[Diagnostics.Stopwatch]::new()}
+    $windowClose=@{token=$null;persisted=$false;showingFailure=$false;requests=0;failures=0;elapsedMs=$null;clock=[Diagnostics.Stopwatch]::new()}
     $closeTimer=[Windows.Threading.DispatcherTimer]::new()
     $closeTimer.Interval=[TimeSpan]::FromSeconds(2)
     $finishWindowClose={param([bool]$saved)
@@ -574,7 +577,9 @@ chrome.webview.addEventListener('message', event => {
       }.GetNewClosure()
       $null=$layout.Dispatcher.BeginInvoke([Action]$showFailure)
     }.GetNewClosure()
-    $closeTimer.Add_Tick({& $finishWindowClose $false}.GetNewClosure())
+    # Never fail an acknowledged save just because the optional cover is
+    # still being captured. New edits invalidate the early acknowledgement.
+    $closeTimer.Add_Tick({& $finishWindowClose ([bool]$windowClose.persisted)}.GetNewClosure())
     $sendRequest={param($sender,$source,$message,$file)
       if($worker.HasExited){
         $report.workerFailed=$true
@@ -628,10 +633,15 @@ chrome.webview.addEventListener('message', event => {
         return
       }
       if($request.type -ceq 'editor.closeResult'){
-        if($request.id -ceq $windowClose.token -and $request.payload.saved -is [bool]){& $finishWindowClose $request.payload.saved}
+        if($request.id -ceq $windowClose.token -and $request.payload.saved -is [bool]){
+          if($request.payload.saved -and $request.payload.pendingThumbnail -is [bool] -and $request.payload.pendingThumbnail){
+            $windowClose.persisted=$true
+          }else{& $finishWindowClose $request.payload.saved}
+        }
         else{& $logRejectedMessage $messageType $messageBytes 'stale-close-result'}
         return
       }
+      if($request.type -cin 'editor.dirty','work.save','work.saveAsCopy'){$windowClose.persisted=$false}
       $opensPicker=$request.type -ceq 'asset.import'
       if($replies.queue.Count -ge 20 -or ($opensPicker -and $report.pickerOpen)){
         $busy=@{v=1;re=$request.id;ok=$false;error=@{code='busy';message='编辑器正在处理请求。'}}
@@ -645,7 +655,8 @@ chrome.webview.addEventListener('message', event => {
         $pickerState=$report
         $pickerOwner=$layout
         $pickerFixture=if($Smoke){$fixture}
-        $pickerFilter=if($kinds -cnotcontains 'video'){'图片|*.png;*.jpg;*.jpeg;*.gif;*.webp'}
+        $pickerFilter=if($request.payload.purpose -ceq 'companion'){'PNG 精灵图|*.png'}
+          elseif($kinds -cnotcontains 'video'){'图片|*.png;*.jpg;*.jpeg;*.gif;*.webp'}
           elseif($kinds -cnotcontains 'image'){'视频|*.mp4;*.webm'}
           else{'图片和视频|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.mp4;*.webm'}
         $replyToPicker=$sendRequest
@@ -687,6 +698,7 @@ chrome.webview.addEventListener('message', event => {
           & $finishWindowClose $false
           return
         }
+        $windowClose.persisted=$false
         $windowClose.token='close-'+[guid]::NewGuid().ToString('N')
         $windowClose.requests++
         $windowClose.clock.Restart()

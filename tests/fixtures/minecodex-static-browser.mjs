@@ -32,6 +32,9 @@ const entries = new Map([
   ['/scene-session.mjs', ['engine/minecodex/scene-session.mjs', 'text/javascript']],
   ['/renderer-host.mjs', ['engine/minecodex/renderer-host.mjs', 'text/javascript']],
   ['/renderer-buddy.mjs', ['engine/minecodex/renderer-buddy.mjs', 'text/javascript']],
+  ['/prototypes/minecodex-host/buddy-art.js', ['prototypes/minecodex-host/buddy-art.js', 'text/javascript']],
+  ['/prototypes/minecodex-host/buddy-play.js', ['prototypes/minecodex-host/buddy-play.js', 'text/javascript']],
+  ['/prototypes/minecodex-host/buddy-controls.js', ['prototypes/minecodex-host/buddy-controls.js', 'text/javascript']],
   ['/prototypes/minecodex-host/live-buddy.js', ['prototypes/minecodex-host/live-buddy.js', 'text/javascript']],
   ['/football-send.mjs', ['engine/minecodex/football-send.mjs', 'text/javascript']],
   ['/chat-state.mjs', ['engine/minecodex/chat-state.mjs', 'text/javascript']],
@@ -784,9 +787,11 @@ fixture: try {
     }
     return true;
   });
-  const editor = await readFile(new URL('../../../previews/minecodex-20261113/index.html', import.meta.url), 'utf8');
-  const slimeSource = editor.slice(editor.indexOf('let SLIME=null;'), editor.indexOf('function ensureSlime('));
-  assert.ok(slimeSource.includes('function slimeSheet()'));
+  // The approved 2026-11-13 baseline is still embedded verbatim at the
+  // start of the editor's stock art. Check it independently in a clean clone.
+  const editor = await readFile(new URL('../../prototypes/minecodex-host/editor.html', import.meta.url), 'utf8');
+  const slimeSource = editor.replaceAll('\r\n', '\n').match(/let SLIME=null;[\s\S]*?return SLIME=c\.toDataURL\('image\/png'\)\}\n/)[0];
+  assert.equal(createHash('sha256').update(slimeSource).digest('hex'), '8ab2ed285dfd6c84b3f7bbcd98eb987da0ff43c38fafba87f0a45925c08dc1a7');
   const builtinParity = await page.evaluate(async source => {
     const { drawSlimeSheet } = await import('/slime-sheet.mjs');
     return drawSlimeSheet(document).toDataURL('image/png') === new Function(`${source}\nreturn slimeSheet();`)();

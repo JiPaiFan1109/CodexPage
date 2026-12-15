@@ -75,6 +75,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-15 | [4.0.3](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.3) | 统一显示本机小玩偶，支持精灵图检查与导入，新增拖动、跟随和抛球互动 |
 | 2026-12-14 | [4.0.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.2) | 修复切换首页和对话时偶尔闪出旧壁纸的问题 |
 | 2026-12-14 | [4.0.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.1) | 壁纸延伸至左栏，修复玩偶互动，改进待办清单 |
 | 2026-12-14 | [4.0.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.0) | 新增 MineCodex 与 13 套主题，支持 CodexPage 码分享 |
@@ -83,7 +84,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.0.2 发布说明](docs/releases/v4.0.2.md) · [完整更新记录](CHANGELOG.md)
+[4.0.3 发布说明](docs/releases/v4.0.3.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 

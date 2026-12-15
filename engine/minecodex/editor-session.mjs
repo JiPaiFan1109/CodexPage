@@ -8,7 +8,7 @@ const knownCodes = new Set(['invalid', 'too-large', 'validation-failed', 'io-fai
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function createEditorSession({ store, workId, library, importAsset, resolveAssets = () => ({}), getAppearance, now = Date.now,
-  getCatalog = async () => ({}), getPreset = null, applyWork = null }) {
+  getCatalog = async () => ({}), getPreset = null, importCompanion = null, applyWork = null }) {
   let pending = Promise.resolve();
   let opened = false;
   let closed = false;
@@ -26,12 +26,12 @@ export function createEditorSession({ store, workId, library, importAsset, resol
       if (type === 'editor.ready') {
         if (opened) return fail(id, 'conflict', '编辑器已就绪。');
         const { work, revision } = await store.load(activeWorkId);
-        const { themes = [], openingTimings = {}, downloads = [] } = await Promise.resolve().then(getCatalog).catch(() => ({}));
-        const assetUrls = await resolveAssets([...(work.assets ?? []), ...themes.flatMap(theme => theme.work.assets)].map(({ id }) => id));
+        const { themes = [], openingTimings = {}, downloads = [], companions = [] } = await Promise.resolve().then(getCatalog).catch(() => ({}));
+        const assetUrls = await resolveAssets([...(work.assets ?? []), ...themes.flatMap(theme => theme.work.assets), ...companions.map(row => row.asset)].map(({ id }) => id));
         const needsThumbnail = await store.needsThumbnail?.(activeWorkId);
         opened = true;
         return success(id, { workId: activeWorkId, work, revision, assetUrls, themes, openingTimings,
-          ...(needsThumbnail && { needsThumbnail: true }), ...(downloads.length && { downloads }),
+          ...(companions.length && { companions }), ...(needsThumbnail && { needsThumbnail: true }), ...(downloads.length && { downloads }),
           ...getAppearance(), limits: { messageBytes: MAX_MESSAGE, assets: MAX_ASSETS } });
       }
       if (!opened && !(type === 'editor.close' && payload.discard === true)) return fail(id, 'invalid', '编辑器尚未就绪。');
@@ -72,6 +72,17 @@ export function createEditorSession({ store, workId, library, importAsset, resol
         case 'asset.import':
           if (!Array.isArray(payload.kinds) || !payload.kinds.length ||
               payload.kinds.some(kind => kind !== 'image' && kind !== 'video')) return invalid(id);
+          if (payload.purpose !== undefined) {
+            if (payload.purpose !== 'companion' || typeof importCompanion !== 'function' ||
+                payload.kinds.length !== 1 || payload.kinds[0] !== 'image') return invalid(id);
+            const result = await importCompanion(selectedFile);
+            if (!result.report.ok) {
+              const reply = fail(id, 'validation-failed', '精灵图检查未通过。');
+              reply.error.report = result.report;
+              return reply;
+            }
+            return success(id, result);
+          }
           return success(id, { asset: await importAsset(payload.kinds, selectedFile) });
         case 'work.thumbnail': {
           if (payload.workId !== activeWorkId || !Number.isSafeInteger(payload.revision) ||

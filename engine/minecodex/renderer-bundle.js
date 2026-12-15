@@ -2833,19 +2833,1923 @@ var MineCodexRenderer = (() => {
     } };
   }
 
+  // prototypes/minecodex-host/buddy-art.js
+  (function(root) {
+    "use strict";
+    const models = [
+      {
+        key: "shinobu",
+        size: [366, 440],
+        anchor: ".420,.580,.070,.060;.690,.580,.065,.060",
+        skin: "#fff8e9",
+        seam: "M0 336L99 333L120 328L134 321L115 299C156 325 238 323 288 282L306 326H366",
+        join: "M111 304L117 290L162 292L245 290L289 267L300 312L277 316L220 320L158 320L132 325Z",
+        neck: [201, 309, 47, "#373242"],
+        feet: [140, 189, 236, 394],
+        eyes: [[154, 255, 26, 27], [252, 251, 23, 27]],
+        mask: "M106 245L113 241L155 217L185 217L186 255Q183 300 134 282L123 261L110 256Z M225 220L253 210L274 218L284 233L295 235L293 243L281 257L274 278Q234 292 225 267Z",
+        iris: ["#282242", "#67528f", "#c6a4df"],
+        ink: "#271c35",
+        lash: 2,
+        mouth: [208, 291, 13, 12],
+        blush: [[145, 283], [263, 280]],
+        tempo: 1.03,
+        motif: "wings",
+        jaw: "M115 299C156 325 238 323 288 282"
+      },
+      {
+        key: "rengoku",
+        size: [436, 440],
+        anchor: ".415,.540,.060,.055;.670,.540,.055,.055",
+        skin: "#f7eee2",
+        seam: "M0 373L90 370L104 340L120 317L148 317L139 303L163 297L142 278C186 312 282 315 326 276L304 295L334 316L348 330L361 368L436 382",
+        join: "M104 336L127 280L153 260L300 257L323 280L340 315L306 304L263 311L188 309L130 322Z",
+        neck: [239, 300, 77, "#462e2b"],
+        feet: [150, 227, 300, 401],
+        eyes: [[185, 237, 26, 29], [294, 234, 25, 29]],
+        mask: "M125 196L192 195L217 209Q227 282 173 268L157 259L164 256L142 229L128 219Z M258 207L323 192L349 200L344 214L331 231Q323 273 291 266L263 256Z",
+        brows: "M131 191L158 150Q199 156 218 203L208 206L163 199Z M259 201L308 150L342 165L343 193L282 204Z",
+        iris: ["#673126", "#c14f29", "#ffe191"],
+        ink: "#211216",
+        rings: true,
+        mouth: [245, 285, 17, 14],
+        dot: true,
+        blush: [[176, 271], [307, 268]],
+        tempo: 1.14,
+        motif: "embers",
+        jaw: "M142 278C186 312 282 315 326 276"
+      },
+      {
+        key: "giyu",
+        size: [440, 437],
+        anchor: ".400,.550,.065,.052;.660,.550,.065,.052",
+        skin: "#fbf6eb",
+        seam: "M0 388L108 371L129 352L163 323L182 301L149 288C192 322 278 318 332 283L265 307L305 332L368 370H440",
+        join: "M123 353Q123 309 168 287L292 283L303 315L296 328L260 318L183 319L150 341Q138 350 123 353Z",
+        neck: [222, 306, 73, "#27303c"],
+        feet: [157, 224, 295, 397],
+        eyes: [[177, 243, 29, 29], [290, 243, 28, 29]],
+        mask: "M132 219L151 204L189 209L209 211L221 241L206 275L160 276L149 262L144 252Z M258 223L277 215L311 209L328 215L340 222L329 252L309 277L267 277Z",
+        iris: ["#172044", "#334f92", "#84aeef"],
+        ink: "#171621",
+        calm: true,
+        mouth: [236, 285, 14, 13],
+        dot: true,
+        blush: [[175, 276], [299, 276]],
+        tempo: 0.86,
+        motif: "water",
+        jaw: "M150 288C192 322 278 318 332 283"
+      },
+      {
+        key: "mitsuri",
+        size: [411, 440],
+        anchor: ".485,.452,.066,.060;.735,.452,.064,.060",
+        skin: "#fff7e9",
+        seam: "M0 379L65 377L84 366L116 341L128 339Q151 311 198 274L149 250C194 284 275 292 335 243L354 240L359 258L349 276L340 281L343 340L360 365L366 386H411",
+        join: "M122 341Q121 302 185 251L210 249L327 221Q367 210 363 250L359 296L350 332L330 317L313 277L193 287L146 328Q130 341 122 341Z",
+        neck: [250, 274, 68, "#50302f"],
+        feet: [175, 240, 297, 378],
+        eyes: [[198, 205, 24, 26], [295, 204, 21, 25]],
+        mask: "M157 187L163 173L176 174L181 158L219 153L222 175L233 184L224 229L179 237L163 216Z M271 181L283 154L308 153L319 163L320 175L329 181L331 196L321 225L282 235L270 214Z",
+        iris: ["#577333", "#a0bf72", "#f2fbc2"],
+        ink: "#281820",
+        lash: 2,
+        mouth: [251, 248, 16, 18],
+        grin: "M231 237L273 238L269 256Q255 278 236 270Q228 256 231 237Z",
+        blush: [[188, 233], [310, 229]],
+        tempo: 1.08,
+        motif: "hearts",
+        jaw: "M151 250C194 284 275 292 335 243"
+      },
+      {
+        key: "muichiro",
+        size: [403, 440],
+        anchor: ".430,.485,.070,.060;.695,.485,.060,.060",
+        skin: "#fff9eb",
+        seam: "M0 404L104 390L112 378L106 360Q103 346 122 347L143 338L151 344Q166 318 156 306L177 295L148 279Q226 323 315 269L278 290L300 311L306 349L300 382L403 402",
+        join: "M104 367L103 322L143 284L294 258L310 299L314 326L281 315L184 311L164 346L134 361Z",
+        neck: [222, 296, 70, "#342c32"],
+        feet: [151, 216, 278, 392],
+        eyes: [[174, 223, 28, 28], [281, 224, 25, 28]],
+        mask: "M126 203L136 202L152 183L183 180L204 187L210 207L198 248L171 256L142 243L132 223L127 224Z M252 195L268 187L288 183L303 191L326 211L317 228L301 251L272 256L252 236Z",
+        iris: ["#284553", "#68a5b7", "#baf3ea"],
+        ink: "#2a1a19",
+        mouth: [236, 273, 13, 11],
+        dot: true,
+        blush: [[164, 255], [291, 255]],
+        tempo: 0.78,
+        motif: "mist",
+        jaw: "M149 279Q226 323 315 269"
+      },
+      {
+        key: "obanai",
+        size: [395, 440],
+        anchor: ".400,.522,.068,.062;.670,.522,.064,.062",
+        skin: "#fffdf2",
+        seam: "M0 354L119 349L135 339L131 322L129 305L137 297L118 287Q206 345 298 286L279 298L284 320L272 340L305 355H395",
+        join: "M116 340L124 285L290 276L297 342L275 356L139 356Z",
+        neck: [213, 313, 88, "#f9f7f5"],
+        feet: [148, 206, 270, 398],
+        eyes: [[161, 240, 23, 22], [263, 240, 23, 22]],
+        mask: "M123 207L156 198L181 202L190 214L191 258L141 269L128 243Z M242 210L269 200L296 204L298 243L282 268L245 261L235 240Z",
+        iris: ["#08433e", "#109c95", "#76eee2"],
+        other: ["#99532a", "#e8a839", "#fff09e"],
+        ink: "#1b1920",
+        calm: true,
+        blush: [[151, 256], [274, 256]],
+        tempo: 0.93,
+        motif: "orbit",
+        jaw: "M133 295Q206 334 285 294"
+      },
+      {
+        key: "tengen",
+        size: [323, 440],
+        anchor: ".330,.460,.068,.049;.650,.460,.070,.049",
+        skin: "#ffeedd",
+        seam: "M0 248H51L62 245C102 283 218 280 253 243L268 249H323",
+        join: "M113 267Q158 234 202 267C201 281 114 281 113 267Z",
+        neck: [158, 266, 85, "#202434"],
+        feet: [88, 160, 230, 390],
+        eyes: [[111, 208, 22, 21], [207, 208, 22, 21]],
+        mask: "M69 182L89 176L111 179L123 190L137 203L130 230L97 233L78 216Z M179 204L190 187L210 180L239 177L242 189L227 217L214 229L188 227Z",
+        iris: ["#592542", "#9d366c", "#ff95b5"],
+        ink: "#321425",
+        collar: "#272735",
+        mouth: [158, 246, 14, 12],
+        grin: "M140 237L176 236Q173 267 151 260Q141 254 140 237Z",
+        blush: [[96, 229], [218, 228]],
+        tempo: 1.12,
+        motif: "gems",
+        jaw: "M66 245C102 283 218 280 251 243"
+      },
+      {
+        key: "sanemi",
+        size: [382, 440],
+        anchor: ".300,.520,.072,.062;.580,.520,.078,.062",
+        skin: "#f8eee3",
+        seam: "M0 308L98 298L118 293Q187 321 244 284L261 303L275 309H382",
+        join: "M128 306L140 276L236 266L255 284L253 301L232 301L210 306L174 312L135 309Z",
+        neck: [195, 294, 45, "#bd8372"],
+        feet: [122, 188, 249, 399],
+        eyes: [[127, 238, 22, 22], [220, 238, 23, 22]],
+        mask: "M87 215L108 211L133 213L152 228L148 245L135 265L105 260L94 250Z M185 228L200 214L244 207L263 213L256 235L241 261L205 267L184 247Z",
+        iris: ["#392f48", "#786594", "#ccb5ec"],
+        ink: "#201822",
+        stern: true,
+        fineBrows: "M95 194Q120 192 149 211L146 220Q121 203 95 199Z M188 214Q219 194 251 190L253 196Q225 201 190 220Z",
+        mouth: [167, 285, 12, 9],
+        dot: true,
+        blush: [[130, 256], [225, 258]],
+        tempo: 1.02,
+        motif: "gust",
+        jaw: "M118 293Q187 321 244 284"
+      },
+      {
+        key: "gyomei",
+        size: [330, 440],
+        anchor: ".305,.465,.075,.042;.640,.465,.080,.042",
+        skin: "#ffe5d1",
+        seam: "M0 262L62 258L76 242C98 276 234 282 258 244L265 257L330 264",
+        join: "M69 255Q76 219 168 222Q246 222 263 254C216 278 122 283 69 255Z",
+        neck: [165, 267, 88, "#74383c"],
+        feet: [91, 165, 238, 396],
+        eyes: [[111, 209, 29, 18], [217, 209, 29, 18]],
+        mask: "M72 190L108 181L155 203L153 239L131 230L120 254L107 257L101 230L85 217Z M180 215L207 186L253 180L262 193L249 216L229 231L225 257L211 257L206 232L182 225Z",
+        brows: "M70 170L84 151L108 150L159 155L160 193L104 186L81 181Z M171 155L219 149L249 151L264 177L220 185L174 193Z",
+        ink: "#291d1a",
+        collar: "#542830",
+        stern: true,
+        mouth: [166, 246, 13, 11],
+        dot: true,
+        blush: [[108, 229], [223, 229]],
+        tempo: 0.79,
+        motif: "stone",
+        jaw: "M76 242C98 276 234 282 258 244"
+      }
+    ];
+    const sleeves = {
+      shinobu: [{
+        box: [213, 287, 312, 416],
+        joint: [225, 322],
+        grip: [280, 310],
+        side: 1,
+        arc: 0.158,
+        mask: "M215 314L247 306L267 291L298 288L310 323L305 376L282 414L239 412L230 396L229 359Z",
+        back: "M209 315L225 314Q237 367 234 394L220 401L207 373Z"
+      }],
+      rengoku: [{
+        box: [94, 283, 204, 397],
+        joint: [190, 307],
+        grip: [131, 362],
+        side: -1,
+        arc: 0.125,
+        mask: "M171 291L196 295Q189 340 163 395Q136 390 124 380L102 377L94 362L106 332L119 317L149 321L149 307Z",
+        back: "M125 323L178 295L203 295L178 387L153 397L101 378L100 357Z",
+        lining: "#87423c"
+      }, {
+        box: [272, 289, 353, 395],
+        joint: [282, 309],
+        grip: [330, 361],
+        side: 1,
+        arc: -0.14,
+        mask: "M272 297L304 295L320 305L349 329L353 359L341 371L316 380L302 394L287 356Z",
+        back: "M266 296L309 298L347 343L337 372L295 398L284 372Z",
+        lining: "#87423c"
+      }],
+      giyu: [{
+        box: [106, 299, 201, 413],
+        joint: [192, 322],
+        grip: [133, 376],
+        side: -1,
+        arc: 0.114,
+        mask: "M189 303L199 309L194 406L131 412L112 391L108 355L145 320L176 305Z",
+        back: "M155 329L202 302L207 387L200 404L155 402L151 378Z"
+      }, {
+        box: [248, 302, 339, 413],
+        joint: [259, 324],
+        grip: [309, 373],
+        side: 1,
+        arc: -0.12,
+        mask: "M250 310L268 303L309 319L336 354L324 390L298 412L265 405Z",
+        back: "M245 309L281 316Q291 364 291 403L258 404Z"
+      }],
+      mitsuri: [{
+        box: [268, 249, 355, 354],
+        joint: [279, 283],
+        grip: [326, 310],
+        side: 1,
+        arc: -0.095,
+        mask: "M270 278L316 257L332 252L353 266L353 349L311 352L294 339L288 300Z",
+        back: "M266 282L311 263L338 306L316 341L294 353L276 333Z"
+      }],
+      muichiro: [{
+        box: [237, 287, 310, 387],
+        joint: [246, 341],
+        grip: [271, 311],
+        side: 1,
+        arc: 0.195,
+        mask: "M239 302L258 291L278 293L293 303L306 330L305 378L293 384L272 375L255 357Z",
+        back: "M235 298L295 303L312 345L309 375Q297 389 277 382L241 360Z",
+        lining: "#26393f"
+      }],
+      obanai: [{
+        box: [91, 325, 166, 401],
+        joint: [156, 326],
+        grip: [119, 373],
+        side: -1,
+        arc: 0.2,
+        mask: "M137 327L163 334L150 399L108 397L92 379L101 340Z",
+        back: "M136 326L169 332L156 389Q138 392 128 384Z"
+      }, {
+        box: [240, 326, 316, 401],
+        joint: [250, 329],
+        grip: [287, 374],
+        side: 1,
+        arc: -0.2,
+        mask: "M242 337L271 327L307 338L315 374L297 396L258 399Z",
+        back: "M236 334L271 327L282 384Q271 393 251 391Z"
+      }],
+      tengen: [{
+        box: [42, 270, 132, 370],
+        joint: [118, 283],
+        grip: [69, 345],
+        side: -1,
+        arc: 0.135,
+        mask: "M118 271L130 271L106 345L87 369L54 360L44 335L50 316L73 299L87 281Z",
+        back: "M81 295L128 275L114 350L80 377L75 374L65 338Z",
+        lining: "#e4dfe5"
+      }, {
+        box: [187, 269, 274, 372],
+        joint: [195, 283],
+        grip: [245, 344],
+        side: 1,
+        arc: -0.135,
+        mask: "M187 271L202 271L229 279L253 299L271 334L251 362L231 371L205 347Z",
+        back: "M189 275L236 289L248 345L244 372L205 348Z",
+        lining: "#e4dfe5"
+      }],
+      sanemi: [{
+        box: [91, 296, 164, 380],
+        joint: [149, 337],
+        grip: [119, 325],
+        side: -1,
+        arc: -0.19,
+        mask: "M99 314L109 301L134 297L162 301L141 360L126 374L98 376L93 348Z",
+        back: "M114 311L162 306L146 363L122 384L109 380Z"
+      }],
+      gyomei: [{
+        box: [111, 271, 222, 345],
+        joint: [166, 304],
+        grip: [166, 311],
+        side: 0,
+        arc: 0,
+        mask: "M115 294L138 286L151 273L180 273L190 285L222 296L220 330L204 344L178 336L154 336L124 344L112 329Z",
+        back: "M109 290L155 268L187 268L225 289L221 346L112 346Z"
+      }]
+    };
+    const mix = (a, b, t) => a + (b - a) * t;
+    const PI = Math.PI;
+    function disc(x, u, v, rx, ry, fill) {
+      x.fillStyle = fill;
+      x.beginPath();
+      x.ellipse(u, v, rx, ry, 0, 0, 2 * PI);
+      x.fill();
+    }
+    function gradient(x, top, bottom, colors) {
+      const g = x.createLinearGradient(0, top, 0, bottom);
+      colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c));
+      return g;
+    }
+    function cut(doc, left, top, right, bottom, draw2) {
+      const canvas = doc.createElement("canvas");
+      canvas.width = right - left;
+      canvas.height = bottom - top;
+      const x = canvas.getContext("2d", { willReadFrequently: true });
+      x.translate(-left, -top);
+      draw2(x);
+      const data = x.getImageData(0, 0, canvas.width, canvas.height).data;
+      const alpha = new Uint8Array(data.length / 4);
+      for (let k = 0; k < alpha.length; k++) alpha[k] = data[k * 4 + 3];
+      return { canvas, left, top, alpha };
+    }
+    function beadStrand(doc, u) {
+      return cut(doc, u - 15, 240, u + 15, 294, (x) => {
+        for (const v of [257, 279]) {
+          disc(x, u, v, 13, 13.6, "#0e0d10");
+          disc(x, u, v, 9.4, 9.6, "#cde2ed");
+          x.beginPath();
+          x.ellipse(u - 3, v - 4, 6.2, 3.8, -0.83, 0, 2 * PI);
+          x.fillStyle = "#fffffff2";
+          x.fill();
+        }
+      });
+    }
+    function lineBehindBeads(x) {
+      x.globalCompositeOperation = "destination-out";
+      for (const u of [63, 251]) {
+        for (const v of [257, 279]) disc(x, u, v, 14.3, 14.6, "#000");
+      }
+      x.globalCompositeOperation = "destination-over";
+      for (const [path, fill, outline] of [
+        ["M27 274L48 251L85 288L59 308Z M230 288L266 252L286 275L254 315Z", "#953948", true],
+        ["M45 253L128 255L80 295Z M270 253L190 255L235 295Z", "#f8f7f7", false]
+      ]) {
+        const patch = new Path2D(path);
+        x.fillStyle = fill;
+        x.fill(patch);
+        x.strokeStyle = "#14131b";
+        x.lineWidth = 6;
+        x.lineJoin = "round";
+        if (outline) x.stroke(patch);
+      }
+    }
+    function identify(width, height, eyes) {
+      if (typeof eyes !== "string") return null;
+      const points = eyes.split(";").slice(0, 2).map((pair) => pair.split(",").map(Number));
+      if (points.length !== 2 || points.some((p) => p.length !== 4 || p.some((v) => !(v > 0 && v < 1)))) return null;
+      const anchor = points.map((p) => p.map((v) => v.toFixed(3).slice(1)).join(",")).join(";");
+      return models.find((m) => m.size[0] === width && m.size[1] === height && m.anchor === anchor);
+    }
+    function prepare(src, model) {
+      if (!model) return null;
+      const [w, h] = model.size;
+      const [nx, ny, width, color2] = model.neck;
+      const [a, b, c, y] = model.feet;
+      const seam = new Path2D(model.seam + "V0H0Z");
+      function piece(left, top, right, bottom, decorate) {
+        return cut(src.ownerDocument, left, top, right, bottom, (x) => {
+          x.drawImage(src, 0, 0);
+          decorate?.(x);
+        });
+      }
+      const head = piece(0, 0, w, h, (x) => {
+        x.globalCompositeOperation = "destination-in";
+        x.fill(seam);
+        x.globalCompositeOperation = "source-atop";
+        x.fillStyle = model.skin;
+        x.shadowBlur = 4;
+        x.shadowColor = model.skin;
+        x.fill(new Path2D(model.mask));
+        if (model.brows) x.fill(new Path2D(model.brows));
+        if (model.grin) x.fill(new Path2D(model.grin));
+        if (model.fineBrows) x.fill(new Path2D(model.fineBrows));
+        x.shadowBlur = 0;
+        for (const [cx, cy] of model.blush) {
+          const tint = x.createRadialGradient(cx, cy, 4, cx, cy, 33);
+          tint.addColorStop(0, "#ffab9460");
+          tint.addColorStop(1, "#ffb69d00");
+          disc(x, cx, cy, 33, 33, tint);
+        }
+        x.strokeStyle = model.key === "rengoku" ? "#6e4234" : "#19161d";
+        x.lineCap = "round";
+        x.lineWidth = 9;
+        x.stroke(new Path2D(model.jaw));
+        if (model.mouth && !model.grin) {
+          const [x0, y0, r] = model.mouth;
+          disc(x, x0, y0, r + 2, 7, model.skin);
+        }
+      });
+      const beads = model.key === "tengen" ? [63, 251].map((u) => beadStrand(src.ownerDocument, u)) : [];
+      const arms = [];
+      const body = piece(0, ny - 44, w, h, (x) => {
+        x.globalCompositeOperation = "destination-out";
+        x.fill(seam);
+        x.lineCap = "round";
+        x.lineWidth = beads.length ? 12 : 6;
+        x.stroke(new Path2D(model.jaw));
+        x.clearRect(a, y + 5, c - a, h - y);
+        if (beads.length) lineBehindBeads(x);
+        x.globalCompositeOperation = "destination-over";
+        const bridge = new Path2D(model.join);
+        x.fillStyle = model.collar || model.ink;
+        x.fill(bridge);
+        disc(x, nx, ny + 2, width * 0.5, 18, color2);
+        x.lineWidth = 5;
+        x.strokeStyle = "#201b24";
+        x.stroke();
+        for (const spec of sleeves[model.key] || []) {
+          const path = new Path2D(spec.mask);
+          const part = cut(src.ownerDocument, ...spec.box, (ctx) => {
+            ctx.clip(path);
+            ctx.drawImage(x.canvas, 0, ny - 44);
+          });
+          arms.push({ spec, part });
+          x.globalCompositeOperation = "destination-out";
+          x.fill(path);
+          x.globalCompositeOperation = "destination-over";
+          const lining = new Path2D(spec.back);
+          x.fillStyle = spec.lining || "#2d2935";
+          x.fill(lining);
+          x.strokeStyle = "#19151e";
+          x.lineWidth = 5;
+          x.lineJoin = "round";
+          x.stroke(lining);
+        }
+        x.fillStyle = model.collar || model.ink;
+        x.fill(bridge);
+      });
+      const feet = [piece(a, y - 1, b, h), piece(b, y - 1, c, h)];
+      return { model, head, body, feet, arms, beads, parts: [head, body, ...feet, ...beads, ...arms.map((a2) => a2.part)] };
+    }
+    function eye(x, m, index, f) {
+      const [cx, cy, rx, ry] = m.eyes[index];
+      const side = index ? 1 : -1;
+      const smile = f.smile, sleep = f.sleep;
+      const lift = m.stern && f.wink < 0.01 ? Math.min(1, Math.max(0, (smile - 0.4) / 0.32)) : 0;
+      const close = Math.max(f.shut, index === f.winkSide ? f.wink : 0, lift * lift * (3 - 2 * lift));
+      const open = 1 - close;
+      const color2 = m.ink || "#231d27";
+      x.save();
+      x.translate(cx, cy);
+      x.scale(side * rx, ry);
+      const inner = mix((m.stern ? -0.24 : -0.68) + f.concern * 0.18, 0.28, close);
+      const outer = mix(-0.8 - f.surprise * 0.13, 0.21, close);
+      const high = mix((m.calm ? -1.02 : -1.36) - f.surprise * 0.15, 0.68 - Math.max(smile, index === f.winkSide ? f.wink : 0) * (m.stern ? 1.61 : 1.35) + sleep * 0.07, close);
+      const w = mix(1.15, 0.99, close);
+      const dx = mix(w, w / 3, close);
+      const bottomIn = mix(1.56, (inner + 2 * high) / 3, close);
+      const bottomOut = mix(1.56, (outer + 2 * high) / 3, close);
+      const lid = () => {
+        x.beginPath();
+        x.moveTo(-w, inner);
+        x.quadraticCurveTo(0, high, w, outer);
+      };
+      if (open > 0.01) {
+        x.save();
+        lid();
+        x.bezierCurveTo(dx, bottomOut, -dx, bottomIn, -w, inner);
+        x.clip();
+        x.fillStyle = "#fffdfa";
+        x.fillRect(-1.5, -1.7, 3, 3.2);
+        if (m.iris) {
+          const ink = index && m.other || m.iris;
+          const ix = side * f.lookX * 0.18, iy = f.lookY * 0.105;
+          x.save();
+          x.translate(ix, iy);
+          if (m.rings) {
+            disc(x, 0, 0, 1, 1, ink[0]);
+            disc(x, 0, 0, 0.8, 0.78, ink[2]);
+            disc(x, 0, 0, 0.55, 0.54, ink[1]);
+            disc(x, 0, 0, 0.33, 0.32, ink[2]);
+            disc(x, 0, 0, 0.22, 0.22, ink[1]);
+          } else {
+            disc(x, 0, 0, 1, 1, ink[0]);
+            disc(x, 0, 0.025, 0.93, 0.92, gradient(x, -0.7, 1, ink));
+            disc(x, 0, -0.17, 0.65, 0.7, ink[0] + "9c");
+            disc(x, 0, 0.53, 0.65, 0.31, ink[2] + "bb");
+          }
+          disc(x, -0.21 * side, -0.35, m.rings ? 0.16 : 0.34, m.rings ? 0.18 : 0.36, "#fffefd");
+          disc(x, 0.46 * side, 0.38, 0.115, 0.12, "#fffdf1d9");
+          x.restore();
+        } else {
+          x.fillStyle = gradient(x, -1, 0.6, ["#b7b3c3", "#fffdf7"]);
+          x.fillRect(-1.5, -1.5, 3, 3);
+        }
+        x.restore();
+      }
+      const weight = mix(0.36, 0.25, close);
+      lid();
+      x.lineTo(w + (m.lash ? 0.38 : 0.16), outer - 0.19);
+      x.quadraticCurveTo(w + 0.12, outer + 0.13, w - 0.06, outer + weight * 0.53);
+      x.quadraticCurveTo(0.02, high + weight * 1.54, -w + 0.09, inner + weight * 0.52);
+      x.quadraticCurveTo(-w - 0.08, inner + weight * 0.32, -w, inner);
+      x.fillStyle = color2;
+      x.fill();
+      if (m.lash) {
+        const y = 0.04 * inner + 0.32 * high + 0.64 * outer;
+        x.beginPath();
+        x.moveTo(w * 0.44, y + 0.07);
+        x.quadraticCurveTo(w * 0.7, y, w * 0.9, y - 0.28);
+        x.quadraticCurveTo(w * 0.88, y + 0.02, w * 0.75, y + 0.17);
+        x.fill();
+      }
+      x.restore();
+    }
+    function face(x, m, f) {
+      const happy = f.smile, surprise = f.surprise;
+      if (happy + f.wink + surprise > 0.01) {
+        for (const [cx, cy] of m.blush) {
+          x.save();
+          x.translate(cx, cy);
+          x.scale(1, 0.54);
+          x.globalAlpha = Math.min(0.6, happy * 0.52 + f.wink * 0.24 + surprise * 0.2);
+          const g = x.createRadialGradient(0, 0, 0, 0, 0, 31);
+          g.addColorStop(0, "#fa7374");
+          g.addColorStop(1, "#ff887700");
+          disc(x, 0, 0, 31, 31, g);
+          x.restore();
+        }
+      }
+      if (m.fineBrows) {
+        const soften = Math.max(f.smile, f.sleep) + f.concern * 0.5;
+        x.fillStyle = m.ink;
+        for (const side of [-1, 1]) {
+          x.save();
+          x.translate(side < 0 ? 146 : 191, 215 - 7 * soften);
+          x.scale(side < 0 ? -1 : 1.15, 1);
+          x.rotate(0.19 * soften);
+          x.beginPath();
+          x.moveTo(0, 0);
+          x.quadraticCurveTo(20, -15, 51, -20);
+          x.quadraticCurveTo(24, -13, 3, 4);
+          x.quadraticCurveTo(-1, 5, 0, 0);
+          x.fill();
+          x.restore();
+        }
+      }
+      if (m.brows) {
+        for (const s of [-1, 1]) {
+          const strong = m.key === "rengoku";
+          x.save();
+          x.translate(...strong ? [243, 182] : [166, 167]);
+          x.scale(s, 1);
+          x.translate(20, 12 - 7 * (happy + surprise));
+          x.rotate((strong ? -0.1 : 0) + 0.22 * happy + 0.32 * f.concern);
+          x.beginPath();
+          x.moveTo(0, 0);
+          x.quadraticCurveTo(27, -26, 48, -27);
+          if (strong) {
+            x.lineTo(60, -36);
+            x.lineTo(59, -24);
+            x.quadraticCurveTo(72, -21, 76, -14);
+            x.quadraticCurveTo(48, -20, 0, 6);
+          } else {
+            x.quadraticCurveTo(68, -24, 74, -7);
+            x.lineTo(49, -14);
+            x.lineTo(14, 6);
+            x.quadraticCurveTo(6, 9, 0, 0);
+          }
+          x.fillStyle = m.ink;
+          x.fill();
+          x.restore();
+        }
+      }
+      eye(x, m, 0, f);
+      eye(x, m, 1, f);
+      if (m.key === "gyomei") {
+        x.save();
+        x.globalAlpha = (1 - Math.max(happy, f.shut, f.wink)) * 0.9;
+        for (const cx of [114, 218]) {
+          x.save();
+          x.translate(cx, 224 + f.concern * 2);
+          x.scale(1, 0.88 + f.concern * 0.22);
+          x.beginPath();
+          x.moveTo(-9, 0);
+          x.bezierCurveTo(-10, 7, -2, 7, -5, 17);
+          x.bezierCurveTo(-14, 38, 14, 38, 5, 17);
+          x.bezierCurveTo(0, 7, 10, 8, 9, 0);
+          x.fillStyle = gradient(x, 0, 30, ["#fdfefb", "#c8e1f5", "#faffff"]);
+          x.fill();
+          x.lineWidth = 1.65;
+          x.strokeStyle = "#8ba4b783";
+          x.stroke();
+          disc(x, -2, 21, 2, 4, "#fff");
+          x.restore();
+        }
+        x.restore();
+      }
+      if (!m.mouth) return;
+      const [u, v, w, h] = m.mouth;
+      const smile = Math.max(0, happy - 0.38 * f.concern);
+      const surpriseWeight = surprise * (1 - smile);
+      const base = m.grin ? 0.56 * (1 - f.sleep) * (1 - f.concern) : 0;
+      const amount = mix(base + (1 - base) * smile, 0.94, surpriseWeight);
+      const resting = m.dot ? 1.25 : 0.78 * w;
+      const width = mix(mix(resting, 1.09 * w, Math.sqrt(amount)), w * 0.42, surpriseWeight);
+      const opening = h * amount;
+      const curve = mix(m.dot ? 0 : 6, 2, amount) - f.concern * 7 - surpriseWeight * h;
+      const lift = smile * 4 + 2 * surpriseWeight;
+      x.save();
+      x.translate(u, v - lift);
+      x.lineWidth = m.dot ? mix(4.5, 3.3, amount) : 3.3;
+      x.strokeStyle = "#773e3b";
+      x.lineJoin = x.lineCap = "round";
+      x.beginPath();
+      x.moveTo(-width, 0);
+      x.quadraticCurveTo(0, curve, width, 0);
+      if (opening > 0.1) {
+        const height = curve * 0.67 + opening * 1.4;
+        x.bezierCurveTo(width * 0.85, height, -width * 0.84, height, -width, 0);
+        x.closePath();
+        x.fillStyle = "#8d3a46";
+        x.fill();
+        x.stroke();
+        x.save();
+        x.clip();
+        disc(x, 0, opening * 1.08 + curve * 0.53, width * 0.79, opening * 0.58, "#ff9a8e");
+        if (m.grin) disc(x, 0, curve * 0.3, width * 0.93, opening * 0.31, "#fffaf2");
+        x.restore();
+      } else x.stroke();
+      x.restore();
+    }
+    function dango(doc, o) {
+      if (o.builtin !== "slime" || o.pixel || o.cols !== 8 || o.rows !== 9 || o.frames !== 6 || o.rowIdle !== 0 || o.rowThinking !== 7 || o.rowDone !== 3 || o.rowError !== 5) return null;
+      const model = { key: "slime", tempo: 1.1, motif: "petal", size: [360, 354] };
+      const rim = "#893c58";
+      function shape(x, path, fill, stroke = rim, width = 6) {
+        const p = new Path2D(path);
+        x.fillStyle = fill;
+        x.fill(p);
+        if (stroke) {
+          x.lineWidth = width;
+          x.strokeStyle = stroke;
+          x.lineJoin = x.lineCap = "round";
+          x.stroke(p);
+        }
+      }
+      const head = cut(doc, 20, 70, 340, 338, (x) => {
+        const outline = "M180 78 C247 78 302 116 323 196 C346 283 313 328 181 329 C48 330 13 286 37 198 C58 118 112 78 180 78Z";
+        const tint = x.createRadialGradient(132, 111, 12, 174, 173, 170);
+        for (const [p, c] of [[0, "#fffdf6"], [0.34, "#ffe9ec"], [0.68, "#ffc4d8"], [0.9, "#fa91b0"], [1, "#e7749a"]]) tint.addColorStop(p, c);
+        shape(x, outline, tint);
+        shape(
+          x,
+          "M39 226Q164 149 321 228Q332 326 181 325Q24 327 39 226Z",
+          gradient(x, 256, 326, ["#ffceac00", "#ffc09c5e", "#fff5dbdb"]),
+          null
+        );
+        shape(x, "M53 190C62 141 121 83 179 87C126 92 75 138 53 190Z", "#fffdf3ba", null);
+        shape(x, "M84 155C72 151 91 120 113 119C135 118 101 160 84 155Z", "#fffef7e8", null);
+        disc(x, 73, 171, 7, 8, "#fffef8c0");
+        disc(x, 266, 144, 6, 5, "#ffffefc4");
+        for (const [u, v, r] of [[66, 259, 4], [83, 267, 3], [265, 265, 4], [277, 256, 3], [295, 250, 4]]) {
+          disc(x, u, v, r, r * 0.93, "#fff0e8a0");
+        }
+      });
+      const sprout = cut(doc, 92, 0, 287, 110, (x) => {
+        x.lineCap = "round";
+        for (const [c, w] of [["#46604b", 15], ["#a4d872", 7]]) {
+          x.beginPath();
+          x.moveTo(180, 84);
+          x.quadraticCurveTo(181, 58, 196, 36);
+          x.lineWidth = w;
+          x.strokeStyle = c;
+          x.stroke();
+        }
+        shape(
+          x,
+          "M185 61C155 78 123 68 99 26C140 12 179 20 185 61Z",
+          gradient(x, 20, 68, ["#edffa6", "#97d574", "#54bb82"]),
+          "#396153",
+          5.6
+        );
+        shape(x, "M181 61Q157 38 123 34Q149 40 172 64Z", "#539260", null);
+        shape(
+          x,
+          "M185 53Q197 -10 275 11Q264 67 185 53Z",
+          gradient(x, 8, 54, ["#dfffa2", "#94de86", "#53c39b"]),
+          "#396153",
+          5.6
+        );
+        shape(x, "M188 53Q208 28 251 22Q221 30 201 54Z", "#4b9b70", null);
+        disc(x, 233, 17, 9, 3.5, "#ffffd9d7");
+        disc(x, 139, 28, 6, 3, "#fffde9e0");
+        disc(x, 248, 40, 10, 10, "#4baa96");
+        disc(x, 248, 39, 8.2, 8.2, gradient(x, 32, 48, ["#6db9bb", "#b8fff4"]));
+        disc(x, 245, 35, 3.7, 3.7, "#fff");
+      });
+      const flower = cut(doc, 234, 72, 314, 154, (x) => {
+        x.translate(275, 112);
+        for (const stroke of [true, false]) {
+          for (let i = 0; i < 5; i++) {
+            x.rotate(2 * PI / 5);
+            disc(x, 0, -17, 13.6, 17, gradient(x, -34, -4, ["#fffef9", "#fff0cc"]));
+            if (stroke) {
+              x.lineWidth = 8;
+              x.strokeStyle = "#91524b";
+              x.stroke();
+            }
+          }
+        }
+        disc(x, 0, 0, 12, 12, "#f39a33");
+        disc(x, 0, -2, 10, 9, "#ffda5e");
+        disc(x, -3, -5, 4, 3, "#fff6ba");
+      });
+      const paw = cut(doc, 2, 205, 80, 283, (x) => {
+        shape(
+          x,
+          "M70 218C44 208 8 226 11 253C14 280 49 271 68 249",
+          gradient(x, 216, 271, ["#fff5ec", "#ffcbd8", "#f08bad"])
+        );
+        shape(x, "M70 220Q47 212 35 222L61 251Q73 248 73 245Z", "#ffd0d566", null);
+        disc(x, 27, 237, 5, 4, "#fffef7c7");
+      });
+      const foot = cut(doc, 52, 282, 156, 355, (x) => {
+        shape(
+          x,
+          "M142 311C145 343 85 365 63 336C46 310 90 277 125 294Z",
+          gradient(x, 298, 349, ["#ca6289", "#ff9dae", "#ffd6d6"])
+        );
+        disc(x, 83, 335, 8, 4, "#ffe6d8a6");
+      });
+      return { model, head, sprout, flower, paw, foot, parts: [head, sprout, flower, paw, foot] };
+    }
+    function dumplingEyes(x, side, f) {
+      const wink = (f.winkSide ? 1 : -1) === side ? f.wink : 0;
+      const shut = Math.max(f.shut, wink), open = 1 - shut;
+      const joy = Math.max(f.smile, wink);
+      const iris = "#4a2338";
+      x.save();
+      x.translate(side * 61 + f.lookX * 5, f.lookY * 3.2);
+      x.save();
+      x.translate(side * 25, 29 - joy * 3);
+      x.scale(1, 0.62);
+      const g = x.createRadialGradient(0, 0, 0, 0, 0, 35);
+      g.addColorStop(0, "#fa4f70");
+      g.addColorStop(0.55, "#fb6887");
+      g.addColorStop(1, "#ff688200");
+      x.globalAlpha = 0.42 + joy * 0.41;
+      disc(x, 0, 0, 35, 35, g);
+      x.lineWidth = 3.8;
+      x.strokeStyle = "#dc506a";
+      x.lineCap = "round";
+      for (let i = -1; i <= 1; i++) {
+        x.beginPath();
+        x.moveTo(i * 10 + 2, -7);
+        x.lineTo(i * 10 - 3, 5);
+        x.stroke();
+      }
+      x.restore();
+      const y = shut * (3 + f.sleep * 3);
+      const arch = shut * (13 - joy * 33);
+      const r = 18 + 2 * f.surprise;
+      const h = (24 + 3 * f.surprise - 4 * f.concern) * open;
+      x.lineWidth = 6 + 1.2 * shut;
+      x.lineCap = x.lineJoin = "round";
+      x.strokeStyle = iris;
+      x.fillStyle = iris;
+      const span = r * (1 - 0.63 * shut);
+      x.beginPath();
+      x.moveTo(-r, y);
+      x.bezierCurveTo(-span, y + arch - h * 1.3, span, y + arch - h * 1.3, r, y);
+      x.bezierCurveTo(span, y + arch + h * 1.3, -span, y + arch + h * 1.3, -r, y);
+      x.stroke();
+      x.fill();
+      x.clip();
+      if (open > 0.08) {
+        x.translate(f.lookX * 6 + side * -0.78, y + f.lookY * 4);
+        x.scale(1, open);
+        disc(x, 0, 3, 16, 20, gradient(x, -10, 24, ["#341d36", "#793952", "#f78780"]));
+        disc(x, 0, -1, 10.4, 12, "#3b2136");
+        disc(x, -6, -9, 7.2, 7.6, "#fffdf5");
+        disc(x, 8, 7, 3.6, 3.7, "#fff1de");
+        disc(x, -4, 14, 4, 2.4, "#ffb295");
+      }
+      x.restore();
+    }
+    function dumplingFace(x, f) {
+      dumplingEyes(x, -1, f);
+      dumplingEyes(x, 1, f);
+      const happy = f.smile, o = f.surprise, worried = f.concern, open = Math.max(happy, o);
+      x.save();
+      x.translate(0, 15 - happy * 3);
+      const r = 17 + 4 * happy - 7 * o, curve = 18 - happy * 14 - 32 * o - 32 * worried;
+      x.beginPath();
+      x.moveTo(-r, 0);
+      x.quadraticCurveTo(0, curve, r, 0);
+      x.lineCap = x.lineJoin = "round";
+      x.strokeStyle = "#58293d";
+      x.lineWidth = 6;
+      if (open > 0.025) {
+        const h = 31 * happy + 19 * o;
+        x.bezierCurveTo(r * 0.86, h + curve * 0.62, -r * 0.86, h + curve * 0.62, -r, 0);
+        x.fillStyle = "#89364d";
+        x.fill();
+        x.stroke();
+        x.clip();
+        disc(x, 0, h * 0.83 + curve * 0.5, r * 0.86, h * 0.49, "#ff888c");
+      } else x.stroke();
+      x.restore();
+    }
+    function drawDango(x, rig, f, paint) {
+      const { head, paw, sprout, foot, flower } = rig;
+      for (const side of [-1, 1]) {
+        x.save();
+        x.translate(180, -Math.max(0, side * f.step) * 24 - f.kick * 5);
+        x.scale(-side, 1);
+        x.translate(-68, 306);
+        x.rotate(f.kick * 0.34 + side * f.step * 0.24);
+        x.translate(-112, -306);
+        paint(foot, "foot");
+        x.restore();
+      }
+      x.save();
+      x.translate(180, 273 + f.nod * 0.49);
+      x.rotate(f.tilt * 0.75);
+      x.translate(-180, -273);
+      paint(head, "head");
+      x.save();
+      x.translate(180, 81);
+      x.rotate(-f.tilt * 1.4 - f.rock * 0.67 + f.sway * 0.86 + f.nod * 0.029 + f.step * 0.13);
+      x.translate(-180, -81);
+      paint(sprout, "head");
+      x.restore();
+      x.save();
+      x.translate(275, 112 + f.nod * 0.34);
+      x.rotate(0.35 * f.smile + f.step * 0.09);
+      x.translate(-275, -112);
+      paint(flower, "head");
+      x.restore();
+      x.save();
+      x.translate(180 + f.lookX * 12, 202 + f.lookY * 6 + f.nod);
+      x.rotate(f.tilt * 0.6);
+      dumplingFace(x, f);
+      x.restore();
+      x.restore();
+      for (const side of [-1, 1]) {
+        x.save();
+        x.translate(180, 0);
+        x.scale(-side, 1);
+        x.translate(-117, 232 + f.nod * 0.82);
+        const swing = 0.83 * f.smile + f.surprise * 1.13 + f.kick * 0.6 + side * f.step * 0.52 - f.sleep * 0.62;
+        x.rotate(side === f.waveSide ? mix(swing + f.wave, 0.51 + side * f.step * 0.09, f.grasp || 0) : swing);
+        x.translate(-63, -232);
+        paint(paw, "hand", side, 26, 246);
+        x.restore();
+      }
+    }
+    function draw(x, rig, pose, paint) {
+      if (rig.model.key === "slime") return drawDango(x, rig, pose, paint);
+      const { model: m, head, body, feet } = rig;
+      const [nx, ny] = m.neck;
+      const [left, split, right, y] = m.feet;
+      feet.forEach((part, i) => {
+        const pivot = (i ? right + split : left + split) / 2, side = i ? 1 : -1;
+        x.save();
+        x.translate(pivot, y - Math.max(0, side * pose.step) * 8);
+        x.rotate(pose.step * 0.12 - pose.kick * side * 0.19);
+        x.translate(-pivot, -y);
+        paint(part, "foot");
+        x.restore();
+      });
+      paint(body, "body");
+      for (const { part, spec } of rig.arms) {
+        const [u, v] = spec.joint;
+        const wave = pose.wave * (rig.arms.length === 1 || pose.waveSide === spec.side ? 1 : 0.12);
+        const move = Math.min(1.6, wave * 0.87 + pose.kick * 0.71 + pose.smile * 0.32 + spec.side * pose.step * 0.57);
+        const dy = spec.side === 0 ? -Math.min(8, move * 5) + pose.nod * 0.45 : -Math.min(4, wave * 1.8);
+        x.save();
+        x.translate(u, v + dy);
+        x.rotate(spec.arc * move);
+        x.translate(-u, -v);
+        paint(part, "hand", spec.side, spec.grip[0], spec.grip[1]);
+        x.restore();
+      }
+      x.save();
+      x.translate(nx, ny + pose.nod);
+      const limit = ["giyu", "mitsuri", "rengoku", "muichiro", "tengen", "sanemi"].includes(m.key) ? 0.062 : 0.087;
+      const tilt = Math.max(-limit, Math.min(limit, pose.tilt));
+      x.rotate(tilt);
+      x.translate(-nx, -ny);
+      paint(head, "head");
+      face(x, m, pose);
+      for (const part of rig.beads) {
+        const u = part.left + 15;
+        x.save();
+        x.translate(u, 245);
+        x.rotate(-tilt * 1.46 - pose.rock * 0.75 + pose.sway * 0.64 + pose.step * 0.081);
+        x.translate(-u, -245);
+        paint(part, "bead");
+        x.restore();
+      }
+      x.restore();
+    }
+    function hints(src, specification) {
+      if (typeof specification !== "string") return null;
+      const fields2 = specification.split(";");
+      if (fields2.length < 3 || !/^#[0-9a-f]{6}$/i.test(fields2[2])) return null;
+      const parse = (value) => value?.split(",").map(Number);
+      const eyes = fields2.slice(0, 2).map(parse), mouth = parse(fields2[3]);
+      const valid = (a, n) => a.length === n && a.every((v) => v > 0 && v < 1);
+      if (eyes.some((values) => !valid(values, 4)) || mouth && !valid(mouth, 3)) return null;
+      const w = src.width, h = src.height;
+      return {
+        eyes: eyes.map(([u, v, a, b]) => [u * w, v * h, a * w, b * h]),
+        skin: fields2[2],
+        mouth: mouth && [mouth[0] * w, mouth[1] * h, mouth[2] * w]
+      };
+    }
+    function expression(x, src, hints2, f) {
+      hints2.eyes.forEach(([u2, v2, w2, h], i) => {
+        const close = Math.max(f.shut, f.winkSide === i ? f.wink : 0);
+        if (close < 0.015) return;
+        x.save();
+        x.translate(u2, v2);
+        disc(x, 0, 0, w2 * 1.06, h * 1.08, hints2.skin);
+        x.clip();
+        const height = h * (1 - close);
+        if (height > 0.01) x.drawImage(src, u2 - w2, v2 - h, 2 * w2, 2 * h, -w2, -height, 2 * w2, 2 * height);
+        x.globalAlpha = close;
+        x.beginPath();
+        x.moveTo(-w2 * 0.73, 0);
+        x.quadraticCurveTo(0, (0.51 - Math.max(f.smile, f.wink) * 1.48) * h, w2 * 0.73, 0);
+        x.lineWidth = Math.max(1, Math.min(w2, h) * 0.22);
+        x.strokeStyle = "#352336";
+        x.lineCap = "round";
+        x.stroke();
+        x.restore();
+      });
+      if (!hints2.mouth || f.smile < 0.02) return;
+      const [u, v, w] = hints2.mouth;
+      x.save();
+      x.globalAlpha = f.smile;
+      disc(x, u, v, w * 1.25, w * 0.82, hints2.skin);
+      x.beginPath();
+      x.moveTo(u - w * 0.75, v - w * 0.17);
+      x.quadraticCurveTo(u, v + w * 0.91, u + w * 0.75, v - w * 0.17);
+      x.lineCap = "round";
+      x.strokeStyle = "#743c42";
+      x.lineWidth = Math.max(1, w * 0.22);
+      x.stroke();
+      x.restore();
+    }
+    root.MineCodexArt = { identify, prepare, dango, draw, hints, expression };
+  })(typeof window !== "undefined" ? window : globalThis);
+
+  // prototypes/minecodex-host/buddy-play.js
+  (function(root) {
+    "use strict";
+    const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(Math.max(a, b), v));
+    const mix = (a, b, t) => a + (b - a) * t;
+    function smooth(t) {
+      t = clamp(t);
+      return t * t * (3 - 2 * t);
+    }
+    const actions = {
+      fetch: ["\u629B\u5C0F\u7403", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM4 15Q14 15 14 3M10 21Q10 12 20 9"],
+      follow: ["\u8DDF\u6211\u8D70", "M5 3l15 10-7 1-4 7L5 3Zm10 13 4 4M14 3l1 2M18 7l3-1"],
+      pat: ["\u6478\u6478\u5934", "M12 20 4 12C-2 4 8 1 12 7c4-6 14-3 8 5Z"],
+      wink: ["\u7728\u7728\u773C", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 10v1m5 0q2-3 4 0M9 15q3 3 6 0"],
+      sleep: ["\u6253\u4E2A\u76F9", "M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11ZM17 3v5m-2.5-2.5h5"],
+      wake: ["\u53EB\u9192\u5B83", "M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"],
+      home: ["\u56DE\u539F\u4F4D", "M3 10 12 3l9 7m-2-1v11H5V9m5 11v-6h4v6"]
+    };
+    function position(ctl, bar) {
+      const b = ctl.box, p = ctl.current;
+      const r = bar.getBoundingClientRect(), host = bar.parentElement.getBoundingClientRect();
+      const gap = 9, cx = p.x + (b.width - r.width) * 0.5, cy = p.y + (b.height - r.height) * 0.5;
+      const places = [
+        [cx, p.y - r.height - gap],
+        [cx, p.y + b.height + gap],
+        [p.x - r.width - gap, cy],
+        [p.x + b.width + gap, cy]
+      ];
+      let best, score = Infinity;
+      const overlap = (x, y, left, top, width, height) => Math.max(0, Math.min(x + r.width, left + width) - Math.max(x, left)) * Math.max(0, Math.min(y + r.height, top + height) - Math.max(y, top));
+      for (const [u, v] of places) {
+        const x = clamp(u, b.left, b.right + b.width - r.width);
+        const y = clamp(v, b.top + 4, b.bottom + b.height - r.height - 4);
+        const cover = overlap(x, y, p.x, p.y, b.width, b.height) * 2 + b.areas.reduce((sum, r2) => sum + overlap(x, y, r2.left, r2.top, r2.width, r2.height), 0);
+        if (cover < score) {
+          best = { x, y };
+          score = cover;
+        }
+      }
+      bar.style.left = (best.x - host.left) / b.sx + "px";
+      bar.style.top = (best.y - host.top) / b.sy + "px";
+    }
+    function open(ctl, keyboard) {
+      const anchor = ctl.anchor, doc = anchor.ownerDocument;
+      const actor = ctl.buddy;
+      const bar = doc.createElement("div");
+      bar.setAttribute("data-minecodex-pet-tools", "");
+      bar.setAttribute("role", "menu");
+      bar.setAttribute("aria-label", "\u548C\u5C0F\u73A9\u5076\u73A9");
+      bar.setAttribute("aria-orientation", "horizontal");
+      const canRun = !actor.reduced && !ctl.fixed;
+      const items = [
+        ...canRun ? ["fetch", "follow"] : ["pat", "wink"],
+        actor.asleep ? "wake" : "sleep",
+        ...!ctl.fixed ? ["home"] : []
+      ];
+      const dark = doc.documentElement.matches('[data-host-night],[data-theme="dark"],.electron-dark');
+      const style2 = doc.createElement("style");
+      style2.textContent = `
+      [data-minecodex-pet-tools] {
+        all:initial; box-sizing:border-box; position:absolute; z-index:2147483647;
+        display:flex; align-items:center; padding:5px; gap:1px; pointer-events:auto;
+        border:1px solid ${dark ? "#ffffff24" : "#162f5620"}; border-radius:16px;
+        background:${dark ? "#172133" : "#fcfdff"};
+        color:${dark ? "#edf2fe" : "#18253c"};
+        box-shadow:0 5px 20px #06132c24,0 1px 4px #06132c1a;
+        font:500 12px/1.4 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+        user-select:none; -webkit-app-region:no-drag;
+      }
+      [data-minecodex-pet-tools] button {
+        all:unset; cursor:pointer; display:grid; justify-items:center; gap:4px;
+        padding:7px 8px; font:inherit; color:inherit; white-space:nowrap; border-radius:11px;
+      }
+      [data-minecodex-pet-tools] svg {
+        display:block; width:19px; height:19px; stroke:currentColor; fill:none;
+        stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
+      }
+      [data-minecodex-pet-tools] button:hover, [data-minecodex-pet-tools] button:focus-visible {
+        background:${dark ? "#304365" : "#e6efff"}; color:${dark ? "#b6d2ff" : "#2157c9"};
+      }
+      [data-minecodex-pet-tools] button:focus-visible {outline:2px solid currentColor;outline-offset:-2px}
+      [data-minecodex-pet-tools] button:active { background:${dark ? "#435577" : "#cedeff"} }
+      @media (forced-colors: active) { [data-minecodex-pet-tools] button {outline:1px solid ButtonText} }
+    `;
+      bar.append(style2);
+      const buttons = items.map((kind) => {
+        const [name, path] = actions[kind];
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.tabIndex = -1;
+        b.setAttribute("role", "menuitem");
+        b.dataset.petAction = kind;
+        const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        const icon = doc.createElementNS(svg.namespaceURI, "path");
+        icon.setAttribute("d", path);
+        svg.append(icon);
+        b.append(svg, name);
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          ctl.dismiss(e.detail === 0);
+          if (kind === "home") ctl.resetHome();
+          else ctl.respond(kind);
+        });
+        bar.append(b);
+        return b;
+      });
+      function focus(i) {
+        for (const b of buttons) b.tabIndex = -1;
+        const button = buttons[(i + buttons.length) % buttons.length];
+        button.tabIndex = 0;
+        button.focus({ preventScroll: true });
+      }
+      bar.addEventListener("keydown", (e) => {
+        const current = buttons.indexOf(doc.activeElement);
+        if (e.key === "Tab") {
+          ctl.dismiss(true);
+          return;
+        }
+        const next = {
+          ArrowLeft: current - 1,
+          ArrowRight: current + 1,
+          ArrowUp: current - 1,
+          ArrowDown: current + 1,
+          Home: 0,
+          End: buttons.length - 1
+        }[e.key];
+        if (typeof next === "number") {
+          e.preventDefault();
+          e.stopPropagation();
+          focus(next);
+        }
+      });
+      const parent = anchor.closest(".stage,[data-minecodex-plane]") || ctl.layer.parentElement;
+      parent.append(bar);
+      if (bar.offsetWidth > ctl.box.region.w - 16) {
+        bar.style.display = "grid";
+        bar.style.gridTemplateColumns = "repeat(2,1fr)";
+      }
+      position(ctl, bar);
+      buttons[0].tabIndex = 0;
+      if (keyboard) focus(0);
+      return bar;
+    }
+    function ball(ctl, diameter) {
+      const doc = ctl.anchor.ownerDocument, box = ctl.box;
+      const wrap2 = doc.createElement("div"), orb = doc.createElement("canvas"), shadow = doc.createElement("div");
+      wrap2.setAttribute("data-minecodex-ball", "");
+      wrap2.setAttribute("aria-hidden", "true");
+      wrap2.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden";
+      orb.width = orb.height = 120;
+      const x = orb.getContext("2d");
+      x.translate(60, 60);
+      const fill = x.createRadialGradient(-18, -25, 2, 0, 0, 53);
+      for (const [t, c] of [[0, "#ffe6af"], [0.32, "#ffac67"], [0.68, "#ff6f62"], [0.92, "#c94164"], [1, "#d55570"]]) fill.addColorStop(t, c);
+      x.fillStyle = fill;
+      x.beginPath();
+      x.arc(0, 0, 51, 0, Math.PI * 2);
+      x.fill();
+      x.strokeStyle = "#fff6dc";
+      x.lineWidth = 6;
+      x.stroke();
+      x.clip();
+      x.rotate(-0.4);
+      x.fillStyle = "#ffe692";
+      x.fill(new Path2D("M-62 3Q0 34 62 3V17Q0 47 -62 17Z"));
+      x.fillStyle = "#fffbd8";
+      x.fill(new Path2D("M1 -28L8 -13L26 -11L12 1L15 18L0 9L-17 18L-13 0L-26 -12L-8 -13Z"));
+      x.fillStyle = "#ffffffed";
+      x.beginPath();
+      x.ellipse(-23, -31, 12, 6, -0.38, 0, Math.PI * 2);
+      x.fill();
+      const size = diameter / box.sx;
+      orb.style.cssText = "position:absolute;top:0;left:0;width:" + size + "px;height:" + size + "px;pointer-events:none";
+      shadow.style.cssText = "position:absolute;top:0;left:0;pointer-events:none;width:" + size + "px;height:" + size * 0.25 + "px;background:radial-gradient(ellipse,#24203882,transparent 70%)";
+      wrap2.append(shadow, orb);
+      ctl.layer.parentElement.append(wrap2);
+      return {
+        show(u, v, floor, angle, scale) {
+          const left = (u - box.originX - diameter / 2) / box.sx;
+          const top = (v - box.originY - diameter / 2) / box.sy;
+          orb.style.transform = "translate(" + left + "px," + top + "px) rotate(" + angle + "rad) scale(" + scale + ")";
+          shadow.style.transform = "translate(" + left + "px," + ((floor - box.originY) / box.sy - size * 0.125) + "px) scale(" + scale + ")";
+          shadow.style.opacity = clamp(1.12 - (floor - v) / box.height, 0.14, 0.96);
+        },
+        remove() {
+          wrap2.remove();
+        }
+      };
+    }
+    function routeHeight(b, from, to) {
+      if (!b.areas.length) return 0;
+      let best = 0, score = Infinity;
+      for (const h of [0, -0.36, 0.36, -0.7, 0.7, -1, 1, -1.45, -1.9]) {
+        let cost = 0;
+        for (let i = 1; i < 16; i++) {
+          const u = i / 16;
+          const x = mix(from.x, to.x, u);
+          const y = clamp(mix(from.y, to.y, u) + b.height * h * 4 * u * (1 - u), b.top, b.bottom);
+          for (const r of b.areas) {
+            cost += Math.max(0, Math.min(x + b.width, r.right + 4) - Math.max(x, r.left - 4)) * Math.max(0, Math.min(y + b.height, r.bottom + 4) - Math.max(y, r.top - 4));
+          }
+        }
+        if (cost < score) {
+          score = cost;
+          best = h * b.height;
+        }
+        if (!score) break;
+      }
+      return best;
+    }
+    function start(ctl) {
+      const b = ctl.box, a = ctl.buddy, from = ctl.current;
+      const dir = a.side;
+      const distance = Math.max(b.width * 2.8, b.region.w * 0.37);
+      const to = ctl.constrain(from.x + dir * distance, from.y, true);
+      const diameter = clamp(Math.min(b.width, b.height) * 0.238, 18, 44);
+      if (Math.abs(to.x - from.x) < diameter * 1.1) return false;
+      const toy = ball(ctl, diameter);
+      const home = ctl.home();
+      const height = routeHeight(b, from, to);
+      const w = Math.min(b.width, a.layout?.fw || b.width);
+      const h = Math.min(b.height, a.layout?.fh || b.height);
+      const sx = from.x + b.width * 0.5 + dir * w * 0.435;
+      const side = a.rig?.arms?.length === 1 ? a.rig.arms[0].spec.side : dir;
+      const tx = to.x + b.width * 0.5 + side * w * 0.35;
+      const floor = Math.min(from.y, to.y) + b.height * 0.91;
+      const sy = from.y + b.height * 0.91 - h * 0.42;
+      const ty = to.y + b.height * 0.91 - h * 0.44;
+      const room = Math.max(0, Math.min(sy, ty) - b.top - diameter * 0.55);
+      const arc = Math.min(b.height * 0.87, room + 0.14 * h);
+      const ground = floor - diameter * 0.45;
+      const start2 = a.t, catchAt = 1.79, releaseAt = 3.72, finish = 4.69;
+      let jumped = false, release;
+      const game = { toy, start: start2, dir, grasp: 0, caught: false, advance, afterDraw };
+      const landing = home.y + b.height * 0.91;
+      const radius = diameter * 0.5;
+      const rollX = clamp(home.x + b.width * 0.5 + dir * (w * 0.49 + radius), b.left + radius, b.right + b.width - radius);
+      function advance() {
+        const t = a.t - start2;
+        if (t >= finish) {
+          ctl.stopFollowing(true);
+          return;
+        }
+        const out = smooth((t - 0.47) / 1.31), back = smooth((t - 2.18) / 1.56);
+        const progress = out - back;
+        const y = mix(mix(from.y, to.y, out), home.y, back) + height * 4 * progress * (1 - progress);
+        ctl.place(mix(mix(from.x, to.x, out), home.x, back), y, false);
+        a.side = back > 0 ? -dir : dir;
+        a.travel = Math.max(Math.sin(Math.PI * out), Math.sin(Math.PI * back));
+        game.grasp = smooth((t - catchAt + 0.44) / 0.35) * smooth((releaseAt + 0.22 - t) / 0.22);
+        if (!jumped && t >= catchAt - 0.41 / a.tempo) {
+          jumped = true;
+          a.play("hop", dir);
+        }
+        if (!game.caught && t >= catchAt) {
+          game.caught = true;
+          a.target = null;
+          a.emit("touch", 3);
+          a.emit("heart", 2);
+        }
+        if (game.caught) return;
+        const p = clamp((t - 0.09) / (catchAt - 0.09));
+        const u = clamp((t - 0.09) / 0.95), v = clamp((t - 1.04) / 0.75);
+        game.x = mix(sx, tx, p * (1.46 - 0.46 * p));
+        game.y = Math.max(b.top + diameter * 0.52, t < 1.04 ? mix(sy, ground, u) - 4 * arc * u * (1 - u) : mix(ground, ty, v) - 4 * arc * 0.45 * v * (1 - v));
+        a.target = [game.x, game.y];
+      }
+      function afterDraw() {
+        const t = a.t - start2, contact = smooth((t - catchAt + 0.26) / 0.26);
+        let x = game.x, y = game.y, level = floor;
+        let angle = dir * Math.PI * 2 * clamp((t - 0.09) / (catchAt - 0.09));
+        if (contact) {
+          if (!release) {
+            const hand = a.handPoint(dir);
+            const px = hand ? hand.x + hand.side * diameter * 0.22 : ctl.current.x + b.width * 0.5;
+            const py = hand ? hand.y - diameter * 0.09 : ctl.current.y + b.height * 0.61;
+            x = mix(x, px, contact);
+            y = mix(y, py, contact);
+            level = mix(floor, ctl.current.y + b.height * 0.91, contact);
+            angle += 0.13 * Math.sin((t - catchAt) * 9) * contact;
+            if (t >= releaseAt) {
+              release = { x, y, angle };
+              a.play("land", dir);
+            }
+          }
+          if (release) {
+            const u = clamp((t - releaseAt) / 0.36), v = clamp((t - releaseAt - 0.36) / 0.29);
+            x = mix(release.x, rollX, smooth((t - releaseAt) / 0.7));
+            level = landing;
+            y = mix(release.y, landing - diameter * 0.45, u * u) - diameter * (0.27 * u * (1 - u) + 1.68 * v * (1 - v));
+            angle = release.angle + dir * 1.86 * smooth((t - releaseAt) / 0.72);
+          }
+        }
+        const scale = smooth(t / 0.14) * smooth((finish - t) / 0.24);
+        toy.show(x, y, level, angle, scale);
+      }
+      ctl.follow = game;
+      advance();
+      afterDraw();
+      return true;
+    }
+    root.MineCodexPlay = { open, start };
+  })(typeof window !== "undefined" ? window : globalThis);
+
+  // prototypes/minecodex-host/buddy-controls.js
+  (function(root) {
+    "use strict";
+    const routes = /* @__PURE__ */ new WeakMap();
+    const clamp = (v, a, b) => Math.max(a, Math.min(Math.max(a, b), v));
+    const interactive = [
+      "button",
+      "a",
+      "input",
+      "select",
+      "textarea",
+      "summary",
+      "[contenteditable]",
+      '[role="button"]',
+      '[draggable="true"]',
+      '[role="menu"]',
+      '[role="menuitem"]',
+      '[role="dialog"]',
+      '[role="link"]',
+      '[role="listbox"]',
+      '[role="textbox"]',
+      '[role="checkbox"]',
+      '[role="slider"]',
+      '[role="option"]',
+      "[data-minecodex-todo]",
+      ".tdc",
+      "[data-app-shell-titlebar]",
+      "[data-app-shell-header-edge-scroll]",
+      "[data-composer-surface-variant]",
+      ".composer-surface-chrome",
+      '[class*="_ComposerLayoutRoot_"]',
+      ".stage .comp"
+    ].join(",");
+    const modified = (e) => e.altKey || e.ctrlKey || e.shiftKey || e.metaKey;
+    function claim(e) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    function route(doc) {
+      const view = doc.defaultView;
+      const abort = new view.AbortController();
+      const { signal } = abort;
+      const actors = /* @__PURE__ */ new Set();
+      let press, hover, cancelled, pendingClick, doubleClick, oldCursor, cursor;
+      function setCursor(value) {
+        if (cursor === value) return;
+        const style2 = doc.documentElement.style;
+        if (value && !cursor) oldCursor = style2.cursor;
+        if (value || style2.cursor === cursor) style2.cursor = value || oldCursor || "";
+        cursor = value;
+      }
+      function pick(e) {
+        if (doc.hidden || modified(e) || e.defaultPrevented || e.target?.closest?.(interactive)) return;
+        let front;
+        for (const ctl of actors) {
+          const part = ctl.buddy.partAt(e.clientX, e.clientY);
+          if (!part || ctl.anchor.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+          if (!front || front.ctl.anchor.compareDocumentPosition(ctl.anchor) & 4) front = { ctl, part };
+        }
+        return front;
+      }
+      function over(ctl) {
+        if (hover === ctl) return;
+        hover?.anchor.removeAttribute("data-hover");
+        hover = ctl;
+        hover?.anchor.setAttribute("data-hover", "");
+        setCursor(ctl ? ctl.fixed ? "pointer" : "grab" : "");
+      }
+      function clearHover() {
+        over(null);
+        for (const ctl of actors) ctl.buddy.point(null);
+      }
+      function dismissOutside(e) {
+        for (const ctl of actors) if (ctl.menu && !ctl.menu.contains(e.target)) ctl.dismiss(false);
+      }
+      function touchPan(e) {
+        if (press?.touch && e.touches.length === 1 && e.cancelable) e.preventDefault();
+      }
+      function down(e) {
+        dismissOutside(e);
+        if (!press && e.isPrimary) cancelled = null;
+        if (press || e.button !== 0 || !e.isPrimary || doc.getSelection()?.isCollapsed === false) return;
+        pendingClick = null;
+        const hit = pick(e);
+        if (!hit || !hit.ctl.measure()) return;
+        const { ctl, part } = hit;
+        claim(e);
+        over(ctl);
+        press = {
+          ctl,
+          part,
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          lastX: e.clientX,
+          lastTime: e.timeStamp,
+          origin: ctl.current,
+          following: !!ctl.follow,
+          dragged: false,
+          hugged: false
+        };
+        if (e.pointerType === "touch" && !ctl.fixed) {
+          press.touch = e.target;
+          press.touch.addEventListener("touchmove", touchPan, { capture: true, passive: false, signal });
+        }
+        ctl.stopFollowing(false);
+        ctl.buddy.point(e.clientX, e.clientY);
+        ctl.buddy.pressing = true;
+        try {
+          ctl.anchor.setPointerCapture(e.pointerId);
+        } catch {
+        }
+        press.timer = view.setTimeout(() => {
+          if (press?.ctl !== ctl || press.dragged) return;
+          press.hugged = true;
+          ctl.tap = null;
+          ctl.respond("pat");
+        }, 480);
+      }
+      function drag(e) {
+        const p = press, ctl = p.ctl;
+        const dx = e.clientX - p.x, dy = e.clientY - p.y;
+        if (ctl.fixed || !p.dragged && Math.hypot(dx, dy) < 5) return;
+        if (!p.dragged) {
+          view.clearTimeout(p.timer);
+          p.dragged = true;
+          ctl.anchor.setAttribute("data-carry", "");
+          setCursor("grabbing");
+          ctl.buddy.hold(true);
+        }
+        const elapsed = Math.max(8, e.timeStamp - p.lastTime);
+        const speed = (e.clientX - p.lastX) / elapsed;
+        if (e.clientX !== p.lastX) ctl.buddy.push = clamp(speed / 1.4, -1, 1);
+        p.lastTime = e.timeStamp;
+        p.lastX = e.clientX;
+        ctl.place(p.origin.x + dx, p.origin.y + dy, false);
+      }
+      function move(e) {
+        if (!e.isPrimary || doc.hidden) return;
+        if (press) {
+          if (e.pointerId !== press.id) return;
+          if (!e.buttons && e.pointerType === "mouse") {
+            end(null);
+            return;
+          }
+          claim(e);
+          drag(e);
+          return;
+        }
+        if (e.buttons) {
+          clearHover();
+          return;
+        }
+        const hit = pick(e);
+        over(hit?.ctl);
+        for (const ctl of actors) {
+          ctl.buddy.sense(e, hit?.part, !!hit && ctl !== hit.ctl);
+        }
+      }
+      function end(e) {
+        const p = press;
+        if (!p && e?.type === "pointerup" && e.pointerId === cancelled) {
+          claim(e);
+          pendingClick = { id: cancelled, x: e.clientX, y: e.clientY, at: e.timeStamp };
+          cancelled = null;
+          return;
+        }
+        if (!p || e && e.pointerId !== p.id) return;
+        const { ctl, id: id2 } = p;
+        const commit = e?.type === "pointerup";
+        if (commit) {
+          claim(e);
+          drag(e);
+          pendingClick = { id: id2, x: e.clientX, y: e.clientY, at: e.timeStamp };
+        }
+        if (!commit && e?.type !== "pointercancel") cancelled = id2;
+        p.touch?.removeEventListener("touchmove", touchPan, true);
+        press = null;
+        view.clearTimeout(p.timer);
+        ctl.buddy.pressing = false;
+        ctl.anchor.removeAttribute("data-carry");
+        if (ctl.anchor.hasPointerCapture?.(id2)) ctl.anchor.releasePointerCapture(id2);
+        over(null);
+        setCursor("");
+        if (p.dragged) ctl.buddy.hold(false);
+        if (!commit) {
+          ctl.tap = null;
+          ctl.restore();
+          return;
+        }
+        if (!p.dragged && p.following) ctl.restore();
+        if (p.dragged) {
+          ctl.tap = null;
+          ctl.settle();
+        } else if (!p.hugged) {
+          const prev = ctl.tap;
+          if (prev && e.timeStamp - prev.time < 380 && Math.hypot(p.x - prev.x, p.y - prev.y) < 28) {
+            ctl.tap = null;
+            ctl.respond("follow");
+          } else {
+            ctl.tap = { time: e.timeStamp, x: p.x, y: p.y };
+            ctl.respond("poke", p.part);
+          }
+        }
+      }
+      function click(e) {
+        const p = e.type === "dblclick" ? doubleClick : pendingClick;
+        pendingClick = doubleClick = null;
+        if (p && e.detail && e.timeStamp - p.at < 650 && (e.pointerId == null || e.pointerId === p.id) && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 3) {
+          if (e.type === "click" && e.detail === 2) doubleClick = p;
+          claim(e);
+        }
+      }
+      function reset() {
+        end(null);
+        clearHover();
+        pendingClick = null;
+        for (const ctl of actors) {
+          ctl.tap = null;
+          ctl.dismiss(false);
+          ctl.stopFollowing(true);
+        }
+      }
+      const capture = { capture: true, signal };
+      doc.addEventListener("focusin", dismissOutside, capture);
+      doc.addEventListener("contextmenu", (e) => {
+        if (press?.touch) {
+          claim(e);
+          return;
+        }
+        if (press || doc.getSelection()?.isCollapsed === false) return;
+        const ctl = pick(e)?.ctl;
+        if (!ctl || !ctl.measure()) return;
+        claim(e);
+        over(null);
+        ctl.showMenu(false);
+      }, capture);
+      doc.addEventListener("pointerdown", down, capture);
+      doc.addEventListener("pointermove", move, capture);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) doc.addEventListener(type, end, capture);
+      doc.addEventListener("click", click, capture);
+      doc.addEventListener("dblclick", click, capture);
+      doc.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+        for (const ctl of actors) if (ctl.menu) {
+          claim(e);
+          ctl.dismiss(ctl.menu.contains(doc.activeElement));
+          return;
+        }
+        if (press) {
+          claim(e);
+          end(null);
+        } else if (doc.activeElement?.matches?.("[data-minecodex-buddy],.buddy-touch")) {
+          for (const ctl of actors) if (ctl.follow) {
+            claim(e);
+            ctl.stopFollowing(true);
+          }
+        }
+      }, capture);
+      doc.documentElement.addEventListener("pointerleave", () => {
+        if (!press) clearHover();
+      }, { signal });
+      doc.addEventListener("visibilitychange", reset, { signal });
+      view.addEventListener("blur", reset, { signal });
+      const router = {
+        add(ctl) {
+          actors.add(ctl);
+        },
+        dismissAll() {
+          for (const ctl of actors) ctl.dismiss(false);
+        },
+        remove(ctl) {
+          if (press?.ctl === ctl) end(null);
+          if (hover === ctl) over(null);
+          actors.delete(ctl);
+          if (actors.size) return;
+          const release = () => {
+            if (actors.size || routes.get(doc) !== router) return;
+            abort.abort();
+            routes.delete(doc);
+          };
+          if (pendingClick) view.setTimeout(release, 0);
+          else release();
+        }
+      };
+      routes.set(doc, router);
+      return router;
+    }
+    function clearAreas(host, list) {
+      const areas = [];
+      const add = (rect) => {
+        if (rect?.width && rect.height) areas.push(rect);
+      };
+      add(list?.getBoundingClientRect());
+      if (host?.matches(".stage")) {
+        const range = host.ownerDocument.createRange();
+        if (!host.classList.contains("hidegreet")) {
+          for (const label of host.querySelectorAll(".greet h1,.greet p")) {
+            range.selectNodeContents(label);
+            add(range.getBoundingClientRect());
+          }
+        }
+        const chips = host.querySelector(".chips");
+        if (chips) {
+          range.selectNodeContents(chips);
+          add(range.getBoundingClientRect());
+        }
+      } else if (host?.dataset.minecodexScene === "home") {
+        const heading = host.parentElement?.querySelector(
+          ':is([class*="Greeting-"],[class*="_Greeting_"]) [data-testid="home-icon"] + .heading-xl'
+        );
+        if (heading) {
+          const range = host.ownerDocument.createRange();
+          range.selectNodeContents(heading);
+          add(range.getBoundingClientRect());
+          add(heading.previousElementSibling?.getBoundingClientRect());
+        }
+      }
+      return areas;
+    }
+    class Controls {
+      constructor(buddy, anchor, { memory, commit, reset, fixed = false } = {}) {
+        this.buddy = buddy;
+        this.anchor = anchor;
+        this.fixed = fixed;
+        this.memory = memory || {};
+        this.commit = commit;
+        this.reset = reset;
+        this.dx = this.dy = 0;
+        const doc = anchor.ownerDocument;
+        const view = this.view = doc.defaultView;
+        this.abort = new view.AbortController();
+        const { signal } = this.abort;
+        this.router = routes.get(doc) || route(doc);
+        this.router.add(this);
+        this.resize = new view.ResizeObserver(() => this.reflow());
+        this.resize.observe(anchor);
+        this.styles = new view.MutationObserver(() => this.reflow());
+        anchor.setAttribute("aria-haspopup", "menu");
+        anchor.setAttribute("aria-expanded", "false");
+        anchor.addEventListener("click", (e) => {
+          if (!e.detail) {
+            e.stopPropagation();
+            this.respond("poke");
+          }
+        }, { signal });
+        anchor.addEventListener("keydown", (e) => {
+          if (e.isComposing || e.defaultPrevented || buddy.pressing) return;
+          if (e.key === "ContextMenu" || e.key === "F10" && e.shiftKey) {
+            claim(e);
+            this.showMenu(true);
+            return;
+          }
+          if (modified(e) || this.fixed) return;
+          const step = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[e.key];
+          if (!step && e.key !== "Home") return;
+          if (!this.measure()) return;
+          claim(e);
+          this.stopFollowing(true);
+          if (step) {
+            this.place(this.current.x + step[0], this.current.y + step[1]);
+            this.settle();
+          } else this.resetHome();
+          if (!anchor.isConnected && doc.activeElement === doc.body) {
+            buddy.controls?.anchor.focus({ preventScroll: true });
+          }
+        }, { signal });
+        buddy.controls = this;
+        buddy.interactive(true);
+      }
+      measure() {
+        const { anchor } = this;
+        if (!anchor.isConnected) return false;
+        const layer = anchor.closest("[data-minecodex-layer], .ly");
+        if (!layer) return false;
+        const region = layer.parentElement;
+        const bounds = region.getBoundingClientRect(), r = layer.getBoundingClientRect();
+        if (!bounds.width || !bounds.height || !r.width || !r.height) return false;
+        const host = layer.closest("[data-minecodex-overlay], .stage");
+        const list = host?.querySelector("[data-minecodex-todo],.tdc");
+        const input = host?.querySelector(".comp");
+        if (this.layer !== layer) {
+          this.layer = layer;
+          this.resize.observe(region);
+          if (list) this.resize.observe(list);
+          if (input) this.resize.observe(input);
+          if (host) this.styles.observe(host, { attributes: true, attributeFilter: ["style"] });
+        }
+        const value = (name) => parseFloat(host?.style.getPropertyValue("--minecodex-widget-" + name));
+        const top = Math.max(bounds.top, value("top") || 0);
+        const bottom = Math.min(bounds.bottom, value("bottom") || input?.getBoundingClientRect().top || bounds.bottom);
+        const mx = Math.min(10, r.width * 0.06);
+        const sx = bounds.width / (region.offsetWidth || bounds.width);
+        const sy = bounds.height / (region.offsetHeight || bounds.height);
+        this.box = {
+          left: bounds.left + mx,
+          top,
+          right: bounds.right - mx - r.width,
+          bottom: bottom - r.height,
+          width: r.width,
+          height: r.height,
+          region: { w: bounds.width, h: bounds.height },
+          originX: bounds.left,
+          originY: bounds.top,
+          homeX: r.left - this.dx * sx,
+          homeY: r.top - this.dy * sy,
+          sx,
+          sy,
+          areas: clearAreas(host, list)
+        };
+        this.current = { x: r.left, y: r.top };
+        this.buddy.side = r.left + r.width / 2 > bounds.left + bounds.width / 2 ? -1 : 1;
+        return true;
+      }
+      reflow() {
+        const old = this.box;
+        if (this.disposed || !this.measure()) return;
+        if (old && (old.region.w !== this.box.region.w || old.region.h !== this.box.region.h || old.top !== this.box.top || old.bottom !== this.box.bottom)) {
+          this.dismiss(false);
+          this.stopFollowing(true);
+        }
+        if (!this.buddy.pressing && !this.follow) this.restore();
+        if (this.buddy.reduced || !this.buddy.layout) this.repaint();
+      }
+      // Try nearby free edges, including a corner shared by two obstacles.
+      // Only settle on release. Crossing a task card mid-drag is uninterrupted.
+      constrain(x, y, avoid) {
+        const b = this.box;
+        x = clamp(x, b.left, b.right);
+        y = clamp(y, b.top, b.bottom);
+        const blocked = (u, v) => b.areas.some((r) => u < r.right + 5 && u + b.width > r.left - 5 && v < r.bottom + 5 && v + b.height > r.top - 5);
+        if (!avoid || !b.areas.length || !blocked(x, y)) return { x, y };
+        const xs = [x], ys = [y];
+        for (const r of b.areas) {
+          xs.push(r.left - b.width - 6, r.right + 6);
+          ys.push(r.top - b.height - 6, r.bottom + 6);
+        }
+        let dist = Infinity, best = { x, y };
+        for (const u of xs) for (const v of ys) {
+          if (u < b.left || u > b.right || v < b.top || v > b.bottom || blocked(u, v)) continue;
+          const d = Math.hypot(u - x, v - y);
+          if (d < dist) {
+            best = { x: u, y: v };
+            dist = d;
+          }
+        }
+        return best;
+      }
+      place(x, y, avoid = true, authored = false) {
+        const b = this.box;
+        if (!b) return;
+        if (!authored) ({ x, y } = this.constrain(x, y, avoid));
+        const dx = (x - b.homeX) / b.sx, dy = (y - b.homeY) / b.sy;
+        if (Math.abs(this.dx - dx) > 0.01 || Math.abs(this.dy - dy) > 0.01) {
+          this.dx = dx;
+          this.dy = dy;
+          this.layer.style.translate = dx.toFixed(2) + "px " + dy.toFixed(2) + "px";
+        }
+        this.current = { x, y };
+        const buddy = this.buddy;
+        buddy.headroom = Math.max(0, (y - b.top) / b.height + 0.035);
+        buddy.roomLeft = Math.max(0, (x - b.left) / b.width);
+        buddy.roomRight = Math.max(0, (b.right - x) / b.width);
+        buddy.side = buddy.roomLeft > buddy.roomRight ? -1 : 1;
+      }
+      home() {
+        const b = this.box, saved = this.memory.place;
+        return saved ? { x: b.left + saved.x * (b.right - b.left), y: b.top + saved.y * (b.bottom - b.top) } : { x: b.homeX, y: b.homeY };
+      }
+      restore() {
+        if (!this.box) return;
+        const { x, y } = this.home();
+        this.place(x, y, true, !!this.commit);
+      }
+      settle() {
+        const b = this.box;
+        this.place(this.current.x, this.current.y);
+        const { x, y } = this.current;
+        if (this.commit) {
+          this.commit(x - b.homeX, y - b.homeY, b.region);
+        } else {
+          this.memory.place = { x: (x - b.left) / Math.max(1, b.right - b.left), y: (y - b.top) / Math.max(1, b.bottom - b.top) };
+        }
+      }
+      resetHome() {
+        this.stopFollowing(false);
+        this.memory.place = null;
+        if (this.reset) this.reset();
+        else this.restore();
+        if (!this.buddy.reduced && !this.buddy.asleep) this.buddy.play("greet");
+      }
+      showMenu(keyboard) {
+        if (!this.measure()) return;
+        this.router.dismissAll();
+        this.tap = null;
+        this.stopFollowing(true);
+        this.buddy.action = null;
+        this.buddy.choosing = true;
+        this.anchor.setAttribute("aria-expanded", "true");
+        this.menu = root.MineCodexPlay.open(this, keyboard);
+      }
+      dismiss(focus) {
+        if (!this.menu) return;
+        this.menu.remove();
+        this.menu = null;
+        this.buddy.choosing = false;
+        this.anchor.setAttribute("aria-expanded", "false");
+        if (focus && this.anchor.isConnected) this.anchor.focus({ preventScroll: true });
+      }
+      respond(kind, part) {
+        const buddy = this.buddy;
+        this.anchor.setAttribute("data-poked", "");
+        this.view.clearTimeout(this.feedback);
+        if ((kind === "follow" || kind === "fetch") && !buddy.reduced && !this.fixed && this.measure()) {
+          this.stopFollowing(true);
+          buddy.asleep = false;
+          buddy.action = null;
+          buddy.idleFor = 0;
+          if (kind === "fetch") {
+            if (root.MineCodexPlay.start(this)) this.anchor.setAttribute("data-catching", "");
+            else buddy.play("hop");
+          } else {
+            this.follow = { start: buddy.t, pointer: buddy.pointer, dir: buddy.side };
+            buddy.emit("motif", 4);
+            this.anchor.setAttribute("data-following", "");
+          }
+        } else if (kind === "poke") buddy.poke(part);
+        else buddy.play(kind === "follow" || kind === "fetch" ? "joy" : kind);
+        this.feedback = this.view.setTimeout(() => {
+          this.anchor.removeAttribute("data-poked");
+          if (buddy.reduced) this.repaint();
+        }, 850);
+        if (buddy.reduced) this.repaint();
+      }
+      repaint() {
+        const b = this.buddy;
+        b.tick(b.last ?? 0, { state: b.state, reduced: b.reduced });
+      }
+      // Double tap: a short game of tag. Stay to one side of the pointer so
+      // the next click still reaches its target, then go back to the last drop.
+      advance(dt) {
+        if (!this.follow) return;
+        const b = this.buddy, a = this.follow, box = this.box;
+        const t = b.t - a.start;
+        if (t >= 6.2 || b.reduced) {
+          this.stopFollowing(true);
+          return;
+        }
+        if (a.advance) {
+          a.advance();
+          return;
+        }
+        const home = this.home();
+        let tx = home.x, ty = home.y;
+        if (t < 4.7) {
+          if (b.pointer && b.pointer !== a.pointer) {
+            const [px, py] = b.pointer;
+            if (px < box.left + box.width) a.dir = -1;
+            if (px > box.right) a.dir = 1;
+            tx = px - box.width * (0.5 + 0.77 * a.dir);
+            ty = py - box.height * 0.37;
+          } else {
+            tx += a.dir * box.width * (0.55 + 0.52 * Math.sin(t * 3.1));
+            ty -= box.height * (0.16 + 0.12 * Math.sin(t * 4.2));
+          }
+        }
+        const goal = this.constrain(tx, ty, true);
+        const dx = goal.x - this.current.x, dy = goal.y - this.current.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const speed = t < 4.7 ? box.width * 4.1 : Math.max(box.region.w, box.region.h) * 1.35;
+        const factor = Math.min(1 - Math.exp(-7 * dt), dt * speed / dist);
+        b.travel = Math.min(1, t * 5, (6.2 - t) * 3);
+        this.place(this.current.x + dx * factor, this.current.y + dy * factor, false);
+        b.side = t < 4.7 ? a.dir : dx < 0 ? -1 : 1;
+      }
+      stopFollowing(restore) {
+        if (!this.follow) return;
+        this.follow.toy?.remove();
+        this.follow = null;
+        this.buddy.target = null;
+        this.buddy.travel = 0;
+        this.anchor.removeAttribute("data-catching");
+        this.anchor.removeAttribute("data-following");
+        if (restore) this.restore();
+      }
+      dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.dismiss(false);
+        this.resize.disconnect();
+        this.styles.disconnect();
+        this.router.remove(this);
+        this.abort.abort();
+        this.view.clearTimeout(this.feedback);
+        this.stopFollowing(false);
+        this.anchor.removeAttribute("data-poked");
+        this.anchor.removeAttribute("data-carry");
+        this.buddy.interactive(false);
+        this.buddy.controls = null;
+      }
+    }
+    root.MineCodexControls = { bind(buddy, anchor, options) {
+      buddy.controls?.dispose();
+      return new Controls(buddy, anchor, options);
+    } };
+  })(typeof window !== "undefined" ? window : globalThis);
+
   // prototypes/minecodex-host/live-buddy.js
   (function(root) {
     "use strict";
     const TAU2 = Math.PI * 2;
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const unit = (x) => clamp(x, 0, 1);
     const smooth = (x) => {
-      x = clamp(x, 0, 1);
+      x = unit(x);
       return x * x * (3 - 2 * x);
     };
-    const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
-    const bump = (x) => Math.sin(Math.PI * clamp(x, 0, 1));
+    const easeOut = (x) => 1 - (1 - unit(x)) ** 3;
+    const bump = (x) => Math.sin(Math.PI * unit(x));
+    const windowed = (p, start, end, fade) => smooth((p - start) / fade) * smooth((end - p) / fade);
+    const rand = (a, b) => a + Math.random() * (b - a);
+    class Spring {
+      value = 0;
+      velocity = 0;
+      to(goal, speed, dt) {
+        const offset = this.value - goal;
+        const u = this.velocity + speed * offset;
+        const decay = Math.exp(-speed * dt);
+        this.value = goal + (offset + u * dt) * decay;
+        this.velocity = (this.velocity - speed * u * dt) * decay;
+        return this.value;
+      }
+      reset() {
+        this.value = this.velocity = 0;
+      }
+    }
     function cleanBorder(source) {
-      const w = source.width, h = source.height;
+      const w = source.naturalWidth || source.width, h = source.naturalHeight || source.height;
       const c = document.createElement("canvas");
       c.width = w;
       c.height = h;
@@ -2899,814 +4803,932 @@ var MineCodexRenderer = (() => {
       }
       return c;
     }
-    function cellBounds(img, cols, rows) {
-      const w = img.width, h = img.height, cw = w / cols, ch = h / rows;
-      const x = img.getContext("2d", { willReadFrequently: true });
-      let d;
-      try {
-        d = x.getImageData(0, 0, w, h).data;
-      } catch {
-        return null;
+    function measure(src, cols, rows) {
+      const w = src.width, h = src.height, cw = w / cols, ch = h / rows;
+      const pixels = src.getContext("2d").getImageData(0, 0, w, h).data;
+      let left = w, top = h, right = 0, bottom = 0;
+      const alpha = new Uint8Array(w * h);
+      for (let i = 0; i < alpha.length; i++) {
+        const a = alpha[i] = pixels[i * 4 + 3];
+        if (a < 40) continue;
+        const x = i % w, y = Math.floor(i / w);
+        const u = x - Math.floor(x / cw) * cw, v = y - Math.floor(y / ch) * ch;
+        left = Math.min(left, u);
+        right = Math.max(right, u + 1);
+        top = Math.min(top, v);
+        bottom = Math.max(bottom, v + 1);
       }
-      const out = [];
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        let x0 = cw, y0 = ch, x1 = 0, y1 = 0;
-        const ox = Math.floor(c * cw), oy = Math.floor(r * ch);
-        for (let yy = 0; yy < ch; yy += 2) for (let xx = 0; xx < cw; xx += 2) {
-          if (d[((oy + yy) * w + ox + xx) * 4 + 3] > 40) {
-            if (xx < x0) x0 = xx;
-            if (xx > x1) x1 = xx;
-            if (yy < y0) y0 = yy;
-            if (yy > y1) y1 = yy;
-          }
-        }
-        out.push(x1 > x0 ? { x: ox + x0, y: oy + y0, w: x1 - x0 + 2, h: y1 - y0 + 2 } : { x: ox, y: oy, w: cw, h: ch });
-      }
-      return out;
+      if (right <= left || bottom <= top) return null;
+      const cell = { x: left, y: top, w: Math.min(cw, right) - left, h: Math.min(ch, bottom) - top };
+      return { alpha, cell, cw, ch };
     }
-    function tri(x, img, s0, s1, s2, d0, d1, d2) {
-      const den = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
-      if (!den) return;
-      const a = ((d1[0] - d0[0]) * (s2[1] - s0[1]) - (d2[0] - d0[0]) * (s1[1] - s0[1])) / den;
-      const b = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / den;
-      const c = ((d2[0] - d0[0]) * (s1[0] - s0[0]) - (d1[0] - d0[0]) * (s2[0] - s0[0])) / den;
-      const dd = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / den;
-      const e = d0[0] - a * s0[0] - c * s0[1], f = d0[1] - b * s0[0] - dd * s0[1];
-      const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3, g = (p) => [p[0] + Math.sign(p[0] - cx) * 0.6, p[1] + Math.sign(p[1] - cy) * 0.6];
-      const [p0, p1, p2] = [g(d0), g(d1), g(d2)];
-      x.save();
-      x.beginPath();
-      x.moveTo(p0[0], p0[1]);
-      x.lineTo(p1[0], p1[1]);
-      x.lineTo(p2[0], p2[1]);
-      x.closePath();
-      x.clip();
-      x.setTransform(x._dpr * a, x._dpr * b, x._dpr * c, x._dpr * dd, x._dpr * e, x._dpr * f);
-      x.drawImage(img, 0, 0);
-      x.restore();
-    }
-    const GX = 6, GY = 10;
-    const LIVE = /* @__PURE__ */ new Set();
-    let listening = false, cursorSet = false;
-    function setCursor(c) {
-      document.documentElement.style.cursor = c;
-      cursorSet = !!c;
-    }
-    function listen() {
-      if (listening) return;
-      listening = true;
-      const find = (e) => {
-        for (const b of LIVE) {
-          if (!b.c.isConnected && !b.carry) {
-            LIVE.delete(b);
-            continue;
-          }
-          if (b.hit(e.clientX, e.clientY)) return b;
-        }
-        return null;
-      };
-      addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
-        const b = find(e);
-        if (b) b.down(e);
-      }, true);
-      addEventListener("pointermove", (e) => {
-        if ([...LIVE].some((b) => b.press)) return;
-        const over = find(e);
-        if (over) setCursor("grab");
-        else if (cursorSet) setCursor("");
-        for (const b of LIVE) b.sense(e, over === b);
-      }, { capture: true, passive: true });
-    }
-    const IDLE_ACTIONS = [["walk", 3], ["hop", 2], ["look", 2], ["stretch", 1], ["tilt", 1], ["wiggle", 1], ["turn", 1]];
-    const pickIdle = () => {
-      let r = Math.random() * IDLE_ACTIONS.reduce((n, [, w]) => n + w, 0);
-      for (const [k, w] of IDLE_ACTIONS) {
-        if ((r -= w) < 0) return k;
-      }
-      return "hop";
+    const duration = {
+      greet: 1.05,
+      highfive: 1.21,
+      poke: 0.74,
+      hop: 0.84,
+      pat: 1.42,
+      wink: 1.07,
+      listen: 1.75,
+      watch: 2.7,
+      stretch: 1.93,
+      step: 2.55,
+      wake: 0.83,
+      land: 0.62,
+      joy: 1.86
     };
+    const idle = {
+      gentle: ["listen", "watch", "stretch", "wink", "step", "watch", "listen", "step"],
+      quiet: ["listen", "step", "watch", "stretch", "listen", "watch", "step", "stretch"],
+      lively: ["watch", "hop", "wink", "step", "greet", "stretch", "hop", "step"]
+    };
+    const blankFace = () => ({ smile: 0, shut: 0, wink: 0, winkSide: 1, concern: 0, surprise: 0, sleep: 0 });
+    function jump(pose, t, height) {
+      const takeOff = bump(t / 0.22);
+      const air = unit((t - 0.2) / 0.57);
+      const rise = 4 * air * (1 - air);
+      const land = bump((t - 0.77) / 0.23);
+      pose.lift += height * rise;
+      pose.squash += 0.063 * takeOff + 0.072 * land - 0.036 * bump(air * 1.65);
+      pose.nod += (takeOff - rise + land) * 3;
+      pose.kick += rise * 0.56;
+    }
     class Buddy {
-      constructor(canvas, url, opt = {}) {
+      constructor(canvas, source, opt = {}) {
         this.c = canvas;
         this.x = canvas.getContext("2d");
-        this.opt = { cols: 1, rows: 1, frames: 1, fps: 8, rowIdle: 0, rowThinking: 0, rowDone: 0, rowError: 0, accent: "#9ddff1", clean: true, ...opt };
-        this.ready = false;
+        this.opt = {
+          cols: 1,
+          rows: 1,
+          frames: 1,
+          fps: 8,
+          rowIdle: 0,
+          rowThinking: 0,
+          rowDone: 0,
+          rowError: 0,
+          accent: "#84cbf5",
+          ...opt
+        };
         this.t = 0;
-        this.last = 0;
+        this.last = null;
+        this.idleFor = 0;
+        this.napUntil = null;
         this.state = "idle";
         this.stateAt = 0;
-        this.lean = 0;
-        this.leanV = 0;
-        this.look = 0;
-        this.lookV = 0;
-        this.action = null;
-        this.nextAction = 2 + Math.random() * 3;
-        this.idleFor = 0;
-        this.asleep = false;
-        this.press = null;
-        this.carry = null;
-        this.layout = null;
-        this.home = null;
-        this.eyes = (() => {
-          const m = /^([^;]+);([^;]+);(#[0-9a-f]{6})(?:;([^;]+))?$/i.exec(this.opt.eyes || "");
-          if (!m) return null;
-          const one2 = (t) => {
-            const [cx, cy, rx, ry] = t.split(",").map(Number);
-            return { cx, cy, rx, ry };
-          };
-          const mouth = m[4] ? (([cx, cy, w]) => ({ cx, cy, w }))(m[4].split(",").map(Number)) : null;
-          return { list: [one2(m[1]), one2(m[2])], skin: m[3], mouth };
-        })();
-        this.wx = 0;
-        this.rubbed = 0;
-        this.rubAt = 0;
-        this.near = false;
-        this.noticedAt = -99;
+        this.breathPhase = 0;
+        this.lastInterest = -10;
+        this.reduced = false;
+        this.gazeX = new Spring();
+        this.gazeY = new Spring();
+        this.neck = new Spring();
+        this.swing = new Spring();
+        this.snooze = new Spring();
+        this.pickup = new Spring();
+        this.pressure = new Spring();
         this.fx = [];
-        this.pointer = null;
-        const prepare = (img2) => {
-          this.src = this.opt.clean ? cleanBorder(img2) : img2;
-          if (!this.src.getContext) {
-            const c = document.createElement("canvas");
-            c.width = img2.width;
-            c.height = img2.height;
-            c.getContext("2d").drawImage(img2, 0, 0);
-            this.src = c;
-          }
-          this.bounds = cellBounds(this.src, this.opt.cols, this.opt.rows);
-          this.ready = true;
-        };
-        canvas.style.pointerEvents = "none";
+        this.pieces = [];
+        this.nextBlink = rand(1.1, 3.1);
+        this.nextIdle = rand(2.9, 5.1);
+        this.noticed = -20;
+        this.lastRub = -10;
+        this.rub = 0;
         this.on = false;
-        if (opt.managed) {
-          prepare(url);
+        this.side = -1;
+        this.roomLeft = this.roomRight = 0.2;
+        this.headroom = 0.2;
+        this.c.style.pointerEvents = "none";
+        if (this.opt.managed) this.prepare(source);
+        else {
+          const img = this.loader = new Image();
+          img.decoding = "async";
+          img.onload = () => {
+            if (this.disposed) return;
+            try {
+              this.prepare(img);
+            } catch {
+              this.failed("\u65E0\u6CD5\u8BFB\u53D6\u56FE\u7247");
+            }
+            this.loader = null;
+          };
+          img.onerror = () => this.failed("\u56FE\u7247\u52A0\u8F7D\u5931\u8D25");
+          img.src = source;
+        }
+      }
+      failed(reason) {
+        if (this.disposed) return;
+        this.error = reason;
+        this.ready = false;
+        this.opt.onError?.(reason);
+      }
+      prepare(img) {
+        const { cols, rows, eyes } = this.opt;
+        const width = img.naturalWidth || img.width, height = img.naturalHeight || img.height;
+        if (!width || !height) return this.failed("\u56FE\u7247\u5C3A\u5BF8\u65E0\u6548");
+        if (width * height > 2048 * 2048) return this.failed("\u56FE\u7247\u8FC7\u5927\uFF0C\u8BF7\u7F29\u5C0F\u540E\u518D\u8BD5");
+        this.rig = root.MineCodexArt?.dango(this.c.ownerDocument, this.opt);
+        if (this.rig) {
+          const [w, h] = this.rig.model.size;
+          this.sheet = { cw: 0, ch: 0, cell: { x: 0, y: 0, w, h } };
+          this.tempo = this.rig.model.tempo;
+          this.ready = true;
           return;
         }
-        const img = new Image();
-        img.decoding = "async";
-        img.onload = () => prepare(img);
-        img.src = url;
-        LIVE.add(this);
-        listen();
-      }
-      // Rubbing the head pets the companion; a pointer arriving from afar gets noticed.
-      sense(e, over) {
-        if (!this.on || !this.layout || this.carry || !this.ready) return;
-        const r = this.c.getBoundingClientRect(), L = this.layout;
-        const dx = e.clientX - (r.left + L.cx), dy = e.clientY - (r.top + L.foot - L.fh * 0.5), d = Math.hypot(dx, dy);
-        const near = d < Math.max(L.fw, L.fh) * 1.3;
-        if (near && !this.near && this.t - this.noticedAt > 10 && this.state === "idle" && !this.asleep && !this.action) {
-          this.noticedAt = this.t;
-          this.action = { kind: "hop", at: this.t, dur: 0.5 };
-          this.emote("!");
+        const single = cols === 1 && rows === 1;
+        const model = single && root.MineCodexArt?.identify(width, height, eyes);
+        if (single && (this.opt.clean ?? !!model)) this.src = cleanBorder(img);
+        else {
+          const c = this.src = this.c.ownerDocument.createElement("canvas");
+          c.width = width;
+          c.height = height;
+          c.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0);
         }
-        this.near = near;
-        const head = over && e.clientY - r.top < L.foot - L.fh * 0.55;
-        if (!head) return;
-        if (this.t - this.rubAt > 1.2) this.rubbed = 0;
-        this.rubbed += Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
-        this.rubAt = this.t;
-        if (this.rubbed > 180 && this.action?.kind !== "pat") {
-          this.rubbed = 0;
-          if (this.asleep) this.wake();
-          this.action = { kind: "pat", at: this.t, dur: 1.2 };
-          this.emote("\u266A");
-          for (let i = 0; i < 3; i++) this.fx.push({ kind: "heart", at: this.t + i * 0.18, x: (Math.random() - 0.5) * 0.5 });
+        this.sheet = measure(this.src, cols, rows);
+        if (!this.sheet) return this.failed("\u56FE\u7247\u6CA1\u6709\u53EF\u89C1\u5185\u5BB9");
+        if (model) this.rig = root.MineCodexArt.prepare(this.src, model);
+        if (this.rig) {
+          this.src.width = this.src.height = 0;
+          this.src = null;
+          this.sheet.alpha = null;
+        } else if (eyes && cols === 1 && rows === 1) {
+          this.hints = root.MineCodexArt?.hints(this.src, eyes);
         }
-      }
-      // Paints over each eye with the skin colour and draws the lid line, following the warped figure.
-      closeEyes(x, pts, cell, flip, fh) {
-        const at = (u, v) => {
-          if (flip) u = 1 - u;
-          const fx = clamp(u, 0, 1) * GX, fy = clamp(v, 0, 1) * GY, i = Math.min(GX - 1, Math.floor(fx)), j = Math.min(GY - 1, Math.floor(fy)), a = fx - i, b = fy - j;
-          const p00 = pts[j * (GX + 1) + i], p10 = pts[j * (GX + 1) + i + 1], p01 = pts[(j + 1) * (GX + 1) + i], p11 = pts[(j + 1) * (GX + 1) + i + 1];
-          return [(p00[0] * (1 - a) + p10[0] * a) * (1 - b) + (p01[0] * (1 - a) + p11[0] * a) * b, (p00[1] * (1 - a) + p10[1] * a) * (1 - b) + (p01[1] * (1 - a) + p11[1] * a) * b];
-        };
-        const SW = this.src.width, SH = this.src.height, lw = Math.max(1.6, fh * 0.016);
-        x.save();
-        x.lineCap = "round";
-        x.lineJoin = "round";
-        for (const e of this.eyes.list) {
-          const u = (e.cx * SW - cell.x) / cell.w, v = (e.cy * SH - cell.y) / cell.h;
-          const c = at(u, v), px = at(u + e.rx * SW / cell.w, v), py = at(u, v + e.ry * SH / cell.h);
-          const ax = [px[0] - c[0], px[1] - c[1]], ay = [py[0] - c[0], py[1] - c[1]];
-          const map = (a, b) => [c[0] + ax[0] * a + ay[0] * b, c[1] + ax[1] * a + ay[1] * b];
-          x.fillStyle = this.eyes.skin;
-          x.shadowColor = this.eyes.skin;
-          x.shadowBlur = lw * 1.2;
-          x.beginPath();
-          for (let k = 0; k <= 28; k++) {
-            const t = k / 28 * TAU2, q = map(Math.cos(t) * 1.2, 0.14 + Math.sin(t) * 1.36);
-            k ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]);
-          }
-          x.fill();
-          x.shadowBlur = 0;
-          x.strokeStyle = "#231c1c";
-          x.lineWidth = lw;
-          x.beginPath();
-          const [l, m, r] = this.mood === "sleep" ? [map(-0.85, 0.05), map(0, 0.62), map(0.85, 0.05)] : [map(-0.8, 0.3), map(0, -0.5), map(0.8, 0.3)];
-          x.moveTo(l[0], l[1]);
-          x.quadraticCurveTo(m[0], m[1], r[0], r[1]);
-          x.stroke();
-        }
-        const M = this.eyes.mouth;
-        if (M && this.mood === "happy") {
-          const u = (M.cx * SW - cell.x) / cell.w, v = (M.cy * SH - cell.y) / cell.h, len = M.w * SW;
-          const c = at(u, v), px = at(u + len / cell.w, v), py = at(u, v + len / cell.h);
-          const ax = [px[0] - c[0], px[1] - c[1]], ay = [py[0] - c[0], py[1] - c[1]];
-          const map = (a, b) => [c[0] + ax[0] * a + ay[0] * b, c[1] + ax[1] * a + ay[1] * b];
-          const ring = (rx, ry, oy) => {
-            x.beginPath();
-            for (let k = 0; k <= 24; k++) {
-              const t = k / 24 * TAU2, q = map(Math.cos(t) * rx, oy + Math.sin(t) * ry);
-              k ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1]);
-            }
-          };
-          x.fillStyle = this.eyes.skin;
-          x.shadowColor = this.eyes.skin;
-          x.shadowBlur = lw * 1.2;
-          ring(1.2, 0.55, 0.05);
-          x.fill();
-          x.shadowBlur = 0;
-          const lip = () => {
-            const a = map(-1, -0.12), b = map(1, -0.12), t = map(0, 0.12), d1 = map(-0.95, 1.25), d2 = map(0.95, 1.25);
-            x.beginPath();
-            x.moveTo(a[0], a[1]);
-            x.quadraticCurveTo(t[0], t[1], b[0], b[1]);
-            x.bezierCurveTo(d2[0], d2[1], d1[0], d1[1], a[0], a[1]);
-            x.closePath();
-          };
-          lip();
-          x.fillStyle = "#7c2a33";
-          x.fill();
-          x.save();
-          lip();
-          x.clip();
-          ring(0.62, 0.34, 0.78);
-          x.fillStyle = "#ef7f86";
-          x.fill();
-          x.restore();
-          lip();
-          x.strokeStyle = "#3a1a1c";
-          x.lineWidth = lw * 0.85;
-          x.stroke();
-        }
-        x.restore();
-      }
-      emote(text2) {
-        this.fx.push({ kind: "emote", at: this.t, text: text2 });
-      }
-      // True when (x, y) in window pixels is on an opaque part of the figure as it stands.
-      hit(x, y) {
-        if (!this.on || !this.ready || !this.layout || this.carry || !this.c.isConnected) return false;
-        const r = this.c.getBoundingClientRect(), L = this.layout, lx = x - r.left, ly = y - r.top;
-        if (!r.width || !r.height || lx < 0 || ly < 0 || lx >= r.width || ly >= r.height) return false;
-        let u = (lx - (L.cx - L.fw / 2)) / L.fw, v = (ly - (L.foot - L.fh)) / L.fh;
-        if (L.pose) {
-          const { a, b, c, d, ox, oy } = L.pose, det = a * d - b * c;
-          if (Math.abs(det) < 0.01) return false;
-          const dx = lx * this.c.clientWidth / r.width - ox, dy = ly * this.c.clientHeight / r.height - oy;
-          u = (dx * d - dy * c) / det;
-          v = (a * dy - b * dx) / det;
-        }
-        if (u < 0 || u > 1 || v < 0 || v > 1) return false;
-        try {
-          const c = L.cell, px = Math.floor(c.x + u * c.w), py = Math.floor(c.y + v * c.h);
-          return this.src.getContext("2d", { willReadFrequently: true }).getImageData(px, py, 1, 1).data[3] > 40;
-        } catch {
-          return true;
-        }
-      }
-      setState(s) {
-        if (s === this.state) return;
-        this.state = s;
-        this.stateAt = this.t;
-        this.action = null;
-        if (this.asleep) this.wake();
-        if (s === "done") {
-          this.burst(16);
-          this.emote("\u266A");
-        }
-      }
-      wake() {
-        this.asleep = false;
-        this.idleFor = 0;
-        this.action = { kind: "startle", at: this.t, dur: 0.55 };
-        this.emote("!");
-      }
-      point(px, py) {
-        if (this.pointer && Math.hypot(px - this.pointer[0], py - this.pointer[1]) > 2) {
-          this.idleFor = 0;
-          if (this.asleep) this.wake();
-        }
-        this.pointer = [px, py];
+        this.tempo = this.rig?.model.tempo || 1;
+        this.ready = true;
       }
       interactive(on) {
         this.on = on;
       }
-      poke() {
-        this.idleFor = 0;
-        if (this.asleep) this.wake();
-        this.action = { kind: "poke", at: this.t, dur: 0.7 };
-        this.fx.push({ kind: "heart", at: this.t, x: (Math.random() - 0.5) * 0.3 });
+      dispose() {
+        this.disposed = true;
+        this.on = this.ready = false;
+        this.controls?.dispose();
+        root.clearTimeout(this.relax);
+        if (this.loader) this.loader.onload = this.loader.onerror = null;
+        this.opt.onError = null;
+        for (const part of this.rig?.parts || []) {
+          part.canvas.width = part.canvas.height = 0;
+        }
+        this.rig = this.sheet = this.layout = null;
+        this.fx.length = this.pieces.length = 0;
+        if (this.src) this.src.width = this.src.height = 0;
+        this.c.width = this.c.height = 0;
       }
-      // A press without moving is a poke. Moving picks the companion up by the back of its collar: the canvas moves to a
-      // window-wide layer so it can be carried anywhere, the body swings under the collar and the legs kick. Letting go
-      // drops it a short way; where it lands becomes its new place (opt.onMove receives the move in pixels).
-      down(e) {
-        if (!this.on || this.carry || !this.layout) return;
-        e.preventDefault();
-        e.stopPropagation();
-        this.press = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
-        setCursor("grabbing");
-        const move = (ev) => {
-          const p = this.press;
-          if (!p) return;
-          p.x = ev.clientX;
-          p.y = ev.clientY;
-          if (!this.carry && Math.hypot(p.x - p.x0, p.y - p.y0) > 5) this.pickUp();
+      // Canvas corners move with the author’s animated layer. Reconstruct the
+      // two transformed axes around the rect's centre (translation and transform
+      // origins cancel). Only do style reads when a pointer is inside the rect.
+      canvasAxes() {
+        const canvas = this.c, w = canvas.clientWidth, h = canvas.clientHeight;
+        let a = 1, b = 0, c = 0, d = 1;
+        for (let n = canvas.parentElement; n; n = n.parentElement) {
+          const transform = root.getComputedStyle(n).transform;
+          if (transform !== "none") {
+            const m = new DOMMatrixReadOnly(transform);
+            [a, b, c, d] = [m.a * a + m.c * b, m.b * a + m.d * b, m.a * c + m.c * d, m.b * c + m.d * d];
+          }
+          if (n.matches(".ly,[data-minecodex-layer]")) break;
+        }
+        const det = a * d - b * c;
+        if (!det || !w || !h) return null;
+        return { a, b, c, d, det, w, h, spanX: Math.abs(a) * w + Math.abs(c) * h, spanY: Math.abs(b) * w + Math.abs(d) * h };
+      }
+      canvasPoint(px, py, r) {
+        const axes = this.canvasAxes();
+        if (!axes) return null;
+        const { a, b, c, d, det, w, h, spanX, spanY } = axes;
+        const u = ((px - r.left) / r.width - 0.5) * spanX;
+        const v = ((py - r.top) / r.height - 0.5) * spanY;
+        return [(0.5 + (u * d - v * c) / det / w) * this.c.width, (0.5 + (v * a - u * b) / det / h) * this.c.height];
+      }
+      // Project a moving wrist back through the same layer rotation and scale.
+      // Called only when a ball is in reach. Unknown sprite sheets use the
+      // outside of the visible frame as a soft contact point.
+      handPoint(side) {
+        const r = this.c.getBoundingClientRect();
+        const axes = this.canvasAxes();
+        if (!axes || !r.width || !r.height) return null;
+        const { a, b, c, d, w, h, spanX, spanY } = axes;
+        const { fw, fh, cx, top } = this.layout;
+        const hand = this.grip || { x: cx + side * fw * 0.36, y: top + fh * 0.68, side };
+        const x = hand.x - w * 0.5, y = hand.y - h * 0.5;
+        return {
+          x: r.left + r.width * (0.5 + (a * x + c * y) / spanX),
+          y: r.top + r.height * (0.5 + (b * x + d * y) / spanY),
+          side: hand.side
         };
-        const up = () => {
-          removeEventListener("pointermove", move, true);
-          removeEventListener("pointerup", up, true);
-          removeEventListener("pointercancel", up, true);
-          setCursor("");
-          const eat = (ev) => {
-            ev.stopPropagation();
-            ev.preventDefault();
-          };
-          addEventListener("click", eat, true);
-          setTimeout(() => removeEventListener("click", eat, true), 0);
-          const carried = this.carry;
-          this.press = null;
-          if (carried) {
-            carried.phase = "falling";
-            carried.vy = Math.min(carried.vy * 0.55, 0);
-            carried.vx = clamp(carried.vx * 0.7, -900, 900);
-          } else this.poke();
+      }
+      // Invert the actual transform for each painted part. A shadow, spark,
+      // transparent corner or gap inside a drawing can never consume a click.
+      partAt(px, py, editing = false) {
+        if (!this.on && !editing || !this.ready || !this.c.isConnected || !this.layout) return null;
+        const r = this.c.getBoundingClientRect();
+        if (!r.width || !r.height || px < r.left || px >= r.right || py < r.top || py >= r.bottom) return null;
+        const point = this.canvasPoint(px, py, r);
+        if (!point) return null;
+        const [x, y] = point;
+        for (let i = this.pieces.length - 1; i >= 0; i--) {
+          const { a, b, c, d, e, f, alpha, width, left, top, right, bottom, name } = this.pieces[i];
+          const det = a * d - b * c;
+          if (!det) continue;
+          const u = ((x - e) * d - (y - f) * c) / det;
+          const v = ((y - f) * a - (x - e) * b) / det;
+          if (u < left || v < top || u >= right || v >= bottom || alpha[Math.floor(v) * width + Math.floor(u)] < 40) continue;
+          if (name === "sprite") {
+            const height = (v - top) / (bottom - top);
+            return height < 0.58 ? "head" : height > 0.87 ? "foot" : "body";
+          }
+          if (name === "head" && this.rig?.model.key === "slime" && v > (bottom - top) * 0.72) return "body";
+          return name;
+        }
+        return null;
+      }
+      hit(x, y) {
+        return !!this.partAt(x, y);
+      }
+      point(x, y) {
+        if (x == null) {
+          this.pointer = null;
+          this.near = false;
+          return;
+        }
+        if (!this.pointer || this.pointer[0] !== x || this.pointer[1] !== y) this.lastInterest = this.t;
+        this.pointer = [x, y];
+      }
+      sense(e, part, covered = false) {
+        if (!this.on || !this.layout || this.reduced || this.held || this.choosing) return;
+        const { clientX: x, clientY: y } = e, prev = this.pointer;
+        this.point(x, y);
+        const { fw, fh, cx, foot } = this.layout;
+        const r = this.c.getBoundingClientRect();
+        const near = Math.hypot(x - r.left - cx, y - r.top - foot + fh * 0.56) < Math.max(fw, fh) * 1.14;
+        if (covered || this.controls?.follow) {
+          this.rub = 0;
+          return;
+        }
+        if (near && !this.near && this.asleep && this.napUntil !== null && this.t - this.napAt > 1) {
+          this.play("wake", x < r.left + cx ? -1 : 1);
+          this.noticed = this.t;
+        }
+        if (near && !this.asleep) {
           this.idleFor = 0;
-          if (this.asleep) this.wake();
-        };
-        addEventListener("pointermove", move, true);
-        addEventListener("pointerup", up, true);
-        addEventListener("pointercancel", up, true);
+          if (!part && !this.near && this.t - this.noticed > 13 && this.state === "idle" && !this.action) {
+            this.noticed = this.t;
+            this.play("greet", x < r.left + cx ? -1 : 1);
+          }
+        }
+        this.near = near;
+        if (part !== "head" || !prev) {
+          this.rub = 0;
+          return;
+        }
+        if (this.t - this.lastRub > 0.53) this.rub = 0;
+        this.lastRub = this.t;
+        this.rub += Math.min(0.22, Math.hypot(x - prev[0], (y - prev[1]) * 0.55) / Math.max(32, fw));
+        if (this.rub > 0.74 && this.action?.kind !== "pat") {
+          this.rub = 0;
+          this.play("pat");
+        }
       }
-      pickUp() {
-        const r = this.c.getBoundingClientRect(), L = this.layout, collar = this.opt.collar ?? 0.5;
-        const region = this.c.closest(".R")?.getBoundingClientRect() ?? r;
-        const px = r.left + L.cx, py = r.top + L.foot - (1 - collar) * L.fh;
-        this.carry = {
-          phase: "held",
-          px,
-          py,
-          vx: 0,
-          vy: 0,
-          ang: 0,
-          angV: 0,
-          collar,
-          fw: L.fw,
-          fh: L.fh,
-          held: 0,
-          origin: { x: r.left + L.cx - this.wx, y: r.top + L.foot },
-          region: { w: region.width, h: region.height }
-        };
-        this.action = null;
+      setState(next) {
+        if (next === this.state) return;
+        this.state = next;
+        this.stateAt = this.t;
+        this.napUntil = null;
         this.asleep = false;
-        this.restoreStyle = this.c.style.cssText;
-        document.body.append(this.c);
-        Object.assign(this.c.style, { position: "fixed", left: "0", top: "0", width: "100vw", height: "100vh", zIndex: "2147483000", pointerEvents: "none", cursor: "grabbing" });
+        this.idleFor = 0;
+        this.action = null;
+        this.fx.length = 0;
+        if (next === "done" && !this.reduced) this.play("joy");
       }
-      land() {
-        const k = this.carry;
-        this.carry = null;
-        const feetX = k.px, feetY = k.ground;
-        this.c.style.cssText = this.restoreStyle || "";
-        if (this.home?.isConnected) this.home.append(this.c);
-        this.wx = 0;
-        this.action = { kind: "poke", at: this.t, dur: 0.45 };
-        for (let i = 0; i < 7; i++) this.fx.push({ kind: "dust", at: this.t, dir: i < 3.5 ? -1 : 1, v: 0.5 + Math.random() * 0.6, s: 0.6 + Math.random() * 0.6 });
-        this.opt.onMove?.(feetX - k.origin.x, feetY - k.origin.y, k.region);
-      }
-      burst(n) {
-        for (let i = 0; i < n; i++) this.fx.push({ kind: "spark", at: this.t, a: Math.random() * TAU2, v: 0.5 + Math.random() * 0.7, s: 0.6 + Math.random() * 0.8 });
-      }
-      // One step of the behaviour loop and one frame of drawing.
-      tick(now, opts = {}) {
-        if (!this.ready) return;
-        const reduced = !!opts.reduced;
-        const dt = this.last ? clamp((now - this.last) / 1e3, 0, 0.05) : 0;
-        this.last = now;
-        if (!reduced) this.t += dt;
-        if (opts.state) this.setState(opts.state);
-        const t = this.t, st = this.state, since = t - this.stateAt;
-        this.idleFor += dt;
-        if (!reduced && st === "idle" && !this.asleep && this.idleFor > 28 && !this.carry) {
+      play(kind, dir = this.pointer && this.pointer[0] < this.c.getBoundingClientRect().left + this.c.clientWidth / 2 ? -1 : 1) {
+        if (!this.ready || this.disposed) return;
+        root.clearTimeout(this.relax);
+        this.idleFor = 0;
+        this.napUntil = null;
+        if (kind === "sleep") {
           this.asleep = true;
           this.action = null;
+          this.fx.length = 0;
+          return;
         }
-        const r = this.c.getBoundingClientRect();
-        let target = 0, lookTarget = 0;
-        if (this.pointer && r.width) {
-          const cx = r.left + r.width / 2, cy = r.top + r.height * 0.55;
-          const dx = (this.pointer[0] - cx) / Math.max(200, r.width * 3), dy = (this.pointer[1] - cy) / 600;
-          target = clamp(dx, -1, 1) * 0.07;
-          lookTarget = clamp(dx * 1.6, -1, 1);
+        if (this.asleep && kind !== "joy" && kind !== "pat") kind = "wake";
+        this.asleep = false;
+        if (!Object.hasOwn(duration, kind)) return;
+        this.action = { kind, at: this.t, duration: duration[kind] / this.tempo, dir };
+        this.nextIdle = this.t + this.action.duration + rand(4.4, 8.5);
+        if (this.reduced) {
+          this.relax = root.setTimeout(() => {
+            this.action = null;
+            this.controls?.repaint();
+          }, 850);
+          return;
         }
-        if (this.asleep || st === "error") {
-          target = 0;
-          lookTarget = 0;
-        }
-        const spring = (v, vel, goal, k2 = 38, damp = 9) => {
-          const a = (goal - v) * k2 - vel * damp;
-          vel += a * dt;
-          return [v + vel * dt, vel];
-        };
-        [this.lean, this.leanV] = spring(this.lean, this.leanV, target);
-        [this.look, this.lookV] = spring(this.look, this.lookV, lookTarget, 30, 8);
-        const P = { sx: 1, sy: 1, jump: 0, shake: 0, tilt: 0, head: this.look * 0.06, bend: this.lean, turn: 1, droop: 0, rot: 0 };
-        const breathRate = this.asleep ? 0.45 : st === "thinking" ? 0.9 : 0.32;
-        const breath = Math.sin(t * TAU2 * breathRate);
-        P.sy += 0.018 * breath * (this.asleep ? 1.6 : 1);
-        P.sx -= 8e-3 * breath;
-        if (st === "idle" && !this.asleep && !this.carry && !this.action && t > this.nextAction) {
-          const kind = pickIdle();
-          const reach = (this.layout?.fw ?? 80) * 0.55, dir = Math.abs(this.wx) > reach * 0.4 ? -Math.sign(this.wx) : Math.random() < 0.5 ? -1 : 1;
-          this.action = {
+        if (kind === "pat") this.emit("heart", 3);
+        if (kind === "wink" || kind === "poke") this.emit("heart", 1);
+        if (kind === "joy") this.emit("motif", 10);
+        if (kind === "hop") this.emit("motif", 4);
+        if (kind === "highfive") this.emit("touch", 3);
+        if (kind === "wake") this.emit("spark", 2);
+        if (kind === "land") this.emit("dust", 6);
+      }
+      poke(part) {
+        this.play({ head: "wink", foot: "hop", hand: "highfive" }[part] || "poke");
+      }
+      hold(active) {
+        this.action = null;
+        this.held = active;
+        this.napUntil = null;
+        this.idleFor = 0;
+        this.asleep = false;
+        this.push = 0;
+        if (active) this.heldAt = this.t;
+        this.fx.length = 0;
+        if (!active && !this.reduced) this.play("land");
+      }
+      emit(kind, n) {
+        const phase = rand(-0.22, 0.22);
+        for (let i = 0; i < n; i++) {
+          const side = i % 2 ? 1 : -1;
+          this.fx.push({
             kind,
-            at: t,
-            dur: { walk: 1.6, hop: 0.55, look: 1.8, stretch: 1.1, tilt: 1.4, wiggle: 0.9, turn: 1.1 }[kind],
-            dir,
-            from: this.wx,
-            to: clamp(this.wx + dir * reach * (0.5 + Math.random() * 0.5), -reach * 1.2, reach * 1.2)
-          };
+            at: this.t + (kind === "heart" ? i * 0.18 : i * 0.02),
+            dir: this.action?.dir || this.side,
+            a: phase + TAU2 * i / n,
+            s: rand(0.78, 1.19),
+            side,
+            drift: rand(0.3, 0.9)
+          });
+        }
+        if (this.fx.length > 22) this.fx.splice(0, this.fx.length - 22);
+      }
+      blink(t) {
+        const u = t - this.nextBlink;
+        if (u < 0) return 0;
+        if (u > 0.255) {
+          this.nextBlink = t + (this.doubleBlink ? 0.105 : rand(2.35, 5.35));
+          this.doubleBlink = !this.doubleBlink && Math.random() < 0.13;
+          return 0;
+        }
+        return smooth(u / 0.077) * smooth((0.255 - u) / 0.128);
+      }
+      tick(now, { state = "idle", reduced = false } = {}) {
+        if (!this.ready) return;
+        const dt = this.last === null || reduced || this.reduced ? 0 : clamp((now - this.last) / 1e3, 0, 0.075);
+        this.last = now;
+        if (this.reduced !== reduced) {
+          this.reduced = reduced;
+          this.napUntil = null;
+          this.controls?.dismiss(false);
+          this.action = null;
+          this.asleep = false;
+          this.fx.length = 0;
+          this.idleFor = 0;
+          for (const spring of [this.gazeX, this.gazeY, this.neck, this.snooze, this.swing, this.pickup, this.pressure]) spring.reset();
+        }
+        this.t += dt;
+        this.setState(state);
+        this.controls?.advance(dt);
+        if (reduced) {
+          const key = [state, this.action?.kind, this.asleep, this.c.clientWidth, this.c.clientHeight, root.devicePixelRatio].join("/");
+          if (this.lastStill === key) return;
+          this.lastStill = key;
+        } else this.lastStill = null;
+        const t = this.t;
+        if (this.action && t - this.action.at >= this.action.duration) this.action = null;
+        const free = state === "idle" && !this.held && !this.pressing && !this.controls?.follow && !this.choosing && !this.action;
+        if (free && !reduced && this.asleep && this.napUntil !== null && t >= this.napUntil) {
+          this.asleep = false;
+          this.play("stretch", this.side);
+        } else if (free && !reduced && !this.asleep) {
+          this.idleFor += dt;
+          if (this.idleFor > 35) {
+            this.play("sleep");
+            this.napAt = t;
+            this.napUntil = t + rand(25, 42) / this.tempo;
+          } else if (t > this.nextIdle) {
+            const list = this.tempo > 1.07 ? idle.lively : this.tempo < 0.95 ? idle.quiet : idle.gentle;
+            let i = Math.floor(Math.random() * list.length);
+            if (list[i] === this.idleKind) i = (i + 1) % list.length;
+            this.idleKind = list[i];
+            const quiet = this.idleFor;
+            const dir = this.roomRight < 0.2 || this.roomLeft < 0.2 ? this.side : Math.random() < 0.5 ? -1 : 1;
+            this.play(this.idleKind, dir);
+            this.idleFor = quiet;
+          }
+        }
+        const pose = this.pose(dt);
+        this.draw(pose);
+        this.controls?.follow?.afterDraw?.();
+      }
+      pose(dt) {
+        const t = this.t, state = this.state, since = t - this.stateAt;
+        const P = {
+          ...blankFace(),
+          lookX: 0,
+          lookY: 0,
+          tilt: 0,
+          nod: 0,
+          rock: 0,
+          lift: 0,
+          squash: 0,
+          step: 0,
+          kick: 0,
+          stride: 0,
+          sway: 0,
+          wave: 0,
+          waveSide: 1
+        };
+        if (this.reduced) {
+          if (state === "done" || this.action) P.smile = P.shut = 1;
+          if (state === "error") P.concern = 1;
+          if (this.asleep) P.sleep = P.shut = 1;
+          return P;
+        }
+        const time = t * this.tempo;
+        const sleep = P.sleep = this.snooze.to(this.asleep ? 1 : 0, 7.5, dt);
+        const picked = this.pickup.to(this.held ? 1 : 0, 21, dt);
+        this.breathPhase = (this.breathPhase + dt * this.tempo * (2.08 - sleep * 0.87)) % TAU2;
+        const breath = Math.sin(this.breathPhase) * 0.011;
+        P.squash = -breath + sleep * 0.045;
+        P.nod = -breath * 165 + sleep * 6;
+        P.rock = Math.sin(time * 1.29) * 9e-3;
+        P.shut = Math.max(sleep, this.blink(t));
+        let tx = Math.sin(time * 0.61) * 0.18, ty = 0.02;
+        const target = this.target || (t - this.lastInterest < 4.5 || this.near ? this.pointer : null);
+        if (target && !this.asleep) {
+          const r = this.c.getBoundingClientRect();
+          tx = clamp((target[0] - r.left - r.width / 2) / Math.max(45, r.width * 0.66), -1, 1);
+          ty = clamp((target[1] - r.top - r.height * 0.59) / Math.max(60, r.height * 0.75), -1, 1);
+        }
+        if (state === "thinking") {
+          const glance = smooth(Math.sin(time * 2.45) * 1.6 + 0.5);
+          tx = this.side * (0.28 + 0.42 * glance);
+          ty = -0.48 + 0.64 * glance;
+          P.nod += 3 * Math.sin(time * 4.2);
+          P.tilt += 0.045 * Math.sin(time * 2.15);
+        } else if (state === "error") {
+          P.concern = smooth(since / 0.32);
+          P.rock += Math.sin(since * 29) * 0.045 * (1 - smooth(since / 0.64));
+          P.nod += P.concern * 5;
+          P.squash += P.concern * 0.034;
+          P.tilt -= P.concern * 0.052;
+          ty = 0.76;
+          tx *= 0.24;
+        } else if (state === "done") {
+          P.smile = 0.38 * smooth(since / 0.35);
         }
         const A = this.action;
         if (A) {
-          const p = (t - A.at) / A.dur;
-          if (p >= 1) {
-            this.action = null;
-            this.nextAction = t + 2.5 + Math.random() * 4.5;
-          } else switch (A.kind) {
+          const p = unit((t - A.at) / A.duration), dir = A.dir;
+          const env = windowed(p, 0, 1, 0.21);
+          switch (A.kind) {
+            case "poke":
             case "hop":
-            case "startle": {
-              const pre = 0.22, h = A.kind === "startle" ? 0.16 : 0.11;
-              if (p < pre) {
-                const q = p / pre;
-                P.sy *= 1 - 0.1 * bump(q);
-                P.sx *= 1 + 0.07 * bump(q);
-              } else {
-                const q = (p - pre) / (1 - pre);
-                P.jump += h * bump(q);
-                P.sy *= 1 + 0.06 * bump(q * 2);
-                P.sx *= 1 - 0.04 * bump(q * 2);
-                if (q > 0.85) {
-                  const l = (q - 0.85) / 0.15;
-                  P.sy *= 1 - 0.06 * bump(l);
-                  P.sx *= 1 + 0.05 * bump(l);
-                }
+            case "wake":
+              jump(P, p, A.kind === "hop" ? 0.143 : 0.092);
+              P.rock += dir * 0.055 * Math.sin(p * TAU2) * env;
+              if (A.kind === "wake") P.surprise = env;
+              else {
+                P.smile = env;
+                P.shut = Math.max(P.shut, windowed(p, 0.16, 0.79, 0.13));
               }
               break;
-            }
-            case "look":
-              P.head += A.dir * 0.09 * Math.sin(p * TAU2) * smooth(p * 4) * smooth((1 - p) * 4);
-              P.bend += A.dir * 0.025 * Math.sin(p * TAU2);
+            case "joy":
+              jump(P, p / 0.53, 0.15);
+              jump(P, (p - 0.53) / 0.34, 0.068);
+              P.tilt += Math.sin(p * TAU2) * env * 0.076;
+              P.smile = Math.max(P.smile, env);
+              P.shut = Math.max(P.shut, windowed(p, 0.1, 0.91, 0.13));
+              break;
+            case "wink":
+              P.wink = windowed(p, 0.04, 0.79, 0.17);
+              P.winkSide = dir > 0 ? 1 : 0;
+              P.tilt += dir * env * 0.085;
+              P.rock += dir * bump(p) * 0.037;
+              P.smile = 0.85 * env;
+              P.squash += 0.047 * bump(p * 3) - 0.032 * bump((p - 0.29) * 2);
+              break;
+            case "pat":
+              P.smile = env;
+              P.shut = Math.max(P.shut, env);
+              P.tilt += dir * 0.073 * Math.sin(p * TAU2 * 1.1) * env;
+              P.nod += 4 * Math.sin(p * TAU2 * 2.5) * env;
+              P.squash += env * (0.021 + 0.036 * Math.sin(p * TAU2 * 2.5));
+              break;
+            case "step":
+              P.stride = dir * 0.198 * bump(p) ** 2;
+              P.step = Math.sin(TAU2 * p * 3) * env;
+              P.lift += 0.036 * Math.abs(P.step);
+              P.rock += 0.05 * P.step;
+              tx = dir * Math.cos(p * Math.PI);
               break;
             case "stretch":
-              P.sy *= 1 + 0.07 * bump(p * 1.4) - 0.05 * bump((p - 0.65) * 3);
-              P.sx *= 1 - 0.035 * bump(p * 1.4);
+              P.squash -= 0.042 * bump(p * 1.24) - 0.04 * bump((p - 0.7) * 3.33);
+              P.nod -= 4 * bump(p);
+              P.shut = Math.max(P.shut, windowed(p, 0.16, 0.78, 0.23));
+              P.surprise = windowed(p, 0.22, 0.77, 0.24) * 0.87;
               break;
-            case "tilt":
-              P.tilt += A.dir * 0.16 * bump(p);
-              break;
-            case "wiggle":
-              P.bend += 0.05 * Math.sin(p * TAU2 * 2) * bump(p);
-              break;
-            case "walk": {
-              const steps = 4, q = p * steps % 1;
-              this.wx = A.from + (A.to - A.from) * smooth(p);
-              P.jump += 0.035 * bump(q);
-              P.sy *= 1 - 0.04 * bump((q - 0.8) * 5);
-              P.bend += A.dir * 0.06 * bump(p);
-              break;
-            }
-            case "pat": {
-              P.sy *= 1 - 0.05 * bump(p * 3 % 1);
-              P.sx *= 1 + 0.03 * bump(p * 3 % 1);
-              P.tilt += 0.1 * Math.sin(p * TAU2 * 1.5) * bump(p);
+            case "watch": {
+              const angle = p * TAU2 * 1.14;
+              P.visitor = { dx: dir * (0.45 - 0.22 * Math.sin(angle)), dy: 0.08 + 0.105 * Math.cos(angle), alpha: env };
+              tx = dir * env * (0.77 - 0.27 * Math.sin(angle));
+              ty = -env * (0.71 - 0.17 * Math.cos(angle));
+              P.tilt += dir * 0.038 * env * Math.cos(angle - 0.55);
+              P.smile = 0.47 * windowed(p, 0.41, 1, 0.24);
+              P.waveSide = dir;
+              P.wave = 0.62 * windowed(p, 0.45, 0.91, 0.17);
               break;
             }
-            case "turn":
-              P.turn = 1 - 2 * smooth(clamp((p - 0.15) / 0.2, 0, 1)) * (1 - smooth(clamp((p - 0.65) / 0.2, 0, 1)));
+            case "highfive":
+              P.waveSide = dir;
+              P.wave = env * (1.3 + 0.44 * Math.sin(p * TAU2 * 2.6));
+              P.smile = env;
+              P.shut = Math.max(P.shut, windowed(p, 0.23, 0.67, 0.14));
+              P.tilt += dir * 0.073 * env;
+              P.rock -= dir * 0.058 * bump(p);
+              P.lift += 0.045 * bump((p - 0.1) * 1.42);
               break;
-            case "poke": {
-              const q = p;
-              P.sy *= 1 - 0.14 * bump(q * 3);
-              P.sx *= 1 + 0.1 * bump(q * 3);
-              if (q > 0.3) P.jump += 0.09 * bump((q - 0.3) / 0.7);
-              P.tilt += 0.08 * Math.sin(q * TAU2 * 2) * (1 - q);
+            case "greet":
+            case "listen":
+              P.waveSide = dir;
+              P.tilt += dir * 0.067 * bump(p);
+              P.nod -= 3 * bump(p);
+              if (A.kind === "listen") tx = dir * Math.sin(p * TAU2);
+              else P.wave = env * (1.34 + 0.36 * Math.sin(p * TAU2 * 2));
               break;
-            }
+            case "land":
+              P.squash += 0.093 * bump(p * 2.85) - 0.028 * bump((p - 0.33) * 2.3);
+              P.shut = Math.max(P.shut, windowed(p, 0, 0.49, 0.12));
+              P.smile = 0.64 * env;
+              break;
           }
         }
-        if (st === "thinking") {
-          const beat = t * 1.1 % 1;
-          P.jump += 0.035 * bump(beat * 1.6);
-          P.sy *= 1 - 0.03 * bump((beat - 0.55) * 4);
-          P.tilt += 0.07 * Math.sin(t * 2.2);
-          P.head += 0.03 * Math.sin(t * 1.3);
-        } else if (st === "done") {
-          if (since < 1) {
-            const p = since;
-            P.jump += 0.26 * bump(p / 0.8);
-            P.turn = Math.cos(TAU2 * smooth(p / 0.8));
-            if (p < 0.12) {
-              P.sy *= 0.88;
-              P.sx *= 1.08;
-            }
-          } else {
-            const q = (since - 1) * 1.6 % 1;
-            P.jump += 0.06 * bump(q) * (since < 3.5 ? 1 : 0.3);
-            P.tilt += 0.05 * Math.sin(since * 4);
-            if (Math.random() < dt * 1.5) this.burst(2);
+        const pressure = this.pressure.to(this.pressing && !this.held ? 1 : 0, 33, dt);
+        P.squash += 0.048 * pressure;
+        P.nod += 4 * pressure;
+        if (this.travel) {
+          const beat = Math.sin(t * 15);
+          P.step = beat * this.travel;
+          P.lift += 0.073 * Math.abs(P.step);
+          P.rock += 0.074 * P.step;
+          P.smile = Math.max(P.smile, this.travel * 0.84);
+          if (!this.target) ty = -0.7;
+        }
+        const game = this.controls?.follow;
+        if (game?.toy) {
+          const grasp = P.grasp = game.grasp;
+          P.waveSide = game.dir;
+          P.wave = 0.77 * grasp;
+          P.smile = Math.max(P.smile, grasp * 0.72);
+          if (!game.caught) P.shut *= 0.1;
+          else {
+            tx = this.side * 0.51;
+            ty = 0.07;
           }
-        } else if (st === "error") {
-          if (since < 0.7) P.shake = Math.sin(since * 70) * 0.045 * (1 - since / 0.7);
-          P.droop = smooth(since / 0.6) * 0.05;
-          P.tilt -= smooth(since / 0.6) * 0.1;
-          P.sy *= 1 - 0.04 * smooth(since / 0.6);
         }
-        if (this.asleep) {
-          P.tilt += 0.18;
-          P.droop += 0.04;
-          P.bend *= 0.2;
+        if (picked > 1e-3) {
+          this.push *= Math.exp(-dt * 7);
+          const sway = this.swing.to(this.push, 18, dt);
+          P.sway = sway * 0.25 * picked;
+          P.kick = picked * (0.7 + Math.sin((t - this.heldAt) * 16) * 0.43);
+          P.step = Math.sin(t * 13) * picked;
+          P.surprise = picked * (1 - smooth((t - this.heldAt - 0.46) / 0.33));
+          P.smile = picked * 0.61 * smooth((t - this.heldAt - 0.64) / 0.25);
+          P.tilt -= sway * 0.078;
+          P.lift += 0.06 * picked;
+          P.squash -= 0.042 * picked;
         }
-        const k = this.carry;
-        if (k) {
-          const step = Math.max(dt, 1 / 120);
-          if (k.phase === "held" && this.press) {
-            const ax = (this.press.x - k.px) * 260 - k.vx * 26, ay = (this.press.y - k.py) * 260 - k.vy * 26;
-            k.vx += ax * step;
-            k.vy += ay * step;
-            k.px += k.vx * step;
-            k.py += k.vy * step;
-            k.held += step;
-            const arm = k.fh * 0.4, g = 2400;
-            k.angV += (-(g / arm) * Math.sin(k.ang) - k.angV * 4 - ax / arm * 0.45) * step;
-            k.ang = clamp(k.ang + k.angV * step, -0.32, 0.32);
-            k.ground = k.py + (1 - k.collar) * k.fh + k.fh * 0.16;
-          } else {
-            k.vy += 2600 * step;
-            k.py += k.vy * step;
-            k.px += k.vx * step;
-            k.vx *= Math.pow(0.05, step);
-            k.angV += (-k.ang * 90 - k.angV * 9) * step;
-            k.ang += k.angV * step;
-            if (k.py + (1 - k.collar) * k.fh >= k.ground) {
-              k.py = k.ground - (1 - k.collar) * k.fh;
-              this.land();
-            }
-          }
-          P.tilt = this.carry ? -k.ang * 0.35 : 0;
-          P.bend = 0;
-          P.head = 0;
-          P.jump = 0;
-          P.sy = 1;
-          P.sx = 1;
-        }
-        if (reduced) Object.assign(P, { sx: 1, sy: 1, jump: 0, shake: 0, tilt: 0, head: 0, bend: 0, turn: 1, droop: 0 });
-        this.mood = this.asleep ? "sleep" : A?.kind === "pat" || st === "done" && since < 3.5 ? "happy" : null;
-        this.draw(P, reduced);
+        P.lookX = this.gazeX.to(tx, 15, dt);
+        P.lookY = this.gazeY.to(ty, 14, dt);
+        P.tilt += this.neck.to(0.045 * P.lookX + 0.079 * sleep, 7.5, dt);
+        P.rock += (0.031 * P.lookX + 0.048 * sleep) * (1 - picked);
+        P.nod += P.lookY * 4;
+        if (!this.rig) P.rock += P.tilt * 0.73;
+        return P;
       }
-      draw(P, reduced) {
-        const c = this.c, x = this.x;
-        const W = c.clientWidth, H = c.clientHeight;
-        if (!W || !H) return;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2, this.opt.managed ? Math.sqrt(1024 * 1024 / (W * H)) : 2);
-        if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
-          c.width = Math.round(W * dpr);
-          c.height = Math.round(H * dpr);
+      draw(P) {
+        const x = this.x, canvas = this.c;
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w || !h) return;
+        const dpr = Math.min(
+          this.opt.pixel ? 1 : Math.max(1.5, root.devicePixelRatio || 1),
+          2,
+          Math.sqrt(1024 * 1024 / (w * h))
+        );
+        const pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
+        if (canvas.width !== pw || canvas.height !== ph) {
+          canvas.width = pw;
+          canvas.height = ph;
         }
-        x._dpr = dpr;
-        x.setTransform(dpr, 0, 0, dpr, 0, 0);
-        x.clearRect(0, 0, W, H);
-        const o = this.opt, st = this.state;
-        const row = st === "thinking" ? o.rowThinking : st === "done" ? o.rowDone : st === "error" ? o.rowError : o.rowIdle;
-        const frame = reduced ? 0 : Math.floor(this.t * o.fps) % Math.max(1, o.frames);
-        const cell = this.bounds?.[row * o.cols + frame] || { x: 0, y: 0, w: this.src.width, h: this.src.height };
-        const K = this.carry;
-        let fw, fh, foot, fx0, fy0;
-        if (K) {
-          fw = K.fw;
-          fh = K.fh;
-          fx0 = K.px - fw / 2;
-          fy0 = K.py - K.collar * fh;
-          foot = K.ground;
+        x.setTransform(pw / w, 0, 0, ph / h, 0, 0);
+        x.clearRect(0, 0, w, h);
+        x.imageSmoothingEnabled = !this.opt.pixel;
+        x.imageSmoothingQuality = "medium";
+        const o = this.opt, { cell, cw, ch } = this.sheet;
+        const row = this.state === "thinking" ? o.rowThinking : this.state === "done" ? o.rowDone : this.state === "error" ? o.rowError : o.rowIdle;
+        const frame = this.reduced ? 0 : Math.floor(this.t * o.fps) % o.frames;
+        const ax = frame * cw + cell.x, ay = row * ch + cell.y;
+        const k = Math.min(0.637 * w / cell.w, 0.689 * h / cell.h);
+        const fw = cell.w * k, fh = cell.h * k;
+        const foot = h * 0.936;
+        const cx = w * 0.5 + fw * clamp(P.stride, -this.roomLeft, this.roomRight);
+        const lift = Math.min(P.lift, this.headroom) * fh;
+        const top = foot - lift - fh * (1 - P.squash);
+        this.layout = { fw, fh, cx, foot, top };
+        this.pieces.length = 0;
+        this.grip = null;
+        const air = unit(P.lift * 6);
+        x.save();
+        x.translate(cx, foot);
+        x.scale(fw * (0.52 - 0.16 * air), fh * (0.066 - 0.022 * air));
+        const shadow = x.createRadialGradient(0, 0, 0, 0, 0, 1);
+        shadow.addColorStop(0, "#13132282");
+        shadow.addColorStop(0.56, "#17132746");
+        shadow.addColorStop(1, "#18152500");
+        x.globalAlpha = 0.85 - 0.54 * air;
+        x.fillStyle = shadow;
+        x.fillRect(-1, -1, 2, 2);
+        x.restore();
+        const savePart = (name, alpha, width, left, top2, right, bottom) => {
+          const { a, b, c, d, e, f } = x.getTransform();
+          this.pieces.push({ a, b, c, d, e, f, alpha, width, left, top: top2, right, bottom, name });
+        };
+        x.save();
+        x.translate(cx, foot - lift);
+        x.rotate(P.rock);
+        x.translate(0, -fh * 0.58);
+        x.rotate(P.sway);
+        x.translate(0, fh * 0.58);
+        x.scale(1 + P.squash * 0.62, 1 - P.squash);
+        if (o.face && !this.rig && !this.reduced) {
+          if (Math.abs(P.lookX) > 0.19) this.facingLeft = P.lookX < 0;
+          if (this.facingLeft) x.scale(-1, 1);
+        }
+        x.scale(k, k);
+        x.translate(-ax - cell.w * 0.5, -ay - cell.h);
+        if (this.rig) {
+          root.MineCodexArt.draw(x, this.rig, P, (part, name, side, u, v) => {
+            const { canvas: canvas2, left, top: top2, alpha } = part;
+            x.drawImage(canvas2, left, top2);
+            x.save();
+            x.translate(left, top2);
+            savePart(name, alpha, canvas2.width, 0, 0, canvas2.width, canvas2.height);
+            if (name === "hand" && (!this.grip || side === P.waveSide)) {
+              const m = this.pieces[this.pieces.length - 1];
+              this.grip = {
+                x: (m.a * (u - left) + m.c * (v - top2) + m.e) * w / pw,
+                y: (m.b * (u - left) + m.d * (v - top2) + m.f) * h / ph,
+                side
+              };
+            }
+            x.restore();
+          });
         } else {
-          const boxW = W * 0.72, boxH = H * 0.74, k = Math.min(boxW / cell.w, boxH / cell.h);
-          const room = W * 0.2;
-          this.wx = clamp(this.wx, -room, room);
-          fw = cell.w * k;
-          fh = cell.h * k;
-          foot = H * 0.94;
-          fx0 = W / 2 + this.wx - fw / 2;
-          fy0 = foot - fh;
-          this.layout = { cx: W / 2 + this.wx, foot, fw, fh, cell };
-        }
-        const lift = P.jump * H;
-        const height = K ? clamp((K.ground - (K.py + (1 - K.collar) * fh)) / (fh * 0.8), 0, 1) : 0;
-        const air = clamp(P.jump * 4 + height, 0, 1), sx0 = K ? K.px : W / 2 + this.wx;
-        x.save();
-        x.globalAlpha = 0.28 * (1 - air * 0.6);
-        x.fillStyle = "#000";
-        x.beginPath();
-        x.ellipse(sx0, foot, fw * 0.36 * (1 - air * 0.35), fh * 0.035 * (1 - air * 0.35), 0, 0, TAU2);
-        x.filter = "blur(3px)";
-        x.fill();
-        x.restore();
-        const neck = 0.4, pts = [];
-        const ox = K ? K.px : W / 2 + this.wx, oy = foot;
-        const struggle = K && K.phase === "held" ? smooth((K.held - 0.25) / 0.3) * (1 - clamp(Math.abs(K.angV) / 4, 0, 1)) : 0;
-        for (let j = 0; j <= GY; j++) for (let i = 0; i <= GX; i++) {
-          const u = i / GX, v = j / GY;
-          let px = fx0 + u * fw, py = fy0 + v * fh;
-          if (K) {
-            let dx = px - K.px, dy = py - K.py;
-            if (v > 0.78) {
-              const w = (v - 0.78) / 0.22;
-              dx += Math.sin(this.t * 13 + u * 2.4) * 0.035 * fw * w * struggle;
-            }
-            const a = K.ang;
-            pts.push([K.px + dx * Math.cos(a) - dy * Math.sin(a), K.py + dx * Math.sin(a) + dy * Math.cos(a)]);
-            continue;
-          }
-          px = ox + (px - ox) * P.sx * P.turn;
-          py = oy - (oy - py) * P.sy;
-          const rock = clamp(P.bend * 0.6 + P.tilt * 0.3 + P.head * 0.5, -0.06, 0.06);
-          if (rock) {
-            const dx0 = px - ox, dy0 = py - oy;
-            px = ox + dx0 * Math.cos(rock) - dy0 * Math.sin(rock);
-            py = oy + dx0 * Math.sin(rock) + dy0 * Math.cos(rock);
-          }
-          py += P.droop * fh * 0.4 * (1 - v);
-          px += P.shake * fw;
-          py -= lift;
-          pts.push([px, py]);
-        }
-        const src = (i, j) => [cell.x + i / GX * cell.w, cell.y + j / GY * cell.h];
-        const flip = P.turn < 0;
-        x.save();
-        if (!K && this.opt.managed) {
-          const [ox2, oy2] = pts[0], right = pts[GX], bottom = pts[GY * (GX + 1)];
-          const a = right[0] - ox2, b = right[1] - oy2, c0 = bottom[0] - ox2, d = bottom[1] - oy2;
-          this.layout.pose = { a, b, c: c0, d, ox: ox2, oy: oy2 };
-          x.imageSmoothingEnabled = !this.opt.pixel;
-          x.transform(a, b, c0, d, ox2, oy2);
-          x.drawImage(this.src, cell.x, cell.y, cell.w, cell.h, 0, 0, 1, 1);
-        } else for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
-          const a = pts[j * (GX + 1) + i], b = pts[j * (GX + 1) + i + 1], cc = pts[(j + 1) * (GX + 1) + i], d = pts[(j + 1) * (GX + 1) + i + 1];
-          const si = flip ? GX - i : i, si1 = flip ? GX - i - 1 : i + 1;
-          tri(x, this.src, src(si, j), src(si1, j), src(si, j + 1), a, b, cc);
-          tri(x, this.src, src(si1, j), src(si1, j + 1), src(si, j + 1), b, d, cc);
+          x.drawImage(this.src, ax, ay, cell.w, cell.h, ax, ay, cell.w, cell.h);
+          if (this.hints) root.MineCodexArt.expression(x, this.src, this.hints, P);
+          savePart("sprite", this.sheet.alpha, this.src.width, ax, ay, ax + cell.w, ay + cell.h);
         }
         x.restore();
-        x.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (this.eyes && this.mood) this.closeEyes(x, pts, cell, !this.opt.managed && flip, fh);
-        const headX = K ? K.px : W / 2 + this.wx, headY = K ? fy0 : fy0 - lift;
-        this.overlays(x, headX, headY, fw, fh, reduced);
+        this.effects(x, cx + fh * (P.rock + P.tilt * 0.57), top, fw, fh, foot, P.visitor);
       }
-      overlays(x, hx, hy, fw, fh, reduced) {
-        const t = this.t, st = this.state, acc = this.opt.accent, s = Math.max(10, fw * 0.13), side = this.opt.side ?? -1;
-        x.save();
-        x.textAlign = "center";
-        x.textBaseline = "middle";
-        if (st === "thinking" && !this.asleep) {
-          const bx = hx + side * fw * 0.48, by = hy + fh * 0.02;
-          x.fillStyle = "rgba(255,255,255,.94)";
-          x.strokeStyle = "rgba(20,30,45,.18)";
-          x.lineWidth = 1;
+      effects(x, hx, hy, fw, fh, foot, visitor) {
+        const t = this.t, s = Math.max(6, Math.min(fw, fh) * 0.127);
+        const side = this.side, red = this.reduced, mood = this.state;
+        const accent = this.opt.accent;
+        const motif = this.rig?.model.motif || "spark";
+        if (!this.held && (mood === "thinking" || mood === "error")) {
+          x.save();
+          const error = mood === "error";
+          x.translate(hx + side * fw * 0.445, Math.max(s * 1.18, hy + s * 0.06) + (red ? 0 : Math.sin(t * 3) * s * 0.09));
+          x.scale(s, s);
+          x.fillStyle = "#fffffff5";
+          x.strokeStyle = "#26223748";
+          x.lineWidth = 0.065;
           x.beginPath();
-          x.ellipse(bx, by, s * 1.55, s * 0.95, 0, 0, TAU2);
+          x.roundRect(error ? -0.91 : -1.41, -0.84, error ? 1.82 : 2.82, 1.68, 0.8);
+          x.fill();
+          x.stroke();
+          x.fillStyle = "#fffcf7";
+          dot(x, -side * 0.69, 1, 0.19);
+          dot(x, -side * 1.08, 1.31, 0.105);
+          if (error) {
+            x.fillStyle = "#b6443b";
+            x.beginPath();
+            x.roundRect(-0.098, -0.53, 0.196, 0.68, 0.09);
+            x.fill();
+            dot(x, 0, 0.406, 0.118);
+          } else {
+            x.fillStyle = "#423d56";
+            for (let i = 0; i < 3; i++) {
+              const q = red ? 0.6 : (Math.sin(t * 6 - i * 1.28) + 1) * 0.5;
+              x.globalAlpha = 0.45 + q * 0.55;
+              dot(x, (i - 1) * 0.59, 0.13 - 0.25 * q, 0.144 + 0.034 * q);
+            }
+          }
+          x.restore();
+        }
+        if (red) return;
+        if (this.asleep) {
+          x.save();
+          x.strokeStyle = "#fff";
+          x.lineJoin = x.lineCap = "round";
+          x.shadowColor = "#31283c88";
+          x.shadowBlur = 2;
+          for (let i = 0; i < 2; i++) {
+            const p = (t * 0.46 + i * 0.5) % 1;
+            x.save();
+            x.translate(hx + side * (fw * 0.29 + s * p * 1.63), hy + s * (0.43 - p * 1.83));
+            x.scale(s * (0.53 + p * 0.52), s * (0.53 + p * 0.52));
+            x.rotate(0.19 * side);
+            x.lineWidth = 0.21;
+            x.globalAlpha = bump(p);
+            x.beginPath();
+            x.moveTo(-0.38, -0.4);
+            x.lineTo(0.38, -0.4);
+            x.lineTo(-0.38, 0.4);
+            x.lineTo(0.38, 0.4);
+            x.stroke();
+            x.restore();
+          }
+          x.restore();
+        }
+        if (visitor) {
+          x.save();
+          x.globalAlpha = visitor.alpha;
+          ornament(x, hx + visitor.dx * fw, hy + visitor.dy * fh, s * 0.73, motif, accent, t * 5);
+          x.restore();
+        }
+        if (this.travel && !this.controls?.follow?.toy) {
+          const tx = hx + this.side * fw * (0.48 + 0.07 * Math.sin(t * 5));
+          const ty = hy + fh * (0.19 + 0.1 * Math.sin(t * 4));
+          x.save();
+          x.globalAlpha = Math.min(1, this.travel * 2);
+          ornament(x, tx, ty, s * 0.79, motif, accent, t * 6.5);
+          x.restore();
+        }
+        if (!this.fx.length) return;
+        this.fx = this.fx.filter((f) => t - f.at < (f.kind === "dust" ? 0.49 : 1.07));
+        for (const f of this.fx) {
+          const p = (t - f.at) / (f.kind === "dust" ? 0.49 : 1.07);
+          if (p < 0) continue;
+          x.save();
+          x.globalAlpha = windowed(p, 0, 1, 0.18) * (1 - 0.64 * p);
+          if (f.kind === "dust") {
+            x.fillStyle = "#fff5de";
+            dot(x, hx + f.side * fw * (0.17 + easeOut(p) * 0.44 * f.drift), foot - s * (0.26 + 0.24 * bump(p)), s * 0.125 * f.s);
+          } else if (f.kind === "touch") {
+            const r = easeOut(p * 1.54) * s * 1.21;
+            x.globalAlpha *= 1 - smooth((p - 0.43) / 0.27);
+            const gx = this.grip?.x ?? hx + f.dir * fw * 0.43;
+            const gy = this.grip?.y ?? hy + fh * 0.656;
+            ornament(x, gx + Math.cos(f.a) * r, gy + Math.sin(f.a) * r - p * s, s * 0.42 * f.s, "spark", "#ffda65", f.a + p);
+          } else if (f.kind === "heart") {
+            ornament(
+              x,
+              hx + f.side * fw * (0.24 + 0.14 * f.drift) + Math.sin(p * 6) * s * 0.31,
+              hy + s * (0.57 - easeOut(p) * 1.62),
+              s * 0.56 * f.s * (0.57 + 0.47 * bump(p * 1.4)),
+              "hearts",
+              "#ff6d91",
+              p
+            );
+          } else {
+            const a = f.a + p * 0.56;
+            const radius = 0.43 + easeOut(p) * 0.214;
+            const tx = hx + Math.cos(a) * fw * radius;
+            const ty = hy + (0.39 - p * 0.1 + Math.sin(a) * radius * 0.89) * fh;
+            if (Math.abs(tx - hx) < fw * 0.35 && ty > hy + fh * 0.3 && ty < hy + fh * 0.73) {
+              x.globalAlpha *= smooth((Math.abs(tx - hx) / fw - 0.18) / 0.17);
+            }
+            ornament(x, tx, ty, s * 0.37 * f.s, f.kind === "motif" ? motif : "spark", accent, t * 5 + f.a);
+          }
+          x.restore();
+        }
+      }
+    }
+    function dot(x, cx, cy, r) {
+      x.beginPath();
+      x.arc(cx, cy, r, 0, TAU2);
+      x.fill();
+    }
+    function ornament(x, px, py, r, kind, accent, phase) {
+      x.save();
+      x.translate(px, py);
+      x.scale(r, r);
+      x.rotate(0.27 * Math.sin(phase));
+      x.strokeStyle = "#fffdf5";
+      x.fillStyle = accent;
+      x.lineWidth = 0.13;
+      x.lineJoin = x.lineCap = "round";
+      switch (kind) {
+        case "petal":
+          x.rotate(phase * 0.4);
+          x.fillStyle = "#fff0e4";
+          x.strokeStyle = "#dc6788";
+          x.lineWidth = 0.1;
+          for (let i = 0; i < 5; i++) {
+            x.rotate(TAU2 / 5);
+            dot(x, 0, -0.65, 0.44);
+            x.stroke();
+          }
+          x.fillStyle = "#ffbf40";
+          dot(x, 0, 0, 0.45);
+          break;
+        case "wings":
+          x.scale(0.68 + 0.32 * Math.sin(phase * 2), 1);
+          for (const dir of [-1, 1]) {
+            x.save();
+            x.scale(dir, 1);
+            x.beginPath();
+            x.moveTo(0, 0.15);
+            x.bezierCurveTo(0.09, -1.23, 1.56, -1.52, 1.04, -0.34);
+            x.quadraticCurveTo(0.95, -0.02, 0.43, 0.14);
+            x.bezierCurveTo(1.19, 0.26, 0.6, 1.27, 0, 0.39);
+            x.fillStyle = "#c7adff";
+            x.fill();
+            x.stroke();
+            x.restore();
+          }
+          x.fillStyle = "#fffaf4";
+          dot(x, 0, 0, 0.22);
+          break;
+        case "hearts":
+          x.beginPath();
+          x.moveTo(0, 0.94);
+          x.bezierCurveTo(-1.92, -0.36, -0.68, -1.5, 0, -0.55);
+          x.bezierCurveTo(0.68, -1.5, 1.92, -0.36, 0, 0.94);
+          x.fillStyle = "#ff7194";
+          x.fill();
+          x.stroke();
+          x.fillStyle = "#fff8ec";
+          dot(x, -0.48, -0.43, 0.14);
+          break;
+        case "water":
+        case "mist":
+        case "orbit":
+          x.fillStyle = kind === "water" ? "#86c8fbaa" : "#92e7d896";
+          dot(x, 0, 0, 0.81);
+          x.stroke();
+          x.fillStyle = "#fff";
+          dot(x, -0.32, -0.31, 0.18);
+          if (kind === "orbit") {
+            x.beginPath();
+            x.ellipse(0, 0, 1.36, 0.36, -0.57, 0, TAU2);
+            x.stroke();
+          }
+          break;
+        case "gust":
+          x.rotate(phase);
+          x.beginPath();
+          x.moveTo(-0.58, 0.86);
+          x.quadraticCurveTo(-0.9, -0.6, 0.7, -0.99);
+          x.quadraticCurveTo(0.98, 0.71, -0.58, 0.86);
+          x.fillStyle = "#aee8b8";
+          x.fill();
+          x.stroke();
+          break;
+        case "embers":
+          x.beginPath();
+          x.moveTo(-0.1, -1.35);
+          x.bezierCurveTo(0.04, -0.2, -1.32, 0.07, -0.4, 0.74);
+          x.bezierCurveTo(0.34, 1.26, 1.51, 0.16, -0.1, -1.35);
+          x.fillStyle = "#ff9941";
+          x.fill();
+          x.stroke();
+          x.fillStyle = "#fffbc2";
+          dot(x, 0, 0.39, 0.34);
+          break;
+        case "gems":
+        case "stone":
+          x.beginPath();
+          x.moveTo(0, -1.15);
+          x.lineTo(0.84, -0.18);
+          x.lineTo(0, 1.07);
+          x.lineTo(-0.84, -0.18);
+          x.closePath();
           x.fill();
           x.stroke();
           x.beginPath();
-          x.arc(bx - side * s * 1.1, by + s * 1.05, s * 0.22, 0, TAU2);
-          x.fill();
+          x.moveTo(-0.76, -0.18);
+          x.lineTo(0.76, -0.18);
+          x.stroke();
+          break;
+        default:
           x.beginPath();
-          x.arc(bx - side * s * 1.45, by + s * 1.45, s * 0.13, 0, TAU2);
+          x.moveTo(0, -1.15);
+          x.quadraticCurveTo(0.09, -0.18, 1, 0);
+          x.quadraticCurveTo(0.08, 0.13, 0, 1.15);
+          x.quadraticCurveTo(-0.09, 0.17, -1, 0);
+          x.quadraticCurveTo(-0.1, -0.19, 0, -1.15);
           x.fill();
-          for (let i = 0; i < 3; i++) {
-            const p = reduced ? 1 : 0.35 + 0.65 * bump((t * 1.4 - i * 0.18) % 1);
-            x.fillStyle = `rgba(40,55,75,${p})`;
-            x.beginPath();
-            x.arc(bx + (i - 1) * s * 0.55, by - (reduced ? 0 : bump((t * 1.4 - i * 0.18) % 1) * s * 0.12), s * 0.16, 0, TAU2);
-            x.fill();
-          }
-        }
-        if (st === "error") {
-          const p = reduced ? 0.4 : t * 0.8 % 1;
-          x.globalAlpha = 1 - p * 0.7;
-          x.fillStyle = "#8fd3ff";
-          const dx = hx - side * fw * 0.3, dy = hy + fh * 0.1 + p * s * 1.4;
-          x.beginPath();
-          x.moveTo(dx, dy - s * 0.5);
-          x.quadraticCurveTo(dx + s * 0.38, dy + s * 0.05, dx, dy + s * 0.3);
-          x.quadraticCurveTo(dx - s * 0.38, dy + s * 0.05, dx, dy - s * 0.5);
-          x.fill();
-          x.globalAlpha = 1;
-          x.fillStyle = "#ffffff";
-          x.strokeStyle = "rgba(20,30,45,.55)";
-          x.lineWidth = Math.max(2, s * 0.14);
-          x.font = `900 ${Math.round(s * 1.5)}px "Microsoft YaHei UI",sans-serif`;
-          const qy = hy - s * 0.3 + (reduced ? 0 : Math.sin(t * 3) * s * 0.12);
-          x.strokeText("?", hx + side * fw * 0.36, qy);
-          x.fillText("?", hx + side * fw * 0.36, qy);
-        }
-        if (this.asleep) {
-          x.fillStyle = "rgba(255,255,255,.9)";
-          x.strokeStyle = "rgba(20,30,45,.4)";
-          x.lineWidth = 2;
-          for (let i = 0; i < 3; i++) {
-            const p = (t * 0.45 + i / 3) % 1;
-            x.globalAlpha = bump(p);
-            x.font = `800 ${Math.round(s * (0.7 + p * 0.6))}px "Microsoft YaHei UI",sans-serif`;
-            const zx = hx + side * (fw * 0.3 + p * s * 1.2) + Math.sin(p * 6) * s * 0.2, zy = hy - p * s * 2.2;
-            x.strokeText("Z", zx, zy);
-            x.fillText("Z", zx, zy);
-          }
-          x.globalAlpha = 1;
-        }
-        this.fx = this.fx.filter((f) => t - f.at < 1.1);
-        const feetY = this.layout ? this.layout.foot : hy + fh;
-        for (const f of this.fx) {
-          const p = (t - f.at) / 1.1;
-          if (p < 0) continue;
-          if (f.kind === "spark") {
-            const d = easeOut(p) * fw * 0.75 * f.v, sx = hx + Math.cos(f.a) * d, sy = hy + fh * 0.35 + Math.sin(f.a) * d * 0.8 - p * s;
-            x.globalAlpha = 1 - p;
-            x.fillStyle = Math.round(f.a * 10) % 3 ? acc : "#fff6c8";
-            const rr = s * 0.28 * f.s * (1 - p * 0.5);
-            x.beginPath();
-            x.moveTo(sx, sy - rr);
-            x.quadraticCurveTo(sx, sy, sx + rr, sy);
-            x.quadraticCurveTo(sx, sy, sx, sy + rr);
-            x.quadraticCurveTo(sx, sy, sx - rr, sy);
-            x.quadraticCurveTo(sx, sy, sx, sy - rr);
-            x.fill();
-          } else if (f.kind === "emote") {
-            const pop = p < 0.15 ? easeOut(p / 0.15) * 1.15 : 1 + 0.15 * (1 - smooth((p - 0.15) / 0.2));
-            x.globalAlpha = p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25;
-            x.font = `900 ${Math.round(s * 1.35 * pop)}px "Microsoft YaHei UI","Segoe UI Symbol",sans-serif`;
-            x.lineWidth = Math.max(2, s * 0.16);
-            x.strokeStyle = "rgba(20,30,45,.6)";
-            x.fillStyle = f.text === "!" ? "#ffd463" : "#ffffff";
-            const ex = hx + (this.opt.side ?? -1) * fw * 0.32, ey = hy - s * 0.4 - easeOut(p) * s * 0.5;
-            x.strokeText(f.text, ex, ey);
-            x.fillText(f.text, ex, ey);
-          } else if (f.kind === "dust") {
-            const d = easeOut(p) * fw * 0.45 * f.v, r2 = s * 0.32 * f.s * (0.6 + p);
-            x.globalAlpha = 0.45 * (1 - p);
-            x.fillStyle = "#e8e2d6";
-            x.beginPath();
-            x.arc(hx + f.dir * d, feetY - easeOut(p) * s * 0.5, r2, 0, TAU2);
-            x.fill();
-          } else if (f.kind === "heart") {
-            const hx2 = hx + f.x * fw, hy2 = hy - easeOut(p) * s * 1.6, r2 = s * 0.38 * (1 + bump(p * 2) * 0.3);
-            x.globalAlpha = 1 - p;
-            x.fillStyle = "#ff6b8f";
-            x.beginPath();
-            x.moveTo(hx2, hy2 + r2 * 0.9);
-            x.bezierCurveTo(hx2 - r2 * 1.6, hy2 - r2 * 0.2, hx2 - r2 * 0.6, hy2 - r2 * 1.3, hx2, hy2 - r2 * 0.45);
-            x.bezierCurveTo(hx2 + r2 * 0.6, hy2 - r2 * 1.3, hx2 + r2 * 1.6, hy2 - r2 * 0.2, hx2, hy2 + r2 * 0.9);
-            x.fill();
-          }
-        }
-        x.restore();
+          x.stroke();
       }
+      x.restore();
     }
     root.MineCodexBuddy = { Buddy, cleanBorder };
   })(typeof window !== "undefined" ? window : globalThis);
 
   // engine/minecodex/renderer-buddy.mjs
-  var nativeControls = [
-    "button",
-    "a",
-    "input",
-    "select",
-    "textarea",
-    "[contenteditable]",
-    '[role="button"]',
-    '[role="menu"]',
-    '[role="dialog"]',
-    '[role="link"]',
-    '[role="listbox"]',
-    "[data-minecodex-todo]",
-    "[data-app-shell-titlebar]",
-    "[data-composer-surface-variant]",
-    ".composer-surface-chrome",
-    '[class*="_ComposerLayoutRoot_"]'
-  ].join(",");
-  function mountCompanion(body, layer, bitmap, scene, budget) {
+  function mountCompanion(body, layer, bitmap, scene, budget, positions = /* @__PURE__ */ new Map()) {
     const doc = body.ownerDocument;
     const view = doc.defaultView;
     const pixels = bitmap?.width * bitmap?.height;
@@ -3717,6 +5739,8 @@ var MineCodexRenderer = (() => {
     button.type = "button";
     button.setAttribute("data-minecodex-buddy", "");
     button.setAttribute("aria-label", "\u548C\u5C0F\u73A9\u5076\u4E92\u52A8");
+    button.setAttribute("aria-description", "\u6309\u56DE\u8F66\u6216\u7A7A\u683C\u9017\u73A9\uFF0C\u65B9\u5411\u952E\u79FB\u52A8\uFF0CHome \u952E\u56DE\u5230\u539F\u4F4D\uFF0CShift \u52A0 F10 \u6253\u5F00\u4E92\u52A8\u83DC\u5355\u3002");
+    button.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight Home Shift+F10");
     button.dataset.state = scene.state;
     const canvas = doc.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
@@ -3725,65 +5749,40 @@ var MineCodexRenderer = (() => {
     const actor = new view.MineCodexBuddy.Buddy(canvas, bitmap, {
       ...layer.props,
       managed: true,
+      builtin: layer.asset.builtin,
       accent: scene.accent,
       eyes: layer.asset.eyes
     });
-    actor.interactive(true);
-    budget.canvases.push(canvas, actor.src);
+    if (!actor.ready) {
+      actor.dispose();
+      button.remove();
+      budget.pixels += pixels;
+      budget.buddies++;
+      return null;
+    }
+    if (!positions.has(layer.id)) positions.set(layer.id, {});
+    const memory = positions.get(layer.id);
+    view.MineCodexControls.bind(actor, button, { memory });
     const motion = view.matchMedia("(prefers-reduced-motion: reduce)");
-    const { signal } = budget.events;
-    let timer;
     const paint = (seconds) => actor.tick(seconds * 1e3, { state: scene.state, reduced: motion.matches });
     paint.live = true;
-    function hit(event) {
-      if (!button.isConnected || event.target?.closest?.(nativeControls) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !actor.hit(event.clientX, event.clientY)) return false;
-      return !button.checkVisibility || button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-    }
-    function poke() {
-      view.clearTimeout(timer);
-      button.setAttribute("data-poked", "");
-      if (!motion.matches) actor.poke();
-      timer = view.setTimeout(() => button.removeAttribute("data-poked"), 850);
-    }
-    button.addEventListener("click", poke, { signal });
-    doc.addEventListener("click", (event) => {
-      if (event.defaultPrevented || !event.detail || event.button || !hit(event) || !doc.getSelection()?.isCollapsed) return;
-      event.preventDefault();
-      event.stopPropagation();
-      poke();
-    }, { capture: true, signal });
-    doc.addEventListener("pointermove", (event) => {
-      if (doc.hidden || event.buttons || !event.isPrimary) return;
-      const over = hit(event);
-      button.toggleAttribute("data-hover", over);
-      if (motion.matches) return;
-      actor.point(event.clientX, event.clientY);
-      actor.sense(event, over);
-    }, { passive: true, signal });
-    const leave = () => button.removeAttribute("data-hover");
-    doc.documentElement.addEventListener("pointerleave", leave, { signal });
-    const resize = new view.ResizeObserver(() => {
-      if (!doc.hidden && (motion.matches || !actor.layout)) paint(0);
-    });
-    resize.observe(button);
-    signal.addEventListener("abort", () => {
-      resize.disconnect();
-      view.clearTimeout(timer);
-      actor.interactive(false);
-    }, { once: true });
+    budget.events.signal.addEventListener("abort", () => actor.dispose(), { once: true });
     return paint;
   }
   var buddyStyles = `
 [data-minecodex-buddy] {
-  all: initial; display:block; position:relative; width:100%; height:100%;
-  pointer-events:none; border-radius:30%; -webkit-app-region:no-drag;
+  all:initial; display:block; position:relative; width:100%; height:100%;
+  pointer-events:none; border-radius:32%; -webkit-app-region:no-drag;
 }
 [data-minecodex-buddy] canvas {
   display:block; position:absolute; left:-30%; top:-40%; width:160%; height:140%; pointer-events:none;
 }
-[data-minecodex-buddy]:focus-visible { outline:2px solid #88bfff; outline-offset:2px; }
-[data-minecodex-buddy][data-hover] canvas { filter:drop-shadow(0 0 5px #ffffff80); }
-[data-minecodex-buddy][data-poked] canvas { filter:drop-shadow(0 0 9px #fff9); }
+[data-minecodex-buddy]:focus-visible { outline:2px solid #88bfff; outline-offset:2px; box-shadow:0 0 0 4px #16234288; }
+[data-minecodex-buddy][data-hover] canvas { filter:drop-shadow(0 1px 3px #fff6); }
+[data-minecodex-buddy][data-carry] canvas { filter:drop-shadow(0 4px 6px #14223640); }
+@media (prefers-reduced-motion:reduce) {
+  [data-minecodex-buddy][data-poked] canvas { filter:drop-shadow(0 0 6px #ffcfdb); }
+}
 `;
 
   // engine/minecodex/renderer-host.mjs
@@ -3803,6 +5802,8 @@ var MineCodexRenderer = (() => {
     const composerSelector = selectors.get("composer-chrome");
     const sideSelector = selectors.get("left-panel") || "aside.app-shell-left-panel";
     const hasBuddy = work.layers.some((layer) => layer.visible !== false && layer.type === "sprite" && layer.props.live);
+    const positions = /* @__PURE__ */ new Map();
+    const attachBuddy = (...args) => mountCompanion(...args, positions);
     const detectQuota = hasBuddy || work.theme?.look === "gallery-messi" || work.layers.some((layer) => layer.visible !== false && layer.react?.error && layer.react.error !== "none");
     const sendModule = work.layers.find((layer) => layer.type === "sendButton" && layer.visible !== false);
     const sendButton = composerSelector && sendModule ? createSendButtonEffect(doc, sendModule.props, work, options.resolveBitmap) : null;
@@ -3997,7 +5998,7 @@ var MineCodexRenderer = (() => {
           }
         }
         try {
-          active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion, playOpening: !started && options.playOpening !== false });
+          active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion: attachBuddy, playOpening: !started && options.playOpening !== false });
           started = true;
         } catch (error) {
           clear();
