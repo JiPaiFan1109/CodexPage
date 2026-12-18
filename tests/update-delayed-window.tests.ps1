@@ -35,8 +35,25 @@ while($clock.Elapsed.TotalSeconds -lt 45 -and -not [IO.File]::Exists((Join-Path 
   Initialize-DynamicUpdateUI
   Register-DynamicManagerClosingGuard $window
   $ui.AvailableUpdate=@{version='1.0.1'}
-  $ui.ReadyUpdateStage=$stage
   $window.Add_Closed({$script:closed=$true})
+
+  # Windows PowerShell 5.1 can report HasExited with an empty ExitCode.
+  # Use a real short-lived helper before retrying in the same manager.
+  $early=Join-Path $stage 'early'
+  [void][IO.Directory]::CreateDirectory($early)
+  [IO.File]::WriteAllText((Join-Path $early 'finish-update.ps1'),'Start-Sleep -Milliseconds 300; exit 23')
+  $ui.ReadyUpdateStage=$early
+  Start-DynamicUpdateHandoff $early
+  $timeout=[Diagnostics.Stopwatch]::StartNew()
+  while($ui.UpdateHandoff -and $timeout.Elapsed.TotalSeconds -lt 90){
+    Start-Sleep -Milliseconds 150
+    Complete-DynamicUpdateWork
+  }
+  if($script:failed -notmatch '安装窗口已退出，退出码 23，已等待 [0-9]+ ms' -or $script:closed -or $ui.Busy -or
+      $ui.UpdateHandoff -or $ui.UpdateTimer.IsEnabled -or $ui.ReadyUpdateStage){throw 'Early helper exit must retain its exit code and permit another attempt'}
+  'PASS real pre-install helper exit 23 preserved and manager ready for retry'
+  $script:failed=$null
+  $ui.ReadyUpdateStage=$stage
   $watch=[Diagnostics.Stopwatch]::StartNew()
   $frame=[Windows.Threading.DispatcherFrame]::new()
   $observer=[Windows.Threading.DispatcherTimer]::new()

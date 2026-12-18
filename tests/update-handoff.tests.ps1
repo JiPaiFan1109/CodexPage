@@ -19,7 +19,7 @@ function Start-Process {
   Assert (![IO.File]::Exists($ready)) 'A stale marker was left over'
   if($script:mode -eq 'launch-error'){throw 'Fixture launch failure'}
   if($script:mode -in 'success','dead-ready','close-veto'){[IO.File]::WriteAllText($ready,'ready')}
-  $p=[pscustomobject]@{HasExited=($script:mode -eq 'dead-ready');ExitCode=23}
+  $p=[pscustomobject]@{HasExited=($script:mode -eq 'dead-ready');ExitCode=23;Handle=[IntPtr]::Zero}
   $p|Add-Member ScriptMethod Dispose {$script:disposed++}
   $p|Add-Member ScriptMethod Kill {
     $script:stops++
@@ -68,6 +68,7 @@ try{
       if($script:mode -eq 'late-ready'){
         [IO.File]::WriteAllText($ready,'ready')
       }elseif($script:mode -eq 'early-exit'){
+        $ui.UpdateHandoff.Process.ExitCode=$null
         $ui.UpdateHandoff.Process.HasExited=$true
       }else{
         $click=[Windows.Controls.Button]::ClickEvent
@@ -105,6 +106,11 @@ try{
         $expected=if($script:mode -eq 'launch-error'){'G18'}else{'G20'}
         Assert ($script:failure.Code -eq $expected -and $script:failure.Message -notmatch '背景强度') 'Unrelated draft suggestion or wrong failure category'
         Assert (!$script:stops) 'Exited child must not be killed'
+        if($script:mode -eq 'early-exit'){
+          Assert ($script:failure.Exception.Message -match '无法读取退出码，已等待 180000 ms') 'Missing exit code was silently replaced or left blank'
+        }elseif($script:mode -eq 'dead-ready'){
+          Assert ($script:failure.Exception.Message -match '退出码 23，已等待') 'Premature exit with a marker must include the exit code'
+        }
       }
       $label=$script:mode
       $script:mode='cleanup'

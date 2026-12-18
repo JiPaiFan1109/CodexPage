@@ -197,6 +197,14 @@ function Stop-DynamicUpdateHandoff {
   Reset-DynamicUpdateHandoff
 }
 
+function Assert-DynamicUpdateHelperRunning {
+  param($Pending)
+  if(!$Pending.Process.HasExited){return}
+  $code=$Pending.Process.ExitCode
+  $reason=if($null -eq $code){'无法读取退出码'}else{'退出码 '+$code}
+  throw ('安装窗口已退出，'+$reason+'，已等待 '+[long]$Pending.Watch.Elapsed.TotalMilliseconds+' ms。')
+}
+
 function Complete-DynamicUpdateHandoff {
   $ui=$script:SkinManager
   $pending=$ui.UpdateHandoff
@@ -206,15 +214,13 @@ function Complete-DynamicUpdateHandoff {
     return
   }
   try{
-    if($pending.Process.HasExited){
-      throw ('安装窗口已退出，退出码 '+$pending.Process.ExitCode+'，已等待 '+[int]$pending.Watch.Elapsed.TotalMilliseconds+' ms。')
-    }
+    Assert-DynamicUpdateHelperRunning $pending
     if(![IO.File]::Exists($pending.ReadyPath)){
       $seconds=[int][Math]::Floor($pending.Watch.Elapsed.TotalSeconds)
       if($seconds -ge 15 -and $pending.LastSecond -ne $seconds){
         $pending.LastSecond=$seconds
         $ui.Controls.UpdateStageDetail.Text='已等待 '+$seconds+' 秒'
-        $ui.Controls.UpdateDialogHint.Text=if($seconds -ge 60){'安装尚未开始。可继续等待，或取消后重试。如反复卡住，请退出 CodexPage 后运行GitHub 发布页的安装包。'}
+        $ui.Controls.UpdateDialogHint.Text=if($seconds -ge 60){'安装尚未开始。可继续等待，或取消后重试。如反复卡住，请退出 CodexPage 后运行 GitHub 发布页的安装包。'}
           else{'更新窗口仍在启动。你可以继续等待，也可以取消。取消不会影响当前版本。'}
       }
       return
@@ -222,7 +228,7 @@ function Complete-DynamicUpdateHandoff {
     # ContentRendered created this attempt's marker. Stop polling before Close,
     # which runs the normal unsaved-changes guard synchronously.
     $ui.UpdateTimer.Stop()
-    if($pending.Process.HasExited){throw '安装窗口已退出，未开始安装。'}
+    Assert-DynamicUpdateHelperRunning $pending
     $ui.UpdateClosing=$true
     $ui.Window.Close()
     if(!$ui.UpdateClosing){throw '管理器尚有未保存的调整，请保存后重试。'}
@@ -263,6 +269,9 @@ function Start-DynamicUpdateHandoff {
     $arguments=@('-NoProfile','-STA','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',('"'+$helper+'"'),'-InstallRoot',('"'+$ui.InstallRoot+'"'),'-Version',$ui.AvailableUpdate.version,'-ManagerProcessId',$PID,'-ReadyPath',('"'+$ready+'"'))
     $ui.UpdateHandoff.Process=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList $arguments -WorkingDirectory $Stage -NoNewWindow -PassThru -ErrorAction Stop
     if(!$ui.UpdateHandoff.Process){throw '安装窗口未能启动。'}
+    # On Windows PowerShell 5.1 the exit code can be lost if the first
+    # handle access happens after the helper has already exited.
+    $null=$ui.UpdateHandoff.Process.Handle
     $ui.UpdateTimer.Start()
   }catch{
     Stop-DynamicUpdateHandoff -Failure ([InvalidOperationException]::new('安装窗口未能启动。',$_.Exception))
