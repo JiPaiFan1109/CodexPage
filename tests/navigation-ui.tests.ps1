@@ -4,27 +4,35 @@ $repo=Split-Path $PSScriptRoot -Parent
 function Assert($c,$m){if(-not $c){throw $m}}
 $w=New-DynamicSkinManagerWindow
 try{
- Assert ($null -ne $w.FindName('NavThumbTransform')) 'Animated navigation selector is missing'
+ Assert ($null -ne $w.FindName('StudioNavigation')) 'Animated navigation selector is missing'
  $controls=@{};foreach($m in [regex]::Matches([IO.File]::ReadAllText("$repo/scripts/skin-manager.xaml"),'x:Name="([^"]+)"')){$controls[$m.Groups[1].Value]=$w.FindName($m.Groups[1].Value)}
- $script:SkinManager=@{Window=$w;Controls=$controls;Source='Local';Filter='Video';Connection=[pscustomobject]@{Available=$true;Connected=$true;Message='Connected'};PrepareOnly=$false}
+ $script:SkinManager=@{Window=$w;Controls=$controls;Section='Themes';Source='Mine';Filter='Video';Connection=[pscustomobject]@{Available=$true;Connected=$true;Message='Connected'};PrepareOnly=$false}
  Update-DynamicManagerConnectionBadge
  Assert ($controls.ConnectionBadgeText.Text -eq [char]0x2713 -and $controls.ConnectionBadge.Background.Color.G -gt $controls.ConnectionBadge.Background.Color.R) 'Connected badge is not green check'
  $script:SkinManager.Connection.Connected=$false;Update-DynamicManagerConnectionBadge
  Assert ($controls.ConnectionBadgeText.Text -eq [char]0x00d7 -and $controls.ConnectionBadge.Background.Color.R -gt $controls.ConnectionBadge.Background.Color.G) 'Disconnected badge is not red cross'
- Update-DynamicManagerNavigation -Animate:$false
- Assert ($controls.LocalNavLabel.Visibility -eq 'Visible' -and $controls.EngineNavLabel.Visibility -eq 'Visible' -and $controls.NavThumbTransform.Y -eq 0 -and $controls.EngineToolbar.Visibility -eq 'Collapsed') 'Local navigation hid a label or failed to select the local view'
- $script:SkinManager.Source='WallpaperEngine';Update-DynamicManagerNavigation -Animate:$false
- Assert ($controls.LocalNavLabel.Visibility -eq 'Visible' -and $controls.EngineNavLabel.Visibility -eq 'Visible' -and $controls.NavThumbTransform.Y -eq 80 -and $controls.EngineToolbar.Visibility -eq 'Visible') 'Engine navigation hid a label or failed to select its toolbar'
- $script:SkinManager.Filter='Video';Update-DynamicManagerFilterSlider -Animate:$false
- Assert ($controls.FilterThumbTransform.X -eq 108) 'Video thumb is not at right segment'
- $script:SkinManager.Filter='Image';Update-DynamicManagerFilterSlider
- Assert ($controls.FilterThumbTransform.HasAnimatedProperties -eq (Test-DynamicManagerMotionEnabled)) 'Filter transition ignores motion preference'
- if(-not (Test-DynamicManagerMotionEnabled)){Assert ($controls.FilterThumbTransform.X -eq 0) 'Reduced-motion filter did not settle immediately'}
- $end=[datetime]::UtcNow.AddMilliseconds(350)
- while([datetime]::UtcNow -lt $end){$frame=New-Object Windows.Threading.DispatcherFrame;$null=$w.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,[Action]{$frame.Continue=$false});[Windows.Threading.Dispatcher]::PushFrame($frame)}
- Assert ([math]::Abs($controls.FilterThumbTransform.X) -lt 0.1) 'Filter thumb did not reach static segment'
- $script:SkinManager.Source='Local';Update-DynamicManagerNavigation
- Assert ($controls.NavThumbTransform.HasAnimatedProperties -eq (Test-DynamicManagerMotionEnabled)) 'Navigation transition ignores motion preference'
- if(-not (Test-DynamicManagerMotionEnabled)){Assert ($controls.NavThumbTransform.Y -eq 0) 'Reduced-motion navigation did not settle immediately'}
- 'PASS connection badges, readable navigation labels and selectors respecting motion preference'
-}finally{$w.Close();$script:SkinManager=$null}
+ foreach($source in 'Mine','Favorite','Downloaded'){
+   $script:SkinManager.Source=$source
+   Update-DynamicStudioNavigation
+   $marks=@('Mine','Favorite','Downloaded'|Where-Object {$controls[($_+'RailMark')].Visibility -eq 'Visible'})
+   Assert ($marks.Count -eq 1 -and $marks[0] -eq $source) 'Sidebar highlight disagrees with selection'
+ }
+ $script:SkinManager.Source='Mine'
+ $script:SkinManager.Section='Creations'
+ Update-DynamicStudioNavigation
+ Assert ($controls.GalleryHeading.Visibility -eq 'Visible' -and $controls.DownloadedNavButton.Visibility -eq 'Collapsed') 'Creations should show a heading and two centered navigation options'
+ $script:SkinManager.VisibleItems=@()
+ $controls.EmptyHint.Text='新建作品，或从右上角导入 CodexPage 码。'
+ Update-DynamicStudioHero
+ Assert ($controls.EmptyLandscape.Visibility -eq 'Visible' -and $controls.HeroActions.Visibility -eq 'Collapsed') 'Missing empty state or stale actions'
+ Assert ($controls.HeroTitle.Text -ceq '我的创作' -and $controls.HeroMeta.Text -and $controls.HeroMeta.Text -cne $controls.EmptyHint.Text) 'Repeated empty collection instructions'
+ $script:SkinManager.Source='Favorite'
+ Update-DynamicStudioHero
+ Assert ($controls.HeroTitle.Text -ceq '我的收藏' -and $controls.HeroMeta.Text.Contains('本机作品')) 'Missing collection scope'
+ $script:SkinManager.Source='Mine'
+ $script:SkinManager.Section='Themes'
+ Update-DynamicStudioNavigation
+ Assert (($controls.GalleryFilterPanel.Children.Content -join '|') -ceq '全部|主题|视频|图片') 'Media filter order'
+ Assert ($controls.VideoFilter.Foreground -eq $w.Resources['StudioActive']) 'Wrong active media filter'
+ 'PASS connection badges, navigation selection, library layout and filter labels'
+}finally{$w.Close()}

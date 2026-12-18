@@ -8,6 +8,7 @@ test('local video attaches without a navigated iframe, pauses when hidden, and f
   const f=makeFixture();
   vm.runInNewContext(f.payloadFor({video:{url:'http://127.0.0.1:4567/'+'a'.repeat(64)+'/video.mp4'}}),f.context);
   const state=f.window.__CODEX_DREAM_SKIN_STATE__;
+  assert.equal(state.artUrl,null,'a video must not allocate an unused image Blob');
   const v=f.document.getElementById('codex-dream-skin-video-frame');
   assert.equal(v.contentWindow,undefined,'A network iframe must not be used for local video');
   assert.equal(typeof state.attachVideoBlob,'function');

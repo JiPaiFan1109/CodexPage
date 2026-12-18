@@ -16,7 +16,14 @@ $script:DreamSkinStartResultCategories = @(
   'injector-start-failed',
   'renderer-verification-failed',
   'superseded',
+  'restart-required',
   'cancelled',
+  'restore-busy',
+  'restore-inspection-failed',
+  'restore-close-failed',
+  'restore-cleanup-failed',
+  'restore-session-uncertain',
+  'restore-relaunch-failed',
   'internal-start-failure'
 )
 $script:DreamSkinStartAppearanceRecoveryStates = @(
@@ -206,13 +213,17 @@ function Test-DreamSkinPendingVerificationOutput {
 function Enter-DreamSkinOperationLock {
   param(
     [ValidateRange(0, 300000)]
-    [int]$TimeoutMilliseconds = 0
+    [int]$TimeoutMilliseconds = 20000
   )
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $mutex = [System.Threading.Mutex]::new($false, "Local\CodexDynamicSkin.$sid.Operation")
   $acquired = $false
   try {
-    $acquired = $mutex.WaitOne($TimeoutMilliseconds)
+    $acquired = $mutex.WaitOne(0)
+    if (-not $acquired -and $TimeoutMilliseconds -gt 0) {
+      Write-Host '正在等后台操作完成…'
+      $acquired = $mutex.WaitOne($TimeoutMilliseconds)
+    }
   } catch [System.Threading.AbandonedMutexException] {
     $acquired = $true
   }
@@ -741,6 +752,28 @@ function Start-DreamSkinCodex {
   return $processId
 }
 
+function Test-DreamSkinOrdinarySession {
+  param([AllowEmptyCollection()][object[]]$Processes)
+  $main = @(Get-DreamSkinCodexMainProcesses -Processes $Processes)
+  # A foreign profile or an ambiguous process tree is not safe to reactivate.
+  return ($main.Count -eq 1 -and ![string]::IsNullOrWhiteSpace($main[0].CommandLine) -and
+    $main[0].CommandLine -notmatch '(?i)--(?:remote-debugging|user-data-dir|profile-directory|type[= ])')
+}
+
+# Preserve a deliberate pause and an existing ordinary instance on simple opens.
+function Open-DreamSkinNativeShortcut {
+  param(
+    [Parameter(Mandatory)][object]$Codex,
+    [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Processes,
+    [bool]$Paused
+  )
+  if (!$Processes.Count) {
+    if (!$Paused) { return $false }
+  } elseif (!(Test-DreamSkinOrdinarySession -Processes $Processes)) { return $false }
+  $null = Start-DreamSkinCodex -Codex $Codex
+  return $true
+}
+
 function Assert-DreamSkinCodexDirectLaunchTarget {
   param([Parameter(Mandatory = $true)][object]$Codex)
   $expectedExecutable = if ($Codex.PackageRoot) {
@@ -929,7 +962,14 @@ function Resolve-DreamSkinCodexInstallFromState {
 }
 
 function Get-DreamSkinCodexInstallFromState {
-  param([AllowNull()][object]$State)
+  param([AllowNull()][object]$State,[object]$PreferredInstall)
+  if ($null -eq (Get-DreamSkinCodexStatePathCandidate -State $State)) { return $null }
+  # Reuse only a registration just validated by this operation, with full
+  # path and package checks. Store upgrades still require fresh discovery.
+  if ($null -ne $PreferredInstall) {
+    $known = Resolve-DreamSkinCodexInstallFromState -State $State -RegisteredInstalls @($PreferredInstall)
+    if ($null -ne $known) { return $known }
+  }
   try { $installs = @(Get-DreamSkinRegisteredCodexInstalls) } catch { return $null }
   return Resolve-DreamSkinCodexInstallFromState -State $State -RegisteredInstalls $installs
 }
@@ -1164,7 +1204,7 @@ function Select-DreamSkinPort {
 }
 
 function Select-DreamSkinRandomPort {
-  param([int]$Minimum = 20000, [int]$Maximum = 59999, [int]$Attempts = 64)
+  param([int]$Minimum = 20000, [int]$Maximum = 49151, [int]$Attempts = 64)
   $bytes = New-Object byte[] 4
   $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
   try {
@@ -1317,6 +1357,7 @@ function Stop-DreamSkinRecordedInjector {
   $processPath = Get-DreamSkinProcessExecutablePath -ProcessInfo $process
   $commandLine = "$($process.CommandLine)"
   if (-not $processPath -or -not $commandLine) {
+    if ($processHandle.HasExited) { return $true }
     throw "The recorded injector PID $processId is running, but its identity cannot be inspected. State was preserved."
   }
   $isNodeExecutable = [System.IO.Path]::GetFileName("$processPath") -ieq 'node.exe'
@@ -1338,12 +1379,19 @@ function Stop-DreamSkinRecordedInjector {
   $startMatches = -not $State.injectorStartedAt -or $startedAt -eq "$($State.injectorStartedAt)"
   $identityMatches = [bool]($isNodeExecutable -and $nodeMatches -and $injectorMatches -and $startMatches)
 
+  if ($processHandle.HasExited) { return $true }
   if (-not $identityMatches) {
     throw "The recorded injector PID $processId is running, but its visible identity does not match the saved Dream Skin process. State was preserved."
   }
 
-  Stop-Process -InputObject $processHandle -Force -ErrorAction Stop
-  [void]$processHandle.WaitForExit(15000)
+  try {
+    Stop-Process -InputObject $processHandle -Force -ErrorAction Stop
+    [void]$processHandle.WaitForExit(15000)
+  } catch {
+    # The watcher can exit naturally with the last window. Only accept the
+    # original handle's exit. Never retry the stop against a recycled PID.
+    if (-not $processHandle.HasExited) { throw }
+  }
   if (-not $processHandle.HasExited) {
     throw "The recorded Dream Skin injector did not stop: PID $processId"
   }
@@ -1352,7 +1400,7 @@ function Stop-DreamSkinRecordedInjector {
 
 function Get-DreamSkinCodexProcesses {
   param([Parameter(Mandatory = $true)][object]$Codex)
-  return @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction SilentlyContinue |
+  return @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction Stop |
     Where-Object {
       $processPath = Get-DreamSkinProcessExecutablePath -ProcessInfo $_
       Test-DreamSkinPathEqual -Left $processPath -Right $Codex.Executable
@@ -1381,31 +1429,31 @@ function Stop-DreamSkinCodex {
     [AllowEmptyCollection()][int[]]$PreserveProcessIds = @(),
     [switch]$AllowForce
   )
-  $processes = Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds
+  $processes = @(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds)
   if ($processes.Count -eq 0) { return }
   foreach ($item in $processes) {
     try { [void](Get-Process -Id $item.ProcessId -ErrorAction Stop).CloseMainWindow() } catch {}
   }
 
   $deadline = (Get-Date).AddSeconds(15)
-  while ((Get-DreamSkinCodexProcessesExcept -Codex $Codex `
+  while (@(Get-DreamSkinCodexProcessesExcept -Codex $Codex `
       -PreserveProcessIds $PreserveProcessIds).Count -gt 0 -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
   }
-  $remaining = Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds
+  $remaining = @(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds)
   if ($remaining.Count -eq 0) { return }
   if (-not $AllowForce) {
     throw 'Codex did not close within 15 seconds. Close it manually or explicitly authorize a forced restart.'
   }
   foreach ($item in $remaining) {
-    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$item.ProcessId)" -ErrorAction SilentlyContinue
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$item.ProcessId)" -ErrorAction Stop
     $currentPath = if ($current) { Get-DreamSkinProcessExecutablePath -ProcessInfo $current } else { $null }
     if ($currentPath -and (Test-DreamSkinPathEqual -Left $currentPath -Right $Codex.Executable)) {
       Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue
     }
   }
   Start-Sleep -Milliseconds 500
-  if ((Get-DreamSkinCodexProcessesExcept -Codex $Codex `
+  if (@(Get-DreamSkinCodexProcessesExcept -Codex $Codex `
       -PreserveProcessIds $PreserveProcessIds).Count -gt 0) {
     throw 'Codex could not be stopped safely.'
   }

@@ -73,7 +73,7 @@ function Start-DynamicFullLauncher {
   $child=$null
   try {
     [void][IO.Directory]::CreateDirectory($logs)
-    $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File $quoted -PromptRestart" -WindowStyle Hidden -PassThru `
+    $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File $quoted -FromShortcut" -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $logs ($attempt+'-output.log')) `
       -RedirectStandardError (Join-Path $logs ($attempt+'-error.log'))
     # A redirected Codex shortcut must observe startup failure, including errors
@@ -131,19 +131,44 @@ namespace CodexDynamicSkin {
 '@
 }
 
+function Open-DynamicRestoredShortcut {
+  param([string]$ScriptRoot,[string]$StateRoot)
+  # A completed manager restore deliberately removed the session. Recheck
+  # the markers under the same lock as restore and explicit application.
+  . (Join-Path $ScriptRoot 'common-windows.ps1')
+  $lock=Enter-DreamSkinOperationLock
+  try {
+    if (!(Test-Path -LiteralPath (Join-Path $StateRoot 'paused') -PathType Leaf) -or
+        (Test-Path -LiteralPath (Join-Path $StateRoot 'state.json'))) {return $false}
+    $codex=Get-DreamSkinCodexInstall
+    $processes=@(Get-DreamSkinCodexProcesses -Codex $codex)
+    return Open-DreamSkinNativeShortcut -Codex $codex -Processes $processes -Paused $true
+  } finally { Exit-DreamSkinOperationLock -Mutex $lock }
+}
+
 function Invoke-DynamicQuickLauncher {
   param([string]$ScriptRoot=$PSScriptRoot)
   $engineRoot=Split-Path $ScriptRoot -Parent
   $stateRoot=Split-Path $engineRoot -Parent
   try{
-    . (Join-Path $ScriptRoot 'theme-windows.ps1')
-    if(Test-DreamSkinExternalSourceMissing -StateRoot $stateRoot){throw 'Steam source unavailable; use native appearance startup'}
     $statePath=Join-Path $stateRoot 'state.json'
+    if((Test-Path -LiteralPath (Join-Path $stateRoot 'paused') -PathType Leaf) -and
+       !(Test-Path -LiteralPath $statePath) -and
+       (Open-DynamicRestoredShortcut -ScriptRoot $ScriptRoot -StateRoot $stateRoot)){return $true}
+    . (Join-Path $ScriptRoot 'theme-windows.ps1')
+    if(Test-DreamSkinExternalSourceMissing -StateRoot $stateRoot){throw 'External source unavailable; use native appearance startup'}
     $info=Get-Item -LiteralPath $statePath -ErrorAction Stop
     if($info.Length-lt2 -or $info.Length-gt65536){throw 'Invalid state size'}
     $state=[IO.File]::ReadAllText($statePath)|ConvertFrom-Json -ErrorAction Stop
     $port=[int]$state.port
     if($port-lt1024 -or $port-gt65535){throw 'Invalid port'}
+    # A closed session often leaves state.json. Avoid the loopback timeout
+    # if its watcher is already gone. This is only an early rejection. All
+    # process paths, birth times and browser identity are rechecked below.
+    if($state.attachedExisting -or [int]$state.injectorPid -le 0 -or
+       -not (Get-Process -Id ([int]$state.injectorPid) -ErrorAction SilentlyContinue)){
+      throw 'No reusable wallpaper session'
+    }
     $version=Invoke-DreamSkinLoopbackJson -Port $port -Resource '/json/version' -TimeoutMilliseconds 1000
     $uri=[Uri]"$($version.webSocketDebuggerUrl)"
     $match=[regex]::Match($uri.AbsolutePath,'^/devtools/browser/(?<id>[A-Za-z0-9._-]{1,200})$')

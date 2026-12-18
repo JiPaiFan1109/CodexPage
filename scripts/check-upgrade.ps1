@@ -1,6 +1,26 @@
 ﻿[CmdletBinding()]
-param([string]$InstallRoot=(Split-Path $PSScriptRoot -Parent),[string]$ResultPath)
+param([string]$InstallRoot=(Split-Path $PSScriptRoot -Parent),[string]$ResultPath,[string]$TargetVersion)
 $ErrorActionPreference='Stop'
+
+# The installer extracts this check to its own temporary directory.
+# Do not load a version-checking script from the installation being replaced.
+function Get-DynamicVersionBlockReason {
+  param([string]$InstallRoot,[string]$TargetVersion)
+  $format='\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z'
+  $invalid='无法核实安装版本，请检查安装目录中的 VERSION 文件后再试。'
+  try{
+    if($TargetVersion -cnotmatch $format){return $invalid}
+    $target=[version]$TargetVersion
+    $path=Join-Path $InstallRoot 'VERSION'
+    try{$attributes=[IO.File]::GetAttributes($path)}
+    catch [IO.FileNotFoundException]{return $null}
+    if(($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) -or [IO.FileInfo]::new($path).Length -gt 128){return $invalid}
+    $installed=[IO.File]::ReadAllText($path).Trim()
+    if($installed -cnotmatch $format){return $invalid}
+    if([version]$installed -gt $target){return '已安装的 CodexPage 版本更新，请使用当前版本或更新版本的安装包。'}
+  }catch{return $invalid}
+  return $null
+}
 
 function Get-DynamicUpgradeBlockReason {
   param([string]$InstallRoot)
@@ -51,7 +71,7 @@ function Invoke-DynamicUpgradePreparation {
       $statusPath=Join-Path $root 'multi-instance-status.json'
       $status=$null
       if(Test-Path -LiteralPath $statusPath){
-        if((Get-Item $statusPath).Length -gt 64KB){return ($blocked+' 多窗口后台身份记录超出限制。')}
+        if((Get-Item -LiteralPath $statusPath).Length -gt 64KB){return ($blocked+' 多窗口后台身份记录超出限制。')}
         $status=[IO.File]::ReadAllText($statusPath)|ConvertFrom-Json
       }
       $shells=@((Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'),(Join-Path $env:WINDIR 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'))
@@ -138,8 +158,10 @@ function Invoke-DynamicUpgradePreparation {
 }
 
 if($MyInvocation.InvocationName -ne '.'){
-  $reason=Invoke-DynamicUpgradePreparation $InstallRoot
+  $versionBlock=if($PSBoundParameters.ContainsKey('TargetVersion')){Get-DynamicVersionBlockReason $InstallRoot $TargetVersion}
+  $reason=if($versionBlock){$versionBlock}else{Invoke-DynamicUpgradePreparation $InstallRoot}
   if($ResultPath){[IO.File]::WriteAllText([IO.Path]::GetFullPath($ResultPath),[string]$reason,(New-Object Text.UTF8Encoding($false)))}
+  if($versionBlock){Write-Output $versionBlock;exit 11}
   if($reason){Write-Output $reason;exit 10}
   exit 0
 }

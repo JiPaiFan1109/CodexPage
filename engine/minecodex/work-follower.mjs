@@ -26,7 +26,7 @@ export function createWorkFollowerController({
 }) {
   const followers = new Map(); // targetId -> { session, key, handle?, starting?, failedAt? }
   let selected = null;         // work id
-  let key = null;              // id + stamp; any change rebuilds followers
+  let key = null;              // id + stamp; same-work saves can reuse a live renderer
   let stampSeen;
   let assets;                  // { bundle, contract } | null when unavailable
   const lastLog = new Map();
@@ -78,7 +78,7 @@ export function createWorkFollowerController({
   }
 
   function start(targetId, session) {
-    const entry = { session, key };
+    const entry = { session, key, workId: selected };
     const workId = selected;
     entry.starting = (async () => {
       const loaded = await loadAssets();
@@ -108,11 +108,26 @@ export function createWorkFollowerController({
   return Object.freeze({
     // Call once per watcher loop with the live session map.
     async sync(sessions, paused) {
-      const changed = await refreshSelection(paused);
+      await refreshSelection(paused);
       for (const [targetId, entry] of [...followers]) {
         const live = sessions.get(targetId);
-        if (changed || !live || live !== entry.session || live.closed || entry.key !== key ||
-            (entry.failedAt !== undefined && now() - entry.failedAt >= RETRY_MS)) {
+        if (!key || live !== entry.session || live.closed || entry.workId !== selected) {
+          await release(targetId);
+        } else if (entry.key !== key && entry.handle?.updateWork) {
+          // Do not block the watcher (and pause/restore) on an edit. Coalesce
+          // saves that arrive while the last change is still being applied.
+          if (entry.updating || (entry.failedKey === key && now() - entry.failedAt < RETRY_MS)) continue;
+          const requested = key;
+          entry.updating = entry.handle.updateWork().then(() => {
+            entry.key = requested;
+            entry.failedAt = entry.failedKey = undefined;
+          }, error => {
+            entry.failedAt = now();
+            entry.failedKey = requested;
+            note(`work:${targetId}`, `MineCodex edit deferred for ${targetId}: ${error.message}`);
+          }).finally(() => { entry.updating = undefined; });
+        } else if (!entry.starting && (entry.key !== key ||
+            (entry.failedAt !== undefined && now() - entry.failedAt >= RETRY_MS))) {
           await release(targetId);
         }
       }

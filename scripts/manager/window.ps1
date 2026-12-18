@@ -76,12 +76,21 @@ function Test-DynamicWindowDrag {
 function Invoke-DynamicManagerCardSwap {
   param([string]$FirstId,[string]$SecondId)
   $ui=$script:SkinManager
-  if($ui.Busy -or $FirstId -eq $SecondId){return}
+  if($ui.Busy -or ($ui.Sort -and $ui.Sort -ne "Default") -or $FirstId -eq $SecondId){return}
   $visible=@($ui.Controls.WallpaperList.ItemsSource|ForEach-Object {$_.Id})
   if($visible -notcontains $FirstId -or $visible -notcontains $SecondId){return}
   $library=@($ui.Items|ForEach-Object {$_.Id})
   if($library -notcontains $FirstId -or $library -notcontains $SecondId){return}
   Start-DynamicManagerWork Swap $FirstId $SecondId
+}
+
+function Open-DynamicStudioSelection {
+  $ui=$script:SkinManager
+  $item=$ui.Selected
+  if($ui.Busy -or !$item -or !$item.IsAvailable){return}
+  if($item.Kind -eq 'Theme' -and $item.Work){
+    Invoke-DynamicWorkAction Edit $item
+  }else{Show-DynamicCodexPreview}
 }
 
 function Initialize-DynamicManagerDrag {
@@ -98,6 +107,7 @@ function Initialize-DynamicManagerDrag {
     $point=$e.GetPosition($ui.Window)
     $ui.DragGesture=@{WasSelected=($region.Kind -eq 'Card' -and $region.Card.IsSelected)
     Region=$region
+    ClickCount=$e.ClickCount
     Point=$point
     ScreenPoint=$ui.Window.PointToScreen($point)
     Left=$ui.Window.Left
@@ -129,7 +139,7 @@ function Initialize-DynamicManagerDrag {
       [Windows.Input.Mouse]::Capture($null)|Out-Null
       $card=$gesture.Region.Card
       $ui.Controls.WallpaperList.SelectedItem=$card.Content
-      if($card.Content.Item.IsCloud){return}
+      if($card.Content.Item.IsCloud -or $card.Content.Item.Kind -eq 'Theme' -or ($ui.Sort -and $ui.Sort -ne 'Default')){return}
       $data=New-Object Windows.DataObject
       $data.SetData('CodexWallpaperId',[string]$card.Content.Id)
       $card.Opacity=0.6
@@ -146,7 +156,7 @@ function Initialize-DynamicManagerDrag {
     return}
     $region=Get-DynamicDragRegion $e.OriginalSource
     if($region.Kind -eq 'Card' -and $gesture -and $gesture.Region.Card -eq $region.Card){$ui.Controls.WallpaperList.SelectedItem=$region.Card.Content
-    if($gesture.WasSelected){Show-DynamicCodexPreview}
+    if($gesture.ClickCount -eq 2){Open-DynamicStudioSelection}
     $e.Handled=$true}
   })
   $window.Add_Deactivated({if($script:SkinManager){if($script:SkinManager.DragGesture -and ($script:SkinManager.DragGesture.Moving -or $script:SkinManager.DragGesture.Region.Kind -eq 'Window')){[Windows.Input.Mouse]::Capture($null)|Out-Null}

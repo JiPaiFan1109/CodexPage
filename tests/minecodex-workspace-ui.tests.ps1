@@ -1,7 +1,4 @@
-﻿# The MineCodex works page inside the real manager: the same sliding page change as the wallpaper
-# pages, a nav highlight that follows, a hidden wallpaper import button, the in-window delete
-# confirmation instead of a system message box, and CodexPage codes as the only way to share.
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/media.ps1');Initialize-DynamicMedia -InstallRoot $repo
 . (Join-Path $repo 'scripts/skin-manager.ps1')
@@ -20,7 +17,7 @@ function New-DynamicSkinManagerWindow {
   $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000
   return $window
 }
-function Start-DynamicManagerStartup {}
+function Start-DynamicManagerStartup {Import-DynamicWorkCatalog}
 function Test-DynamicManagerMotionEnabled {return $true}
 $global:WorkspaceUi=@{step=0;errors=[Collections.Generic.List[string]]::new();deleted=@();done=$false}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('minecodex-workspace-ui-'+[guid]::NewGuid().ToString('N'))
@@ -28,7 +25,7 @@ $root=Join-Path ([IO.Path]::GetTempPath()) ('minecodex-workspace-ui-'+[guid]::Ne
 try{
   $init={param($window)
     $p=$global:WorkspaceUi;$p.window=$window
-    $rows={foreach($i in 1..3){[pscustomobject]@{Id=([string]$i)*32;Name="作品 $i"}}}
+    $rows={foreach($i in 1..3){if($global:WorkspaceUi.deleted -notcontains ([string]$i*32)){[pscustomobject]@{Id=([string]$i)*32;Name="作品 $i";createdAt=1000-$i}}}}
     $delete={param($item) $global:WorkspaceUi.deleted+=$item.Id}
     $share={param($item,$options,$onProgress) $global:WorkspaceUi.shareOptions=$options;if($onProgress){& $onProgress ([pscustomobject]@{stage='upload';done=1048576;total=2097152})};[pscustomobject]@{code='CP-7K2QX9M4ABCDEF';files=2}}
     $shareInfo={param($item) [pscustomobject]@{author='';missingAssets=@();cloud=[pscustomobject]@{available=$true;hasKey=$true;bytes=2097152;files=2}}}
@@ -37,61 +34,44 @@ try{
     $p.timer.Add_Tick({
       $p=$global:WorkspaceUi;$w=$p.window;$v=$p.view
       $check={param($ok,$message) if(!$ok){$global:WorkspaceUi.errors.Add($message)}}
-      $outgoing=$w.FindName('GalleryOutgoing');$gallery=$w.FindName('GalleryRegion');$thumb=$w.FindName('NavThumbTransform')
+      $c=$w.Resources['ManagerControls']
       $click=[Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent)
       try{
-        # Snapshotting a large desktop can take longer than the first timer tick.
-        # Let WPF finish the transition, while keeping a bounded failure for stuck animations.
-        if($p.step -in 1,3 -and $outgoing.Visibility -eq 'Visible' -and $p.frames -lt 12){
-          $p.frames++
-          return
-        }
-        $p.frames=0
         switch($p.step){
           0 {
             $v.Entry.RaiseEvent($click)
-            & $check ($outgoing.Visibility -eq 'Visible' -and $null -ne $outgoing.Source) 'Entering MineCodex did not slide the wallpaper page out'
-            & $check ($v.Panel.RenderTransform.HasAnimatedProperties) 'MineCodex page did not slide in'
-            & $check ($thumb.HasAnimatedProperties) 'Nav highlight jumped instead of gliding'
-            & $check ($w.FindName('ImportButton').Visibility -eq 'Collapsed') 'Wallpaper import stayed visible on the works page'
-            & $check ($v.ImportCode.Content -eq '导入 CodexPage 码' -and !$v.ImportCode.ContextMenu) 'Works import is not a single CodexPage code button'
-            $headers=@($v.List.ContextMenu.Items|Where-Object {$_ -is [Windows.Controls.MenuItem]}|ForEach-Object Header)
-            & $check (($headers -join '|') -ceq '编辑作品|应用到 Codex|重命名|生成 CodexPage 码|删除作品') ('Works menu entries: '+($headers -join '|'))
+            & $check ($v.Panel.Visibility -eq 'Visible' -and $v.List.Items.Count -eq 3) 'Works did not appear'
+            & $check ($c.CreationsLine.Visibility -eq 'Visible' -and $c.ThemesLine.Visibility -eq 'Collapsed') 'Selected tab indicator'
+            & $check ($c.DownloadedNavButton.Visibility -eq 'Collapsed' -and $c.FavoriteNavButton.Visibility -eq 'Visible') 'Wrong collection shortcuts'
+            & $check ($c.ImportButton.Visibility -eq 'Visible' -and $c.ImportCodeButton.IsEnabled) 'The shared import menu is unavailable in creations'
+            & $check ($c.ContextEditButton.IsEnabled -and $c.ContextShareButton.IsEnabled -and $c.ContextCopyButton.IsEnabled) 'Editable work lost its context actions'
           }
           1 {
-            & $check ($outgoing.Visibility -eq 'Collapsed' -and $null -eq $outgoing.Source) 'Page snapshot was left behind after the slide'
-            & $check ($v.Panel.IsHitTestVisible -and $gallery.Visibility -eq 'Collapsed') 'Works page is not interactive after the slide'
-            & $check ([Math]::Abs($thumb.Y-160) -lt 0.5) 'Nav highlight did not settle on MineCodex'
+            & $check ($c.GalleryViewport.IsHitTestVisible -and $v.Panel.IsVisible) 'Navigation left blocked input'
             $v.List.SelectedIndex=0
-            $item=$v.List.ContextMenu.Items|Where-Object {$_ -is [Windows.Controls.MenuItem] -and $_.Header -eq '删除作品'}
-            $item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
-            & $check ($w.FindName('ConfirmationOverlay').Visibility -eq 'Visible' -and $w.FindName('ConfirmationTitle').Text -eq '删除“作品 1”？') 'Delete did not use the in-window confirmation'
+            $c.DeleteButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+            & $check ($c.ConfirmationOverlay.Visibility -eq 'Visible' -and $c.ConfirmationTitle.Text -eq '删除“作品 1”？') 'Missing delete confirmation'
             & $check ($p.deleted.Count -eq 0) 'Work was deleted before confirmation'
+            Complete-DynamicManagerConfirmation $false
+            & $check ($p.deleted.Count -eq 0) 'Cancelled delete mutated the library'
+            $c.DeleteButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
             Complete-DynamicManagerConfirmation $true
-            & $check ($p.deleted -contains ('1'*32)) 'Confirmed delete did not reach the work store'
-            # CodexPage codes are generated here in the library and copied for the user.
+            & $check ($p.deleted -contains ('1'*32) -and $v.List.Items.Count -eq 2) 'Confirmed delete did not reach the work store'
             try{
-              # The header button beside the import button lights up only while a work is selected.
               $v.List.SelectedIndex=-1
-              & $check ($v.ShareCode.Visibility -eq 'Visible' -and !$v.ShareCode.IsEnabled) 'Header code button was usable with no work selected'
-              $v.List.SelectedIndex=1
-              & $check ($v.ShareCode.IsEnabled -and $v.ShareCode.Content -eq '生成 CodexPage 码') 'Header code button did not light up for the selected work'
-              $headerButtons=([Windows.Controls.Panel]$v.ImportCode.Parent).Children
-              & $check ($headerButtons.IndexOf($v.ShareCode) -eq ($headerButtons.IndexOf($v.ImportCode)-1) -and $headerButtons.IndexOf($v.Create) -eq ($headerButtons.IndexOf($v.ImportCode)+1)) 'Header code button is not beside the import button'
-              $v.ShareCode.RaiseEvent($click)
-              & $check ($p.copied -ceq 'CP-7K2QX9M4ABCDEF') 'Header button did not copy the CodexPage code'
-              $p.copied=$null
-              $shareItem=$v.List.ContextMenu.Items|Where-Object {$_ -is [Windows.Controls.MenuItem] -and $_.Header -eq '生成 CodexPage 码'}
-              & $check ($shareItem -and $shareItem.Visibility -eq 'Visible') 'Works menu has no CodexPage code entry'
+              & $check (!$c.ContextShareButton.IsEnabled) 'Sharing with no selection'
+              $v.List.SelectedIndex=0
+              $shareItem=$c.ContextShareButton
+              & $check ($shareItem.IsEnabled -and $shareItem.Visibility -eq 'Visible') 'Works menu has no sharing command'
               $shareItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
               & $check ($p.copied -ceq 'CP-7K2QX9M4ABCDEF') 'CodexPage code was not copied'
-              & $check ($v.Status.Text -like '已复制“作品 2”的 CodexPage 码 CP-7K2QX9M4ABCDEF，连同 2 个图片和视频*完整导入*') ('Code status did not explain what was copied: '+$v.Status.Text)
-              & $check ($p.dialogInfo.cloud.files -eq 2) 'Share dialog did not receive the upload size'
-              & $check ($p.shareOptions.author -ceq '小王' -and $null -eq $p.shareOptions.license -and $null -eq $p.shareOptions.cloud) 'Share options still carry a permission or a settings-only choice'
-              & $check ($v.Window.IsEnabled -ne $false) 'The window stayed disabled after sharing'
+              & $check ($c.ToastMessage.Text -match '已复制' -and $c.ToastMessage.Text -notmatch 'CP-') 'Share toast should confirm copy without showing a code'
+              & $check ($p.dialogInfo.cloud.files -eq 2) 'Share dialog did not receive upload size'
+              & $check ($p.shareOptions.author -ceq '小王' -and $null -eq $p.shareOptions.license -and $null -eq $p.shareOptions.cloud) 'Unexpected share options'
+              & $check ($w.IsEnabled -and $c.NewWorkButton.IsEnabled) 'Window was left disabled after sharing'
               $p.clipboardBusy=$true
               $shareItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
-              & $check ($v.Status.Text -like '剪贴板暂时被其他程序占用*再试一次。') ('A busy clipboard was not explained: '+$v.Status.Text)
+              & $check ($c.ToastMessage.Text -like '剪贴板暂时被其他程序占用*再试一次。') 'A busy clipboard was not explained'
               $p.clipboardBusy=$false
               # The dialog: only the author credit is chosen; the whole work always goes along and may be changed freely.
               $full=New-MineCodexShareDialog -Owner $w -Name '作品 2' -Author '原作者' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=5242880;files=2})
@@ -119,13 +99,12 @@ try{
             }finally{}
           }
           2 {
-            $w.FindName('LocalNavButton').RaiseEvent($click)
-            & $check ($outgoing.Visibility -eq 'Visible' -and $gallery.Visibility -eq 'Visible' -and $v.Panel.Visibility -eq 'Collapsed') 'Leaving MineCodex did not slide back to the wallpaper page'
+            $c.ThemesTab.RaiseEvent($click)
+            & $check ($v.Panel.Visibility -eq 'Collapsed' -and $c.GalleryFilterPanel.IsVisible) 'Themes tab did not expose media filters'
           }
           3 {
-            & $check ($outgoing.Visibility -eq 'Collapsed' -and $gallery.IsHitTestVisible) 'Wallpaper page stayed blocked after the slide'
-            & $check ([Math]::Abs($thumb.Y) -lt 0.5) 'Nav highlight did not return to the local page'
-            & $check ($w.FindName('ImportButton').Visibility -eq 'Visible') 'Wallpaper import did not come back'
+            & $check ($c.GalleryViewport.IsHitTestVisible -and $c.ThemesLine.IsVisible) 'Theme page stayed blocked'
+            & $check ($c.ImportButton.IsVisible -and $c.DownloadedNavButton.IsVisible) 'Download shortcut failed to return'
             $p.done=$true;$p.timer.Stop();$w.Close()
           }
         }

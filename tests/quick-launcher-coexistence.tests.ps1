@@ -6,6 +6,11 @@ $fixture=Join-Path ([IO.Path]::GetTempPath()) ('dream-skin-quick-'+[guid]::NewGu
 $scripts=Join-Path $fixture 'engine\scripts'
 New-Item -ItemType Directory -Path $scripts -Force|Out-Null
 try{
+  # A missing theme module used to skip every assertion about the real
+  # shortcut branch by falling straight into its outer recovery catch.
+  [IO.File]::WriteAllText((Join-Path $scripts 'theme-windows.ps1'),'function Test-DreamSkinExternalSourceMissing {return $false}')
+  $script:probes=0
+  $script:enumerations=0
   $started=[datetime]'2026-10-02T01:02:03Z'
   $state=[ordered]@{
     schemaVersion=3;platform='windows';port=9345;browserId='browser-123'
@@ -15,9 +20,10 @@ try{
     injectorPid=11;injectorStartedAt=$started.ToUniversalTime().ToString('o')
   }
   $state|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $fixture 'state.json') -Encoding UTF8
-  function Invoke-DreamSkinLoopbackJson { [pscustomobject]@{webSocketDebuggerUrl='ws://127.0.0.1:9345/devtools/browser/browser-123'} }
-  function Get-Process { [pscustomobject]@{Id=11;Path=$state.nodePath;StartTime=$started} }
+  function Invoke-DreamSkinLoopbackJson { $script:probes++;[pscustomobject]@{webSocketDebuggerUrl='ws://127.0.0.1:9345/devtools/browser/browser-123'} }
+  function Get-Process { if($script:expired){return}; [pscustomobject]@{Id=11;Path=$state.nodePath;StartTime=$started} }
   function Get-CimInstance {
+    $script:enumerations++
     @(
       [pscustomobject]@{ProcessId=31;ParentProcessId=300;ExecutablePath=$state.codexExe;CommandLine='"C:\Codex\ChatGPT.exe" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9345 --user-data-dir="'+$state.profilePath+'"'},
       [pscustomobject]@{ProcessId=41;ParentProcessId=400;ExecutablePath=$state.codexExe;CommandLine='"C:\Codex\ChatGPT.exe"'}
@@ -32,7 +38,11 @@ try{
   if($result-ne$false){throw 'FAIL: mixed profiles were accepted by the quick launcher'}
   if($script:activationAttempts-ne0){throw 'FAIL: package activation was attempted while an ordinary Codex instance was open'}
   if($script:fullStarts-ne1){throw 'FAIL: mixed profiles did not fall back to the guarded full launcher'}
-  'PASS: quick launch falls back before activation when another Codex profile is open.'
+  if($script:probes -ne 1 -or $script:enumerations -ne 1){throw 'Mixed profiles were never checked'}
+  $script:expired=$true
+  $result=Invoke-DynamicQuickLauncher -ScriptRoot $scripts
+  if($result -or $script:fullStarts -ne 2 -or $script:probes -ne 1 -or $script:activationAttempts){throw 'Dead watcher incurred an HTTP timeout or started a window directly'}
+  'PASS: mixed profiles were checked before activation and a dead watcher bypassed the HTTP probe.'
 }finally{
   if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
 }

@@ -10,6 +10,10 @@ export function createAnimationQuality(view, work, preference) {
   let mode, revision, level, reason, display, settleUntil;
   let previous, elapsed, missed, total, slow, fast, cooldown, trial;
   let period = 1000 / 60;
+  // Delay only the direction that proved unhelpful. Even after a failed
+  // promotion we must still be able to shed load. Units are sampled windows.
+  const backoff = { up: 0, down: 0 };
+  const attempts = { up: 0, down: 0 };
   const intervals = [];
   function clearSamples() {
     elapsed = missed = total = 0;
@@ -25,6 +29,7 @@ export function createAnimationQuality(view, work, preference) {
     reason = mode !== 'auto' ? 'manual' : choices.length === 1 ? 'static' : 'sampling';
     trial = null;
     cooldown = 0;
+    backoff.up = backoff.down = attempts.up = attempts.down = 0;
     period = 1000 / 60;
     interrupt();
   }
@@ -42,18 +47,26 @@ export function createAnimationQuality(view, work, preference) {
       if (trial.samples.length < 2) return;
       const after = (trial.samples[0] + loss) / 2;
       const improved = trial.down ? after < trial.before - .04 : after < threshold / 2;
-      if (!improved) level = trial.original;
+      const direction = trial.down ? 'down' : 'up';
+      if (!improved) {
+        level = trial.original;
+        backoff[direction] = [60, 180, 360][Math.min(2, attempts[direction]++)];
+      } else {
+        attempts[direction] = backoff[direction] = 0;
+      }
       reason = improved ? (trial.down ? 'relief' : 'stable') : 'retained';
       trial = null;
       cooldown = improved ? 3 : 12;
       return;
     }
+    if (backoff.up > 0) backoff.up--;
+    if (backoff.down > 0) backoff.down--;
     if (cooldown > 0) { cooldown--; return; }
     slow = loss > threshold ? slow + 1 : 0;
     fast = loss < .025 ? fast + 1 : 0;
     const down = slow >= 3;
     const index = choices.indexOf(level);
-    if ((down && index > 0) || (fast >= 6 && index < choices.length - 1)) {
+    if ((down && !backoff.down && index > 0) || (!backoff.up && fast >= 6 && index < choices.length - 1)) {
       trial = { original: level, down, before: loss, samples: [] };
       level = choices[index + (down ? -1 : 1)];
       reason = down ? 'testing' : 'recovering';
@@ -64,9 +77,14 @@ export function createAnimationQuality(view, work, preference) {
     if (mode !== 'auto' || choices.length === 1) return;
     const w = view.innerWidth, h = view.innerHeight, scale = view.devicePixelRatio || 1;
     if (!display || w !== display.w || h !== display.h || scale !== display.scale) {
+      // Layout jitter and ordinary resizes interrupt sampling without
+      // discarding a proven level. A DPI change warrants a fresh assessment.
+      if (!display || display.scale !== scale) restart();
+      else {
+        if (trial) { level = trial.original; trial = null; reason = 'retained'; }
+        interrupt();
+      }
       display = { w, h, scale };
-      // A resize interrupts sampling. Reassess a different screen at full quality.
-      restart();
       settleUntil = now + 1200;
     }
     if (now < settleUntil) return;

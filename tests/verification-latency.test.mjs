@@ -202,3 +202,26 @@ test('one-shot target failures retain the error and add a classification, with c
     assert.equal(context.process.exitCode, 2);
   }
 });
+
+test('only standalone verify can skip script construction, reload still installs a verified payload', async () => {
+  const body = source.slice(source.indexOf('async function runOneShot(options)'), source.indexOf('\nexport async function externalSourceUnavailable('));
+  const modes = [], applied = [];
+  const context = vm.createContext({
+    console:{log(){}}, process:{exitCode:0},
+    connectCodexTargets:async()=>[{target:{id:'fixture'},session:{close(){}},probe:{markers:{}}}],
+    shouldShowOperationUi:()=>false,
+    loadPayload:async (_dir, _candidate, _video, opts) => {
+      modes.push(opts.verifyOnly);
+      return { payload:opts.verifyOnly ? undefined : 'renderer', theme:{id:'custom'}, revision:'new' };
+    },
+    reloadAndWaitForPage:async()=>{}, waitForCodexProbe:async()=>({codex:true}),
+    applyToSession:async(_session, payload)=>applied.push(payload),
+    waitForVerifiedSession:async()=>({pass:true}),
+  });
+  vm.runInContext(body,context);
+  for (const options of [{mode:'verify'}, {mode:'verify',reload:true}, {mode:'once'}]) {
+    await context.runOneShot({...options,timeoutMs:3000});
+  }
+  assert.deepEqual(modes,[true,false,false]);
+  assert.deepEqual(applied,['renderer','renderer']);
+});

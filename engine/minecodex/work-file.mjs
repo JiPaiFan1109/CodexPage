@@ -91,5 +91,6 @@ export async function importWorkFile(path, store, assets, { expectedSha256 } = {
   }
   work.meta.remixOf ??= { name: work.meta.name, author: work.meta.author };
   work.meta.license = 'remix';
-  return store.create(work);
+  const created = await store.create(work);
+  return result.todoAdjusted ? { ...created, todoAdjusted: true } : created;
 }

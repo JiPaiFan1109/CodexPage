@@ -5,7 +5,7 @@ function Assert($Condition,$Message){if(-not $Condition){throw $Message}}
 $window=New-DynamicSkinManagerWindow
 $controls=@{}
 [regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../scripts/skin-manager.xaml')),'x:Name="([^"]+)"')|ForEach-Object{$controls[$_.Groups[1].Value]=$window.FindName($_.Groups[1].Value)}
-$script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;Source='WallpaperEngine';Items=@();PrepareOnly=$true;Selected=$null;Status=@{};Connection=@{Available=$true}}
+$script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;Source='Mine';Items=@();PrepareOnly=$true;Selected=$null;Status=@{};Connection=@{Available=$true}}
 $script:previewCalls=0
 function Show-DynamicCodexPreview {$script:previewCalls++}
 try {
@@ -16,9 +16,10 @@ try {
   $window.UpdateLayout()
   Initialize-DynamicManagerDrag
   $container=$controls.WallpaperList.ItemContainerGenerator.ContainerFromIndex(0)
-  function Click-Card {
+  function Click-Card([int]$Count=1) {
     $down=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
     $down.RoutedEvent=[Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+    if($Count -gt 1){$down.GetType().GetProperty('ClickCount').SetValue($down,$Count,$null)}
     $down.Source=$container;$window.RaiseEvent($down)
     $controls.WallpaperList.SelectedItem=$card
     $up=[Windows.Input.MouseButtonEventArgs]::new([Windows.Input.Mouse]::PrimaryDevice,0,[Windows.Input.MouseButton]::Left)
@@ -28,25 +29,32 @@ try {
   Click-Card
   Assert ($container.IsSelected -and $script:previewCalls -eq 0) 'First click must select without opening preview'
   Click-Card
-  Assert ($script:previewCalls -eq 1) 'Second click on selection must open preview'
-  Update-DynamicManagerNavigation -Animate $false
-  Assert ($controls.ImportButton.Visibility -eq 'Visible') 'Local import is missing in Wallpaper view'
-  Set-DynamicEngineSearchState -Searching $true
-  Assert ($controls.EngineSearchSpinner.Visibility -eq 'Visible') 'Search must retain a visible loading indicator'
-  Assert ($controls.EngineSearchRotation.HasAnimatedProperties -eq (Test-DynamicManagerMotionEnabled)) 'Search animation must respect the Windows motion preference'
-  $engineRoot='D:\Steam\steamapps\workshop\content\431960'
-  Set-DynamicEngineSearchState -Roots @($engineRoot)
-  Assert ($controls.EngineSearchSpinner.Visibility -eq 'Collapsed' -and $controls.EngineSearchStatus.Text -eq '已找到 1 个壁纸文件夹') 'Found folder count must replace spinner'
-  Assert ($controls.EngineSearchStatus.ToolTip -eq $engineRoot) 'Found path must remain available in the tooltip'
-  Assert ($controls.EngineFolderButton.Visibility -eq 'Collapsed' -and $controls.EngineRefreshButton.Visibility -eq 'Visible') 'Located path must hide folder picker and offer refresh'
-  Assert ($script:SkinManager.EngineRoots.Count -eq 1) 'Refresh must remember the located directory'
-  Set-DynamicEngineSearchState
-  Assert ($controls.EngineSearchStatus.Text -like '未找到本机壁纸*选择壁纸目录*') 'Failed search must explain manual recovery'
-  Assert ($controls.EngineFolderButton.Visibility -eq 'Visible' -and $controls.EngineRefreshButton.Visibility -eq 'Collapsed') 'Failed search must offer manual recovery instead of refresh'
+  Assert ($script:previewCalls -eq 0) 'A single selection must never start playback or change the background'
+  $controls.PreviewButton.Add_Click({Show-DynamicCodexPreview})
+  $controls.PreviewButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+  Assert ($script:previewCalls -eq 1) 'Explicit preview must open the focused view'
+  $script:edits=0
+  function Invoke-DynamicWorkAction {param($Action,$Item);if($Action -ne 'Edit' -or $Item.Work.Id -ne 'sample'){throw 'Unexpected work action'};$script:edits++}
+  $script:SkinManager.Selected=@{IsAvailable=$true;Kind='Theme';Work=@{Id='sample'}}
+  Click-Card 2
+  Assert ($script:edits -eq 1 -and $script:previewCalls -eq 1) 'Double-click did not reopen saved work'
+  $script:SkinManager.Selected=@{IsAvailable=$true;Kind='Video'}
+  Click-Card 2
+  Assert ($script:previewCalls -eq 2) 'Double-click did not preview local media'
+  $script:SkinManager.Selected=@{IsAvailable=$false;IsCloud=$true;Kind='Theme'}
+  Click-Card 2
+  Assert ($script:edits -eq 1 -and $script:previewCalls -eq 2) 'Unavailable item was opened'
+  $script:SkinManager.Selected=$null
+  Switch-DynamicStudioMenu Import
+  Assert ($controls.ImportPanel.Visibility -eq 'Visible' -and !$controls.EngineNavButton) 'Unified import flyout or sidebar incorrect'
+  Assert ((Get-DynamicStudioImportFilter Video) -match 'gif;.*apng' -and (Get-DynamicStudioImportFilter Image) -notmatch 'gif|apng') 'Animated format classification'
+  Switch-DynamicStudioMenu Sort
+  Assert ($controls.SortPanel.Visibility -eq 'Visible' -and $controls.ImportPanel.Visibility -eq 'Collapsed') 'Menus overlap'
+  Close-DynamicStudioMenus
   Update-DynamicManagerButtons
   Assert (-not $controls.ApplyButton.IsEnabled) 'No selection must disable apply'
   $script:SkinManager.Selected=[pscustomobject]@{IsAvailable=$true;Kind='Image'}
   Update-DynamicManagerButtons
   Assert $controls.ApplyButton.IsEnabled 'Selected wallpaper must light up apply in draft'
-  'PASS: select/preview mouse routing, import visibility, directory loading/success/failure, apply state'
+  'PASS: select/preview mouse routing, import visibility, menu exclusivity and file types, apply state'
 }finally{$window.Close()}

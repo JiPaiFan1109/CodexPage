@@ -34,24 +34,25 @@ try{
   Assert ($rejected -and (Test-Path $probePath)) 'Failed repair destroyed old cache'
   $null=& $prepare -Destination $target -ArchivePath $ArchivePath
   Assert ((Get-Item $probePath).Length -eq $probeSize) 'Truncated executable was not repaired'
-  $global:MediaDownloadFixture=[IO.Path]::GetFullPath($ArchivePath)
   $global:MediaDownloadPin=Get-Content (Join-Path $repo 'scripts/ffmpeg-runtime.json') -Raw|ConvertFrom-Json
+  $global:downloadRequests=@()
   function Invoke-WebRequest {param($Uri,$OutFile,[switch]$UseBasicParsing,$TimeoutSec)
-    if($Uri -eq $global:MediaDownloadPin.url){throw 'expired pin'}
-    Copy-Item -LiteralPath $global:MediaDownloadFixture -Destination $OutFile
+    $global:downloadRequests+=$Uri
+    throw 'expired pin'
   }
   function Invoke-RestMethod {param($Uri,$TimeoutSec)
-    return @{tag_name='test';html_url='https://github.com/BtbN/FFmpeg-Builds';assets=@(@{name=$global:MediaDownloadPin.directory+'.zip';digest='sha256:'+$global:MediaDownloadPin.sha256;size=(Get-Item $global:MediaDownloadFixture).Length;browser_download_url='https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/test.zip'})}
+    $global:downloadRequests+=$Uri
+    throw 'Unexpected alternative download'
   }
-  $fallback=Join-Path $root 'fallback'
-  $null=& $prepare -Destination $fallback
-  Assert (Test-Path (Join-Path $fallback 'bin/ffmpeg.exe')) 'Expired-pin fallback failed'
+  $expired=Join-Path $root 'expired'
+  $failed=$false;try{$null=& $prepare -Destination $expired}catch{$failed=$true}
+  Assert ($failed -and !(Test-Path -LiteralPath $expired) -and $global:downloadRequests.Count -eq 1 -and $global:downloadRequests[0] -ceq $global:MediaDownloadPin.url) 'Expired pin must fail closed without discovery or fallback'
   function Invoke-WebRequest {param($Uri,$OutFile,[switch]$UseBasicParsing,$TimeoutSec);[IO.File]::WriteAllText($OutFile,'partial');throw 'network lost'}
   function Invoke-RestMethod {param($Uri,$TimeoutSec);throw 'offline'}
   $offline=Join-Path $root 'offline'
   $failed=$false;try{$null=& $prepare -Destination $offline}catch{$failed=$true}
   Assert ($failed -and -not (Test-Path $offline) -and @(Get-ChildItem $root -Directory -Filter 'download-*').Count -eq 0) 'Network failure leaked partial runtime'
-  'PASS verified acquisition, corrupt archive rejection, cache repair, failed repair preservation, interrupted network cleanup, cache reuse and expired-pin fallback'
+  'PASS verified acquisition, corrupt archive rejection, cache repair, failed repair preservation, interrupted network cleanup, cache reuse and fail-closed expired pin'
 }finally{
   if([IO.Path]::GetFullPath($root).StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $root -Recurse -Force}
 }

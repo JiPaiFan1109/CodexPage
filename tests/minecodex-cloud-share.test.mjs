@@ -93,8 +93,8 @@ test('the worker accepts uploads only with a key, checks every part, and serves 
   const response = await call(env, `/v1/chunks/${sha(part(1))}`);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.ok(Buffer.from(await response.arrayBuffer()).equals(part(1)));
-  // Parts are counted once, when they are stored.
-  assert.equal(JSON.parse(env.SHARE.objects.get('meta/usage.json')).bytes, bytes.length);
+  // Both the work record and the parts count.
+  assert.ok(JSON.parse(env.SHARE.objects.get('meta/usage.json')).bytes > bytes.length + Buffer.byteLength(manifest));
   // The same picture in a second share is not uploaded again.
   const again = await (await call(env, '/v1/shares', { method: 'POST', body: manifest, headers: authed() })).json();
   assert.deepEqual(again.need, []);
@@ -202,7 +202,7 @@ test('a backup address is used when the first one cannot be reached', async t =>
   const server = await startCloudServer();
   t.after(() => server.close());
   const client = createCloudClient({ urls: ['http://127.0.0.1:9', server.url], timeoutMs: 3000 });
-  assert.deepEqual(await client.request('/v1/health'), { ok: true, v: 1 });
+  assert.deepEqual(await client.request('/v1/health'), { ok: true, v: 1, build: '20261217.3' });
   await assert.rejects(createCloudClient({ urls: ['http://127.0.0.1:9'], timeoutMs: 2000 }).request('/v1/health'), /连不上/);
   assert.throws(() => createCloudClient({ urls: [] }), /还没有开通/);
 });
@@ -299,6 +299,7 @@ test('shared parts cannot be replaced or pre-claimed, and file-hash parts need t
   assert.equal(sneaky.status, 401);
   const stored = await call(env, `/v1/shares/${catalog.code}/parts/${sha(good)}/0`, { method: 'PUT', body: good, headers: { ...owner, 'x-part-sha256': sha(good) } });
   assert.equal(stored.status, 200);
+  assert.equal((await call(env, `/v1/shares/${catalog.code}/finish`, { method: 'POST', headers: owner })).status, 200);
   // An existing part is never rewritten.
   const before = env.SHARE.objects.get(`blobs/${sha(good)}/0`);
   await call(env, `/v1/shares/${catalog.code}/parts/${sha(good)}/0`, { method: 'PUT', body: good, headers: { ...owner, 'x-part-sha256': sha(good) } });
@@ -462,4 +463,249 @@ test('duplicate asset ids are rejected before any media is requested', async t =
   const client = fixture.client(bytes => { calls++; return bytes; });
   await assert.rejects(downloadWork({ client, code: fixture.code, store }), e => e.reason === 'invalid');
   assert.equal(calls, 0);
+});
+
+test('precreated uploads race for the last part, staged data stays private and counters do not lose updates', async () => {
+  const env = { SHARE: createMemoryBucket(), UPLOAD_KEYS: uploadKey().hash };
+  const bytes = png(4096), hash = sha(bytes);
+  const body = JSON.stringify({ work: {}, assets: [{ id: 'a1', sha256: hash, parts: [hash], size: bytes.length, type: 'image/png' }] });
+  const start = async () => (await call(env, '/v1/shares', { method: 'POST', body, headers: authed() })).json();
+  const usage = () => JSON.parse(env.SHARE.objects.get('meta/usage.json'));
+  const jobs = await Promise.all(Array.from({ length: 6 }, start));
+  assert.equal(Object.keys(usage().open).length, jobs.length);
+  const before = usage().bytes;
+  env.MAX_TOTAL_BYTES = before + bytes.length;
+  const put = ({ code }) => call(env, '/v1/shares/' + code + '/parts/' + hash + '/0',
+    { method: 'PUT', headers: authed({ 'x-part-sha256': hash }), body: bytes });
+  const results = await Promise.all(jobs.map(put));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 507, 507, 507, 507, 507]);
+  assert.equal(usage().bytes, env.MAX_TOTAL_BYTES);
+  assert.equal(usage().daily, usage().bytes);
+  assert.equal((await call(env, '/v1/chunks/' + hash)).status, 404);
+  env.DAILY_UPLOAD_BYTES = env.MAX_TOTAL_BYTES;
+  delete env.MAX_TOTAL_BYTES;
+  assert.equal((await put(jobs[results.findIndex(r => r.status === 507)])).status, 429);
+});
+
+test('empty-asset records have per-IP byte and request budgets', async () => {
+  const env = { SHARE: createMemoryBucket(), UPLOAD_KEYS: uploadKey().hash, IP_DAILY_BYTES: 1800, WRITES_PER_MINUTE: 2 };
+  const start = ip => call(env, '/v1/shares', { method: 'POST', headers: authed({ 'CF-Connecting-IP': ip }),
+    body: JSON.stringify({ work: { text: 'x'.repeat(1000) }, assets: [] }) });
+  assert.equal((await start('a')).status, 201);
+  assert.equal((await start('a')).status, 429);
+  assert.equal((await (await start('a')).json()).error, 'rate');
+  assert.equal((await start('b')).status, 201);
+});
+
+test('redirects are disabled, streaming limits apply even to errors and null works are refused', async () => {
+  for (const status of [200, 400]) {
+    const client = createCloudClient({ urls: ['https://example.test'], fetch: async (_, opts) => {
+      assert.equal(opts.redirect, 'error');
+      return new Response(new Uint8Array(2097153), { status });
+    } });
+    await assert.rejects(client.request('/'), e => e.reason === 'invalid');
+  }
+  await assert.rejects(downloadWork({ client: { request: async () => ({ chunk: CHUNK, work: null, assets: [] }) },
+    code: 'CP-7K2QX9M4ABCDEF' }), e => e.reason === 'invalid');
+});
+
+test('a failed publication stays private, then only one cleanup refunds its storage, never its daily budget', async t => {
+  const env = { SHARE: createMemoryBucket(), UPLOAD_KEYS: uploadKey().hash };
+  const bytes = png(100), hash = sha(bytes);
+  const body = JSON.stringify({ work: {}, assets: [{ id: 'a1', sha256: hash, parts: [hash], size: 100, type: 'image/png' }] });
+  const { code } = await (await call(env, '/v1/shares', { method: 'POST', headers: authed(), body })).json();
+  await call(env, '/v1/shares/' + code + '/parts/' + hash + '/0',
+    { method: 'PUT', headers: authed({ 'x-part-sha256': hash }), body: bytes });
+  const put = env.SHARE.put;
+  env.SHARE.put = (key, ...args) => { if (key.startsWith('works/')) throw Error(); return put(key, ...args); };
+  assert.equal((await call(env, '/v1/shares/' + code + '/finish', { method: 'POST', headers: authed() })).status, 500);
+  assert.equal((await call(env, '/v1/chunks/' + hash)).status, 404);
+  const key = 'chunks/' + hash;
+  assert.ok(await env.SHARE.head(key));
+  const usage = () => JSON.parse(env.SHARE.objects.get('meta/usage.json'));
+  const daily = usage().daily;
+  await worker.scheduled({}, env);
+  assert.ok(await env.SHARE.head(key), 'the interrupted share can still retry');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 3 * 86400000);
+  let deletions = 0;
+  const remove = env.SHARE.delete;
+  env.SHARE.delete = async ids => {
+    if ([ids].flat().includes(key)) deletions++;
+    return remove(ids);
+  };
+  await Promise.all([worker.scheduled({}, env),worker.scheduled({}, env)]);
+  await worker.scheduled({}, env);
+  assert.equal(deletions, 1);
+  assert.equal(await env.SHARE.head(key), null);
+  assert.equal(await env.SHARE.head('recovery/'+code+'.json'), null);
+  assert.equal(usage().bytes, 0);
+  assert.equal(usage().daily, daily);
+  assert.deepEqual(usage().open, {});
+});
+
+test('a lost finish reply is safe and the delete token is saved before finishing', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  let attempts = 0, saved;
+  const client = createCloudClient({ urls: [cloud.url], key, fetch: async (url, init) => {
+    const response = await fetch(url, init);
+    if (url.endsWith('/finish')) {
+      assert.ok(saved?.deleteToken);
+      if (++attempts === 1) throw Error('lost');
+    }
+    return response;
+  } });
+  const result = await uploadWork({ client, store: { describe: async () => new Map() },
+    work: { assets: [], layers: [] }, onCreated: entry => { saved = entry; } });
+  assert.equal(attempts, 2);
+  assert.equal(saved.code, result.code);
+  assert.equal(saved.deleteToken, result.deleteToken);
+});
+
+test('concurrent duplicate writes and interrupted storage use one reservation, even at the limit', async () => {
+  const env = { SHARE: createMemoryBucket(), UPLOAD_KEYS: uploadKey().hash };
+  const bytes = png(200), hash = sha(bytes);
+  const body = JSON.stringify({ work: {}, assets: [{ id:'a1',sha256:hash,parts:[hash],size:bytes.length,type:'image/png' }] });
+  const { code } = await (await call(env, '/v1/shares', { method:'POST',body,headers:authed() })).json();
+  const usage = () => JSON.parse(env.SHARE.objects.get('meta/usage.json'));
+  env.MAX_TOTAL_BYTES = usage().bytes + bytes.length;
+  const write = () => call(env, '/v1/shares/' + code + '/parts/' + hash + '/0',
+    { method:'PUT', headers:authed({'x-part-sha256':hash}),body:bytes });
+  const put = env.SHARE.put;
+  let interrupted = true;
+  env.SHARE.put = (id,...args) => {
+    if (interrupted && id.startsWith('pending/'+code+'/')) { interrupted = false; throw Error('storage interruption'); }
+    return put(id,...args);
+  };
+  assert.equal((await write()).status,500);
+  const results = await Promise.all(Array.from({ length:4 },write));
+  assert.deepEqual(results.map(r=>r.status), [200,200,200,200]);
+  assert.equal(usage().bytes,env.MAX_TOTAL_BYTES);
+  assert.equal(usage().daily,env.MAX_TOTAL_BYTES);
+  assert.equal((await call(env, '/v1/chunks/' + hash)).status,404);
+  assert.equal((await call(env, '/v1/shares/' + code + '/finish', { method:'POST',headers:authed() })).status,200);
+  assert.equal((await call(env, '/v1/chunks/' + hash)).status,200);
+  assert.equal(usage().bytes,env.MAX_TOTAL_BYTES);
+});
+
+test('stale pending shares cannot finish and expired leases release only unfinished storage', async t => {
+  const env = { SHARE:createMemoryBucket(), UPLOAD_KEYS:uploadKey().hash };
+  const start = async () => (await call(env,'/v1/shares',{method:'POST',headers:authed(),body:'{"work":{},"assets":[]}'})).json();
+  const finish = code => call(env,'/v1/shares/'+code+'/finish',{method:'POST',headers:authed()});
+  const usage = () => JSON.parse(env.SHARE.objects.get('meta/usage.json'));
+  const first = await start();
+  const one = usage().bytes;
+  assert.equal((await finish(first.code)).status,200);
+  const second = await start();
+  const now = Date.now();
+  t.mock.method(Date,'now',()=>now+3*86400000);
+  assert.equal((await finish(second.code)).status,404);
+  await start();
+  assert.equal(usage().bytes,2*one);
+  assert.equal((await call(env,'/v1/shares/'+first.code)).status,200);
+  await worker.scheduled({},env);
+  assert.equal(usage().bytes,2*one);
+  assert.equal(usage().open[first.code],undefined);
+});
+
+test('a malformed part plan cannot trigger arbitrary reads or repeated network requests', async () => {
+  const bytes = png(100);
+  const id = 'a1', sha256 = sha(bytes);
+  const work = { layers:[{props:{asset:id}}], assets:[{id, data:'data:image/png;base64,'+bytes.toString('base64')}] };
+  const store = {describe:async()=>new Map()};
+  for (const need of [null, {}, [null], [{sha256,parts:[-1]}], [{sha256,parts:[1]}],
+    [{sha256,parts:[0,0]}], [{sha256,parts:[0]}, {sha256,parts:[0]}]]) {
+    let calls = 0;
+    const client = {hasKey:true,request:async()=>{
+      calls++;
+      return {code:'CP-7K2QX9M4ABCDEF',deleteToken:'x'.repeat(43),chunk:CHUNK,need};
+    }};
+    await assert.rejects(uploadWork({client,store,work}), e => e.reason === 'invalid');
+    assert.equal(calls,1);
+  }
+  let calls = 0;
+  const client = {request:async()=>{calls++;return {chunk:1,work:{},assets:[{id,sha256,type:'image/png',size:99999999}]};}};
+  await assert.rejects(downloadWork({client,store,code:'CP-7K2QX9M4ABCDEF'}),e=>e.reason === 'invalid');
+  assert.equal(calls,1);
+});
+
+test('recovery retries a failed delete, leaves newer owners intact and preserves charges for deleted shares', async t => {
+  const bucket = createMemoryBucket();
+  const env = { SHARE: bucket, UPLOAD_KEYS: uploadKey().hash };
+  const bad = 'CP-7K2QX9M4ABCDEF', valid = 'CP-7K2QX9M4ABCDEG';
+  const a = 'chunks/' + sha('a'), b = 'chunks/' + sha('b');
+  await bucket.put(a, 'a', {customMetadata: {owner:bad}});
+  await bucket.put(b, 'b', {customMetadata: {owner:valid}});
+  await bucket.put('recovery/'+bad+'.json',JSON.stringify([a,b]));
+  await bucket.put('works/'+valid+'.json','{"deleted":true}');
+  const open = Object.fromEntries([bad, valid].map(code=>[code,{bytes:100,sealed:true,until:1}]));
+  await bucket.put('meta/usage.json',JSON.stringify({bytes:200,open}));
+  const state = () => JSON.parse(bucket.objects.get('meta/usage.json'));
+  const remove = bucket.delete;
+  bucket.delete = async () => { throw new Error('interrupted'); };
+  await assert.rejects(worker.scheduled({}, env),/interrupted/);
+  assert.equal(state().bytes,200);
+  assert.ok(await bucket.head('recovery/'+bad+'.json'));
+  bucket.delete = remove;
+  await worker.scheduled({}, env);
+  assert.ok(await bucket.head(a), 'unexpired recovery lease');
+  const now = Date.now();
+  t.mock.method(Date,'now',()=>now+21*60000);
+  await worker.scheduled({}, env);
+  assert.equal(state().bytes,100);
+  assert.deepEqual(state().open,{});
+  assert.equal(await bucket.head(a),null);
+  assert.equal((await call(env,'/v1/'+b)).status,200);
+  assert.equal((await call(env,'/v1/shares/'+valid)).status,404);
+});
+
+test('largest manifest finish stays within the internal R2 operation budget even on promotion races', async () => {
+  // Stub only payload storage. Count the real finish path, including owner
+  // lookups, failed conditional writes, ledger retries and per-key cleanup.
+  const bucket = createMemoryBucket();
+  const env = { SHARE:bucket, UPLOAD_KEYS:uploadKey().hash };
+  const code = 'CP-7K2QX9M4ABCDEF', other = 'CP-7K2QX9M4ABCDEG';
+  const assets = [], sizes = new Map(), promoted = new Set();
+  for (let n = 0; n < 64; n++) {
+    const size = n===0 ? 100*1024*1024-63 : 1;
+    const parts = [];
+    for (let i = 0; i < Math.ceil(size/CHUNK); i++) {
+      const id = sha(n+'#'+i);
+      parts.push(id);
+      sizes.set('chunks/'+id, Math.min(CHUNK,size-i*CHUNK));
+    }
+    assets.push({id:'a'+n,type:'image/png',size,parts,sha256:sha(String(n))});
+  }
+  assert.equal(sizes.size,113);
+  await bucket.put('pending/'+code+'.json',JSON.stringify({assets,work:{},role:'shared',metered:true,createdAt:Date.now()}));
+  await bucket.put('meta/usage.json',JSON.stringify({bytes:300000000,open:{[code]:{bytes:300000000,until:Date.now()+86400000}}}));
+  const retries = new Map();
+  const payload = new ArrayBuffer(CHUNK);
+  let calls = 0;
+  for (const op of ['head','get','put','delete']) {
+    const actual = bucket[op];
+    bucket[op] = async (key,...rest) => {
+      calls += Array.isArray(key) ? key.length : 1;
+      if (typeof key==='string' && key.startsWith('pending/'+code+'/chunks/')) {
+        const size = sizes.get(key.slice(('pending/'+code+'/').length));
+        return {size, arrayBuffer:async()=>size===CHUNK ? payload : new ArrayBuffer(size)};
+      }
+      if (sizes.has(key)) {
+        if (op==='put') { promoted.add(key); return null; }
+        return {size:sizes.get(key),customMetadata:{owner:other}};
+      }
+      if (key==='works/'+other+'.json') return promoted.size ? {size:1} : null;
+      if (op==='put' && (key.startsWith('pending/rate/') || key==='meta/usage.json')) {
+        const count = (retries.get(key)??0)+1;
+        retries.set(key,count);
+        if (count<12) return null;
+      }
+      return actual(key,...rest);
+    };
+  }
+  const result = await call(env,'/v1/shares/'+code+'/finish',{method:'POST',headers:authed()});
+  assert.equal(result.status,200);
+  assert.equal(promoted.size,113);
+  assert.ok(calls<1000,'R2 operations: '+calls);
 });

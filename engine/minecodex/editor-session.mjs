@@ -7,6 +7,15 @@ const requestId = /^[a-z0-9-]{1,48}$/;
 const knownCodes = new Set(['invalid', 'too-large', 'validation-failed', 'io-failed', 'conflict', 'cancelled', 'busy', 'timeout']);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function textAdjustments(input, saved) {
+  if (!Array.isArray(input.layers) || !saved?.layers) return {};
+  const texts = new Map(input.layers.filter(l => l?.type === 'text' && typeof l.props?.text === 'string')
+    .map(l => [l.id, l.props.text]));
+  const textChanges = saved.layers.filter(l => l.type === 'text' && texts.has(l.id) && texts.get(l.id) !== l.props.text)
+    .map(l => ({ id: l.id, text: l.props.text }));
+  return textChanges.length ? { textChanges } : {};
+}
+
 export function createEditorSession({ store, workId, library, importAsset, resolveAssets = () => ({}), getAppearance, now = Date.now,
   getCatalog = async () => ({}), getPreset = null, importCompanion = null, applyWork = null }) {
   let pending = Promise.resolve();
@@ -38,16 +47,16 @@ export function createEditorSession({ store, workId, library, importAsset, resol
       switch (type) {
         case 'work.save': {
           if (payload.workId !== activeWorkId || !Number.isSafeInteger(payload.revision) || !record(payload.work)) return invalid(id);
-          const { revision } = await store.save(activeWorkId, payload.revision, payload.work);
+          const { revision, work } = await store.save(activeWorkId, payload.revision, payload.work);
           dirty = false;
-          return success(id, { revision });
+          return success(id, { revision, ...textAdjustments(payload.work, work) });
         }
         case 'work.saveAsCopy': {
           if (!record(payload.work)) return invalid(id);
           const copy = await store.create(payload.work);
           activeWorkId = copy.id;
           dirty = false;
-          return success(id, { workId: copy.id, revision: copy.revision });
+          return success(id, { workId: copy.id, revision: copy.revision, ...textAdjustments(payload.work, copy.work) });
         }
         case 'editor.dirty':
           if (typeof payload.dirty !== 'boolean') return invalid(id);

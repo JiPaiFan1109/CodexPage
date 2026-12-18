@@ -178,3 +178,34 @@ test('bundled and local themes load with their pictures copied into the asset st
   assert.equal(theme.work.layers[0].props.asset, asset.id);
   assert.ok(assetUrls[asset.id]);
 });
+
+test('legacy imports keep a single visible todo without animated hit boxes and report the repair', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'minecodex-adopt-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const draft = { v: 1, meta: { name: '旧清单' }, theme: {}, layers: [
+    { id: 'one', type: 'todo', scale: 3, opacity: 0, rotate: 45, kblur: 25, kf: { y: [{ t: 0, v: 80 }] } },
+    { id: 'two', type: 'todo' }, { id: 'ok', type: 'text', scale: 2, opacity: .1 },
+  ] };
+  const code = 'MC0.' + Buffer.from(JSON.stringify(draft)).toString('base64url');
+  const decoded = decodeWork(code);
+  assert.equal(decoded.todoAdjusted, true);
+  assert.equal(decodeWork(encodeWork(decoded.work)).todoAdjusted, undefined);
+  const workerFile = fileURLToPath(new URL('../engine/minecodex/editor-worker.mjs', import.meta.url));
+  const child = spawn(process.execPath, [workerFile, root], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+  child.stdin.end(JSON.stringify({ kind: 'adopt', code }) + '\n');
+  assert.deepEqual(await once(child, 'close'), [0, null]);
+  const { data } = JSON.parse(output);
+  assert.equal(data.todoAdjusted, true);
+  const { work } = await createWorkStore(root).load(data.id);
+  assert.deepEqual(work.layers.map(layer => layer.id), ['one', 'ok']);
+  const [list, text] = work.layers;
+  assert.equal(list.opacity, .65);
+  assert.equal(list.scale, 1);
+  assert.equal(list.rotate, 0);
+  assert.equal(list.kblur, 0);
+  assert.equal(list.kf, undefined);
+  assert.equal(text.opacity, .1);
+  assert.equal(text.scale, 2);
+});

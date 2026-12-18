@@ -54,6 +54,36 @@ namespace CodexDynamicSkin {
     static extern bool TerminateProcess(IntPtr process, uint exitCode);
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+
+    // A restored session has no work until the next apply. Consider only
+    // the monitor's leading flag, never paths or PIDs from this receipt.
+    // Missing, stale or unreadable hints fall back to full reconciliation.
+    static bool RestoredAndIdle(string root) {
+      try {
+        string pause = Path.Combine(root, "paused");
+        if (!File.Exists(pause)) return false;
+        var receipt = new FileInfo(Path.Combine(root, "multi-instance-status.json"));
+        if (!receipt.Exists || receipt.Length > 8192 ||
+            (receipt.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+        var written = receipt.LastWriteTimeUtc;
+        var age = DateTime.UtcNow - written;
+        if (age < TimeSpan.Zero || age >= TimeSpan.FromHours(6) ||
+            written < File.GetLastWriteTimeUtc(pause)) return false;
+        using (var input = new StreamReader(receipt.FullName, Encoding.UTF8)) {
+          var buffer = new char[96];
+          var prefix = new string(buffer, 0, input.Read(buffer, 0, buffer.Length));
+          if (!System.Text.RegularExpressions.Regex.IsMatch(prefix,
+              @"^\s*\{\s*""IdleAfterRestore""\s*:\s*true\s*,")) return false;
+        }
+        return File.Exists(pause) && !File.Exists(Path.Combine(root, "state.json")) &&
+            !File.Exists(Path.Combine(root, "recovery-intent.json"));
+      } catch (IOException) { return false; }
+      catch (UnauthorizedAccessException) { return false; }
+    }
 
     static int RunMonitor(string shell, string arguments, string root) {
       IntPtr job = CreateJobObject(IntPtr.Zero, null);
@@ -80,10 +110,13 @@ namespace CodexDynamicSkin {
             TerminateProcess(child.Process, 1);
             throw new Win32Exception(error);
           }
-          using (var process = Process.GetProcessById((int)child.ProcessId)) {
-            process.WaitForExit();
-            return process.ExitCode;
-          }
+          // The original handle survives a quick exit. Reopening by PID
+          // loses ExitCode on .NET Framework and can report a clean exit as
+          // a task failure, triggering repeated restarts.
+          uint exitCode;
+          if (WaitForSingleObject(child.Process, uint.MaxValue) != 0 ||
+              !GetExitCodeProcess(child.Process, out exitCode)) throw new Win32Exception();
+          return unchecked((int)exitCode);
         } finally {
           CloseHandle(child.Thread);
           CloseHandle(child.Process);
@@ -105,6 +138,7 @@ namespace CodexDynamicSkin {
         string arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" + script + "\"";
         string shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         if (monitor) {
+          if (RestoredAndIdle(root)) return 0;
           script = Path.Combine(root, "engine", "scripts", "multi-instance.ps1");
           arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + script + "\" -StateRoot \"" + root + "\"";
           return RunMonitor(shell, arguments, root);

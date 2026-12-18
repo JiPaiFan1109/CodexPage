@@ -78,7 +78,9 @@ function Copy-DynamicSkinLegacyStateToStage {
   $target=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
   $stage=[IO.Path]::GetFullPath($StageRoot).TrimEnd('\')
   if(-not(Test-Path -LiteralPath $legacy -PathType Container) -or
-    (Test-Path -LiteralPath (Join-Path $target 'active-theme')) -or
+    @(foreach ($name in 'active-theme','themes','images','media') {
+      if (Test-Path -LiteralPath (Join-Path $target $name)) { $name }
+    }).Count -or
     (Test-Path -LiteralPath (Join-Path $target 'video-theme.json'))){
     return [pscustomobject]@{Migrated=$false;VideoMigrated=$false}
   }
@@ -143,7 +145,7 @@ function Install-DynamicSkin {
   $updateGate=$null
   try {
     $updateGate=[IO.File]::Open((Join-Path $root '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-    if(Test-Path (Join-Path $root 'VERSION')){
+    if(Test-Path -LiteralPath (Join-Path $root 'VERSION')){
       . (Join-Path $source 'scripts/app-update.ps1')
       $old=[IO.File]::ReadAllText((Join-Path $root 'VERSION')).Trim();$new=[IO.File]::ReadAllText((Join-Path $source 'VERSION')).Trim()
       if(Test-DynamicNewVersion $old $new){throw '不支持覆盖安装旧版本，请使用当前版本或更新版本。'}
@@ -154,7 +156,13 @@ function Install-DynamicSkin {
     Copy-Item -LiteralPath (Join-Path $source 'engine') -Destination $stage -Recurse
     Copy-Item -LiteralPath (Join-Path $source 'scripts') -Destination $stage -Recurse
     if(Test-Path -LiteralPath (Join-Path $source 'appearance/skin-manager.ico')){
-      Copy-Item -LiteralPath (Join-Path $source 'appearance') -Destination $stage -Recurse
+      $appearance=Join-Path $stage 'appearance'
+      [void][IO.Directory]::CreateDirectory($appearance)
+      foreach($file in Get-ChildItem -LiteralPath (Join-Path $source 'appearance')){
+        if($file.Name -notin @('wallpaper-engine.png','apply-wallpaper.png','chatgpt-app-light.ico')){
+          Copy-Item -LiteralPath $file.FullName -Destination $appearance -Recurse
+        }
+      }
     }
     foreach ($name in @('VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
       if (Test-Path -LiteralPath (Join-Path $source $name)) { Copy-Item -LiteralPath (Join-Path $source $name) -Destination $stage }
@@ -166,7 +174,8 @@ function Install-DynamicSkin {
     Assert-DynamicSkinNode (Join-Path $runtime 'node.exe') (Join-Path $stage 'scripts/node-runtime.json')
     $quickLauncher=New-DynamicSkinQuickLauncher -StageRoot $stage
     $managerLauncher=New-DynamicSkinManagerLauncher -StageRoot $stage
-    if($root -ieq$defaultRoot){
+    $defaultRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'CodexPage'))
+    if($root -ieq $defaultRoot -and -not (Test-Path -LiteralPath (Join-Path $root 'VERSION'))){
       $legacyRoot=Join-Path $env:LOCALAPPDATA 'CodexDreamSkin'
       $migration=Copy-DynamicSkinLegacyStateToStage -LegacyRoot $legacyRoot -InstallRoot $root -StageRoot $stage
       if($migration.Migrated){Write-Output 'Migrated the existing Dream Skin theme to CodexPage.'}

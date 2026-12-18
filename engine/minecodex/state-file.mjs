@@ -51,8 +51,10 @@ async function replace(file, value) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   const handle = await retry(() => fs.open(temporary, 'wx', 0o600));
   try {
-    try { await handle.writeFile(content, 'utf8'); }
-    finally { await handle.close(); }
+    try {
+      await handle.writeFile(content, 'utf8');
+      await handle.sync();
+    } finally { await handle.close(); }
     await retry(() => fs.rename(temporary, file));
   } catch (error) {
     await retry(() => fs.unlink(temporary)).catch(() => {});

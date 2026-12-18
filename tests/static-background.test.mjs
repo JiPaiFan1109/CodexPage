@@ -63,3 +63,35 @@ test('background strength only adjusts the wallpaper shade layer',()=>{
     assert.equal(f.rootStyle.getPropertyValue('opacity'),'');
   }
 });
+test('verification computes the exact injection identity without retaining media or building another script', async () => {
+  const dir = fileURLToPath(new URL('../engine/assets', import.meta.url));
+  const media = { url: 'http://127.0.0.1:4567/' + 'a'.repeat(64) + '/video.mp4',
+    fileSize: 345, fileSha256: '1'.repeat(64) };
+  for (const video of [null, media]) {
+    const installed = await loadPayload(dir, null, video);
+    if (video) assert.doesNotMatch(installed.payload, /data:image\/(?:png|jpeg|webp);base64,/);
+    else assert.match(installed.payload, /data:image\/png;base64,/);
+    const checked = await loadPayload(dir, null, video, { verifyOnly: true });
+    assert.equal(checked.revision, installed.revision);
+    assert.deepEqual(checked.theme, installed.theme);
+    assert.deepEqual(checked.video, installed.video);
+    assert.equal(checked.payload, undefined);
+    assert.equal(checked.imageBytes, undefined);
+  }
+  await assert.rejects(loadPayload(dir, null, { ...media, url: 'https://invalid.example/' },
+    { verifyOnly: true }), /loopback/);
+});
+
+test('single-pass script assembly treats dollar sequences as data and never expands nested placeholders', async () => {
+  const { loadTheme } = await import('../engine/scripts/injector.mjs');
+  const dir = fileURLToPath(new URL('../engine/assets', import.meta.url));
+  const candidate = await loadTheme(dir);
+  candidate.theme.name = "$& $$ $' $`";
+  const actual = await loadPayload(dir, candidate);
+  assert.ok(actual.payload.includes(JSON.stringify(candidate.theme.name)));
+  const image = candidate.imageBytes.toString('base64');
+  candidate.imageBytes.toString = () => { throw Error('a custom serializer must not be called'); };
+  assert.ok((await loadPayload(dir, candidate)).payload.includes(image));
+  candidate.theme.name = '__DREAM_SKIN_VERSION_JSON__';
+  await assert.rejects(loadPayload(dir, candidate), /placeholder/);
+});

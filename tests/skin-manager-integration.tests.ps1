@@ -25,7 +25,7 @@ try{
   Write-DreamSkinUtf8FileAtomically -Path (Join-Path $libraryPaths.Library 'defaults.json') -Content '{"schema":1,"complete":true,"pending":[]}'
   function New-DynamicSkinManagerWindow {
     $window=& $originalWindow
-    $window.ShowActivated=$false
+    $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000
     $window.Add_ContentRendered({
       $script:SkinManager.Controls.PreviewVideo.Add_MediaOpened({$script:qa.MediaOpened=$true})
       $qaTimer=New-Object Windows.Threading.DispatcherTimer
@@ -47,7 +47,7 @@ try{
               Start-DynamicManagerWork Import (Join-Path $repo 'docs/media/earth-demo.mp4');$script:qa.Step=2
             }
             2 {
-              Assert ($ui.Items.Count -eq 2 -and $ui.Filter -eq 'Image') ('Video import must preserve the explicit image filter: '+$ui.Controls.StatusText.Text)
+              Assert ($ui.Items.Count -eq 2 -and $ui.Filter -eq 'All' -and $ui.Selected.Kind -eq 'Video') ('Video import should reveal its result outside an image filter: '+$ui.Controls.StatusText.Text)
               $ui.Controls.VideoFilter.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
               Assert ($ui.Controls.WallpaperList.Items.Count -eq 1) 'Video filter failed through UI'
               $ui.Controls.WallpaperList.SelectedIndex=0
@@ -93,20 +93,18 @@ try{
               $ui.Controls.VideoFilter.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
               Assert ($ui.Filter -eq 'All') 'Second click must clear the explicit video filter'
               Assert (-not (Test-Path (Join-Path $root 'active-theme'))) 'PrepareOnly UI changed background'
-              $project=Join-Path $root 'renamed collection/project'
-              [IO.Directory]::CreateDirectory($project)|Out-Null
-              Copy-Item (Join-Path $repo 'docs/images/earth-preview.png') (Join-Path $project 'image.png')
-              [IO.File]::WriteAllText((Join-Path $project 'project.json'),'{"type":"image","file":"image.png","title":"Engine fixture"}')
-              Start-DynamicManagerWork EngineImport $project;$script:qa.Step=6
+              Assert (!$ui.Window.FindName('EngineNavButton')) 'Retired sidebar entry returned'
+              $click=[Windows.Controls.Button]::ClickEvent
+              $ui.Controls.FavoriteButton.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+              $ui.Controls.FavoriteNavButton.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+              Assert ($ui.Source -eq 'Favorite' -and $ui.Controls.WallpaperList.Items.Count -eq 1) 'Favorite did not persist in gallery'
+              $ui.Controls.CreationsTab.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+              Assert ($ui.Section -eq 'Creations' -and $ui.Controls.EmptyState.Visibility -eq 'Visible') 'Empty personal gallery did not render'
+              $script:qa.Step=6
             }
             6 {
-              Assert ($ui.Source -eq 'WallpaperEngine' -and $ui.Controls.WallpaperList.Items.Count -eq 1) 'Engine import did not display engine gallery'
-              Assert ($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $ui.Controls.ConfirmAcceptButton.Content -eq '关闭') 'Batch import did not show categorized report'
-              Complete-DynamicManagerConfirmation $true
-              Assert ($ui.Controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Batch report did not close after acknowledgement'
-              Assert ($ui.Controls.EnginePanel.Visibility -eq 'Collapsed' -and $ui.Controls.EngineNavLabel.Visibility -eq 'Visible') 'Engine landing obscures imported wallpapers'
-              $ui.Controls.LocalNavButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
-              Assert ($ui.Source -eq 'Local' -and $ui.Controls.WallpaperList.Items.Count -eq 1) 'Local tab lost explicit manual import'
+              $ui.Controls.ThemesTab.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+              Assert ($ui.Source -eq 'Mine' -and $ui.Controls.WallpaperList.Items.Count -eq 1) 'Themes tab lost imported wallpaper'
               $ui.Controls.OpenButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
               Assert ($ui.Busy -and $ui.Controls.ConnectionLoading.Visibility -eq 'Visible') 'Connection icon did not start retry spinner'
               $script:qa.Step=7

@@ -76,6 +76,10 @@ $initialAppearance=& $readAppearance
 $background=$initialAppearance.palette.bg
 if(!$background){$background='#EEF3FA'}
 $html=[IO.File]::ReadAllText($page)
+$previewDirectory=Join-Path $repo 'engine/minecodex/previews'
+if(Test-Path -LiteralPath (Join-Path $previewDirectory 'bit.png') -PathType Leaf){
+  $html=$html.Replace('<html ','<html data-illustrated-covers ')
+}
 $head=[regex]::new('<head>',[Text.RegularExpressions.RegexOptions]::IgnoreCase)
 $variables=($initialAppearance.palette.GetEnumerator()|ForEach-Object {'--'+$_.Key+':'+$_.Value}) -join ';'
 $scheme=if($initialAppearance.theme -eq 'night'){'dark'}else{'light'}
@@ -99,23 +103,15 @@ foreach ($script in 'buddy-library.js','buddy-art.js','buddy-play.js','buddy-con
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $app $script)
 }
 # Show only lightweight previews in the chooser until the user requests a theme.
-$previewDirectory=Join-Path $repo 'engine/minecodex/previews'
 if(Test-Path -LiteralPath $previewDirectory -PathType Container){
   $previewTarget=Join-Path $app 'previews'
   [void][IO.Directory]::CreateDirectory($previewTarget)
-  Get-ChildItem -LiteralPath $previewDirectory -File -Filter '*.jpg'|ForEach-Object{
+  Get-ChildItem -LiteralPath $previewDirectory -File|Where-Object {$_.Extension -in '.jpg','.png'}|ForEach-Object{
     $output=Join-Path $previewTarget $_.Name
     if(!(Test-Path -LiteralPath $output) -or (Get-Item -LiteralPath $output).LastWriteTimeUtc -ne $_.LastWriteTimeUtc){
       Copy-Item -LiteralPath $_.FullName -Destination $output -Force
     }
   }
-}
-# The nine presets share one small poster for the opening selector.
-$pillarPoster=Join-Path $PSScriptRoot 'theme-art/pillars/opening-preview.webp'
-if(Test-Path -LiteralPath $pillarPoster -PathType Leaf){
-  $localImages=Join-Path $app 'theme-art/pillars'
-  [void][IO.Directory]::CreateDirectory($localImages)
-  Copy-Item -LiteralPath $pillarPoster -Destination (Join-Path $localImages 'opening-preview.webp')
 }
 $worker=$null
 $replyTimer=$null
@@ -221,7 +217,7 @@ if($InManager){
   $layout.ShowActivated=$false
   $layout.ShowInTaskbar=$false
   $layout.WindowStartupLocation='Manual'
-  $mount=$layout.FindName('GalleryRegion')
+  $mount=$layout.FindName('GalleryViewport')
   $report.transparentManager=$layout.AllowsTransparency
 }else{
   $layout=[Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="1200" Height="770" MinWidth="1040" MinHeight="640" ShowActivated="False" ShowInTaskbar="False" WindowStartupLocation="Manual" Title="MineCodex"><Grid/></Window>')
@@ -1151,6 +1147,16 @@ chrome.webview.addEventListener('message', event => {
   const more=()=>visible(panel) && expanded('more') && !visible(document.querySelector('#quick .qcard'));
   const toggle=key=>panel.querySelector('button[role="switch"][data-f="'+key+'"]');
   const normal=()=>['layers','props','motion','scenes','timeline','daynight'].every(k=>!feat(k));
+  // Blank works start with the theme card. A saved work follows its own
+  // complexity level and opens the most relevant controls on re-entry.
+  const info=workComplexity(W());
+  if(!info.blank){
+    if(!level(info.level)||document.querySelector('#workDepth').hidden||
+       document.querySelector('#workDepth').dataset.level!==String(info.level))return 'restored-depth';
+    if(info.modules&&!expanded('mods'))return 'restored-modules';
+    if(!move('Home',1)||!move('ArrowUp',2)||!move('ArrowUp',3))return 'restored-navigation';
+    if(!expanded('theme'))head('theme').click();
+  }
   if(!visible(slider)||slider.getAttribute('aria-valuemin')!=='1'||slider.getAttribute('aria-valuemax')!=='5'||
      !level(3)||head('theme').id!=='themeHead'||!expanded('theme')||!quick('theme'))return 'default-depth';
   if(!normal()||visible(document.querySelector('.left'))||visible(document.querySelector('#bProps'))||visible(document.querySelector('#sceneSeg'))||

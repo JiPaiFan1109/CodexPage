@@ -19,7 +19,11 @@ function Get-DynamicManagerErrorMessage {
 function Show-DynamicManagerFailure {
   param($ErrorObject,[string]$Operation='Open')
   $ui=$script:SkinManager
-  if($ui.Busy){return}
+  if($ui.Busy -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){
+    if(-not $ui.PendingFailures){$ui.PendingFailures=[Collections.Queue]::new()}
+    $ui.PendingFailures.Enqueue(@{ErrorObject=$ErrorObject;Operation=$Operation})
+    return
+  }
   $failure=Get-DynamicUserFailure $ErrorObject $Operation
   if($failure.Cancelled -or $failure.Code -eq 'A18'){Show-DynamicManagerToast $failure.Message Info
   return}
@@ -35,8 +39,6 @@ function Show-DynamicManagerFailure {
     $accept='重新选择'}
     'LibraryLoad' {$action={Start-DynamicManagerWork LibraryLoad}
     $accept='重新读取'}
-    'EngineLocate' {$action={Start-DynamicManagerWork EngineLocate}
-    $accept='重新查找'}
     'SaveOpacity' {$action={Save-DynamicManagerOpacity}
     $accept='重试保存'}
     'Check' {$action={Start-DynamicUpdateWork Check -Manual}
@@ -204,29 +206,6 @@ function Show-DynamicManagerConfirmation {
     if($NoticeOnly){$focus=$ui.Controls.ConfirmAcceptButton}
     [Windows.Input.FocusManager]::SetFocusedElement($ui.Window,$focus)
   }
-}
-
-function Show-DynamicSteamConversionConfirmation {
-  param($Pending,[string]$ImportReport)
-  $count=@($Pending.Projects).Count
-  $message=('已导入 {0} 张，已有 {1} 张。还有 {2} 张壁纸需要转换后才能导入。转换后会占用额外磁盘空间，原文件保留。' -f $Pending.Imported,$Pending.Existing,$count)
-  $title='转换其余壁纸？'
-  $accept='转换并导入'
-  if($Pending.NeedsDownload){
-    $title='下载转换工具并继续？'
-    $accept='下载并转换'
-    $message+=' 需要联网下载转换工具，下载和解压会占用额外磁盘空间；下载后可重复使用。'
-  }
-  $message+=' 跳过不会影响已经导入的壁纸。'
-  $projects=ConvertTo-Json -InputObject @($Pending.Projects) -Compress
-  $cancelReport=$ImportReport+"`n"+('已跳过 {0} 项待转换壁纸，已导入的壁纸保留。' -f $count)
-  Show-DynamicManagerConfirmation -Title $title -Message $message -AcceptText $accept -Action {Start-DynamicManagerWork EngineConvert $projects}.GetNewClosure() -CancelAction {Show-DynamicImportResult $cancelReport}.GetNewClosure()
-  $script:SkinManager.Controls.ConfirmCancelButton.Content='暂不转换'
-}
-
-function Show-DynamicImportResult {
-  param([string]$Report)
-  Show-DynamicManagerConfirmation -Title '壁纸导入结果' -Message $Report -Action {} -AcceptText '关闭' -NoticeOnly
 }
 
 function Complete-DynamicManagerConfirmation {

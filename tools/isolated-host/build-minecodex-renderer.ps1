@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$EsbuildPath,
-  [Parameter(Mandatory=$true)][string]$OutputPath
+  [Parameter(Mandatory=$true)][string]$OutputPath,
+  [switch]$VerifyCheckedIn
 )
 $ErrorActionPreference='Stop'
 $esbuild=(Resolve-Path -LiteralPath $EsbuildPath).Path
@@ -17,4 +18,13 @@ try {
   Pop-Location
 }
 if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $output -PathType Leaf)){throw 'MineCodex renderer build failed.'}
+if($VerifyCheckedIn){
+  $checkedIn=Join-Path $PSScriptRoot '../../engine/minecodex/renderer-bundle.js'
+  # Git may normalize CRLF on Windows checkouts. Keep all other bytes significant.
+  $source=[IO.File]::ReadAllText($checkedIn).Replace("`r`n","`n")
+  $generated=[IO.File]::ReadAllText($output).Replace("`r`n","`n")
+  if(-not [string]::Equals($source,$generated,[StringComparison]::Ordinal)){
+    throw 'renderer-bundle.js differs from pinned esbuild output. Rebuild it from renderer-entry.mjs.'
+  }
+}
 Get-FileHash -LiteralPath $output -Algorithm SHA256

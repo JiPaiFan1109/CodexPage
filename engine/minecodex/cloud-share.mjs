@@ -97,6 +97,7 @@ const messages = {
   key: '上传钥匙无效，请向维护者确认。',
   'too-large': '作品的图片和视频超过 100 MB，请先压缩视频再分享。',
   full: 'CodexPage 云端空间已满，请联系维护者。',
+  rate: '上传请求过多，请一分钟后重试。',
   busy: '今天上传到 CodexPage 云端的内容已经很多，请明天再分享。',
   'not-found': '这个 CodexPage 码不存在或已经失效。',
   invalid: 'CodexPage 云端拒绝了这个作品，请重试。',
@@ -119,15 +120,34 @@ export function createCloudClient({ urls, key = '', fetch: fetchImpl = globalThi
       const timer = setTimeout(() => controller.abort(), timeout);
       try {
         const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-        const response = await fetchImpl(urls[index] + pathname, { method, body, signal: requestSignal,
+        const response = await fetchImpl(urls[index] + pathname, { method, body, redirect: 'error', signal: requestSignal,
           headers: { ...headers, ...(auth ? { authorization: `Bearer ${key}` } : {}) } });
         preferred = index;
+        const limit = !response.ok ? 65536 : expect === 'bytes' ? MAX_PART : 2 * 1024 * 1024;
+        const chunks = [];
+        let size = 0;
+        if (Number(response.headers.get('content-length')) > limit) {
+          controller.abort();
+          throw fail(messages.invalid, 'invalid');
+        }
+        for await (const chunk of response.body ?? []) {
+          size += chunk.length;
+          if (size > limit) {
+            controller.abort();
+            throw fail(messages.invalid, 'invalid');
+          }
+          chunks.push(chunk);
+        }
+        const data = Buffer.concat(chunks);
         if (!response.ok) {
           let reason = 'server';
-          try { reason = (await response.json()).error ?? reason; } catch { /* not json */ }
+          try {
+            const code = JSON.parse(data)?.error;
+            if (typeof code === 'string' && /^[a-z][a-z-]{0,39}$/.test(code) && !Object.hasOwn(Object.prototype, code)) reason = code;
+          } catch { /* not json */ }
           throw fail(messages[reason] ?? 'CodexPage 云端暂时出错，请稍后再试。', reason);
         }
-        return expect === 'bytes' ? Buffer.from(await response.arrayBuffer()) : await response.json();
+        return expect === 'bytes' ? data : JSON.parse(data);
       } catch (error) {
         signal?.throwIfAborted();
         if (error.code === 'adoption-error') throw error;
@@ -156,7 +176,7 @@ export async function cloudShareSize(work, store) {
 
 const typeOfData = data => /^data:([a-z]+\/[a-z0-9.+-]+);base64,/.exec(data)?.[1];
 
-export async function uploadWork({ client, work, store, onProgress = () => {} }) {
+export async function uploadWork({ client, work, store, onCreated, onProgress = () => {} }) {
   if (!client.hasKey) throw fail('需要先填写上传钥匙。', 'key');
   const referenced = referencedAssets(work);
   const assets = referenced.filter(asset => !asset.builtin);
@@ -189,17 +209,22 @@ export async function uploadWork({ client, work, store, onProgress = () => {} })
     assets: files.map(({ id, sha256, size, type, parts }) => ({ id, sha256, size, type, parts })) });
   const created = await client.request('/v1/shares', { method: 'POST', auth: true, body: manifest,
     headers: { 'content-type': 'application/json' } });
+  if (typeof created?.code !== 'string' || !CODE.test(created.code) ||
+      typeof created.deleteToken !== 'string' || !KEY.test(created.deleteToken)) throw fail(messages.invalid, 'invalid');
+  await onCreated?.({ code: created.code, deleteToken: created.deleteToken });
   const chunk = created.chunk;
   if (chunk !== SHARE_PART) throw fail(messages.invalid, 'invalid');
   const bySha = new Map(files.map(file => [file.sha256, file]));
   const jobs = [];
-  for (const entry of created.need ?? []) {
-    const file = bySha.get(entry.sha256);
-    if (!file) throw fail(messages.invalid, 'invalid');
+  if (!Array.isArray(created.need) || created.need.length > files.length) throw fail(messages.invalid, 'invalid');
+  for (const entry of created.need) {
+    const file = bySha.get(entry?.sha256);
+    if (!file || !Array.isArray(entry.parts) || entry.parts.length > file.parts.length ||
+        new Set(entry.parts).size !== entry.parts.length) throw fail(messages.invalid, 'invalid');
+    bySha.delete(entry.sha256);
     for (const index of entry.parts) {
-      const length = Math.min(chunk, file.size - index * chunk);
-      if (!Number.isSafeInteger(index) || length < 1) throw fail(messages.invalid, 'invalid');
-      jobs.push({ file, index, length });
+      if (!Number.isSafeInteger(index) || index < 0 || index >= file.parts.length) throw fail(messages.invalid, 'invalid');
+      jobs.push({ file, index, length: Math.min(chunk, file.size - index * chunk) });
     }
   }
   const needed = jobs.reduce((sum, job) => sum + job.length, 0);
@@ -221,12 +246,12 @@ export async function uploadWork({ client, work, store, onProgress = () => {} })
     done += job.length;
     onProgress({ stage: 'upload', done, total: needed });
   }
-  await client.request(`/v1/shares/${created.code}/finish`, { method: 'POST', auth: true });
+  await downloadRequest(client, `/v1/shares/${created.code}/finish`, { method: 'POST', auth: true });
   return { code: created.code, deleteToken: created.deleteToken, bytes: total, uploaded: needed, files: files.length };
 }
 
 // A dropped connection can happen before the manifest arrives as well as during
-// a transfer. Retry reads only, with a short pause. Server replies are final.
+// a transfer. Retry reads and idempotent finish, with a short pause. Server replies are final.
 async function downloadRequest(client, route, options) {
   const signal = options?.signal;
   for (let attempt = 0; ; attempt++) {
@@ -246,16 +271,21 @@ export async function downloadWork({ client, code, store, onProgress = () => {} 
   if (!normalized) throw fail('CodexPage 码无效。', 'invalid');
   const share = await downloadRequest(client, `/v1/shares/${normalized}`);
   const chunk = share?.chunk;
-  if (!share || typeof share.work !== 'object' || !Array.isArray(share.assets) || share.assets.length > MAX_ASSETS ||
+  if (!share || !share.work || Array.isArray(share.work) || typeof share.work !== 'object' || !Array.isArray(share.assets) || share.assets.length > MAX_ASSETS ||
       !Number.isSafeInteger(chunk) || chunk < 1 || chunk > MAX_PART) throw fail(messages.invalid, 'invalid');
-  let total = 0;
+  let total = 0, requests = 0;
   for (const asset of share.assets) {
-    if (!/^a[A-Za-z0-9]{1,16}$/.test(asset?.id) || !/^[a-f0-9]{64}$/.test(asset.sha256) || !TYPES.has(asset.type) ||
+    if (typeof asset?.id !== 'string' || !/^a[A-Za-z0-9]{1,16}$/.test(asset.id) ||
+        typeof asset.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256) || !TYPES.has(asset.type) ||
         !Number.isSafeInteger(asset.size) || asset.size < 1) throw fail(messages.invalid, 'invalid');
     // Shares made since 2026-11-29 list the hash of every part; older ones are fetched by the file hash.
     if (asset.parts !== undefined && (!Array.isArray(asset.parts) || asset.parts.length !== Math.ceil(asset.size / chunk) ||
-        !asset.parts.every(part => /^[a-f0-9]{64}$/.test(part)))) throw fail(messages.invalid, 'invalid');
+        !asset.parts.every(part => typeof part === 'string' && /^[a-f0-9]{64}$/.test(part)))) throw fail(messages.invalid, 'invalid');
     total += asset.size;
+    // Current 2 MiB chunks require at most 113 requests. Leave room for
+    // legacy chunk sizes without accepting an unbounded request plan.
+    requests += Math.ceil(asset.size / chunk);
+    if (requests > 1024) throw fail(messages.invalid, 'invalid');
   }
   if (total > MAX_CLOUD_WORK_BYTES) throw fail(messages['too-large'], 'too-large');
   if (new Set(share.assets.map(asset => asset.id)).size !== share.assets.length) throw fail(messages.invalid, 'invalid');

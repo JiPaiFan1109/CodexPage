@@ -97,10 +97,10 @@ export function createAssetStore(root) {
       return readVerified(name, MAX_BYTES);
     };
   }
-  async function importFile(path, kinds) {
+  async function importFile(path, kinds, expectedHash) {
     const format = formats[extname(path).toLowerCase()];
     if (!format || !kinds.includes(format[0]) || !(await lstat(path)).isFile()) throw error('invalid', '请选择支持的图片或视频。');
-    return importStream(createReadStream(path), format, basename(path));
+    return importStream(createReadStream(path), format, basename(path), expectedHash);
   }
   // Local originals, embedded art and downloaded themes share the same content-addressed files.
   async function verifiedCopy(format, label, size, digest) {

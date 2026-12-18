@@ -6,13 +6,18 @@ import { validateWork } from './schema.mjs';
 export function startSceneSession(input, root, options = {}) {
   const result = validateWork(input);
   if (!result.ok) throw new TypeError(result.errors[0]);
-  const work = result.work;
+  let work = result.work;
   const { resolveBitmap, resolveVideo, lastDay, markPlayed, onHandoff, now = () => new Date(), todoStore } = options;
   let context = { scene: 'home', time: 'day', hostState: 'idle' };
+  // Keep the last requested input separate from the last successfully drawn
+  // context. MutationObserver may send the same failing input every frame.
+  let failed;
+  const same = (a, b) => a && a.scene === b.scene && a.time === b.time && a.hostState === b.hostState;
   let active;
   let launch;
   let disposed = false;
   let starting = true;
+  let handedOff = false;
 
   function render(next, transition) {
     const plan = planAnimatedLayers(work, { ...next, now: now() });
@@ -22,7 +27,7 @@ export function startSceneSession(input, root, options = {}) {
   }
 
   function validated(changes) {
-    const next = { ...context };
+    const next = { ...(failed ?? context) };
     for (const key of ['scene', 'time', 'hostState']) {
       if (Object.hasOwn(changes, key)) next[key] = changes[key];
     }
@@ -31,12 +36,36 @@ export function startSceneSession(input, root, options = {}) {
     return next;
   }
 
-  function update(changes) {
+  function update(changes, { retry = false } = {}) {
     if (disposed) return;
     const next = validated(changes);
-    if (next.scene === context.scene && next.time === context.time && next.hostState === context.hostState) return;
-    if (active) render(next, { carry: next.scene === context.scene, restartReaction: next.hostState !== context.hostState });
-    context = next;
+    if (!retry && same(failed, next)) return false;
+    failed = undefined;
+    if (same(context, next)) return true;
+    try {
+      if (active || handedOff) render(next, { carry: next.scene === context.scene, restartReaction: next.hostState !== context.hostState });
+      context = next;
+      return true;
+    } catch (error) {
+      failed = next;
+      throw error;
+    }
+  }
+
+  function replaceWork(nextWork) {
+    if (disposed) return false;
+    const previous = work;
+    const next = failed ?? context;
+    work = nextWork;
+    try {
+      if (active || handedOff) render(next, { carry: next.scene === context.scene });
+      context = next;
+      failed = undefined;
+      return true;
+    } catch (error) {
+      work = previous;
+      throw error;
+    }
   }
 
   function dispose() {
@@ -58,9 +87,11 @@ export function startSceneSession(input, root, options = {}) {
       now: now(), time: context.time, lastDay, markPlayed, resolveBitmap, resolveVideo,
       handoff(outcome) {
         if (disposed) return;
+        handedOff = true;
         try { render(context); }
         catch (error) {
           if (starting) throw error;
+          failed = context;
           options.onError?.(error);
         }
         options.releaseOpening?.();
@@ -72,5 +103,5 @@ export function startSceneSession(input, root, options = {}) {
     throw error;
   }
   starting = false;
-  return Object.freeze({ update, dispose });
+  return Object.freeze({ update, replaceWork, dispose });
 }

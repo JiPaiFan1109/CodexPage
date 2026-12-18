@@ -16,7 +16,8 @@ if($Child){
     $body=if($Scenario -eq 'NativeRead'){'[Threading.Thread]::Sleep(60000)'}else{'Start-Sleep -Seconds 3600'}
     $null=$worker.AddScript($body);$async=$worker.BeginInvoke()
     if($Scenario -eq 'UpdateCheck'){$ui.UpdateWorker=$worker;$ui.UpdateRunspace=$space;$ui.UpdateAsync=$async;$ui.UpdateCancellation=@{Cancel=$false;Request=$null}}
-    else{$ui.Busy=$true;$ui.PendingOperation=if($Scenario -eq 'ConnectionProbe'){'ConnectionProbe'}else{'LibraryLoad'};$ui.Worker=$worker;$ui.Runspace=$space;$ui.Async=$async}
+    elseif($Scenario -eq 'ConnectionProbe'){$ui.ProbeWorker=$worker;$ui.ProbeRunspace=$space;$ui.ProbeAsync=$async}
+    else{$ui.Busy=$true;$ui.PendingOperation='LibraryLoad';$ui.Worker=$worker;$ui.Runspace=$space;$ui.Async=$async}
     $marker=Join-Path $StateDirectory 'close-requested'
     $timer=[Windows.Threading.DispatcherTimer]::new();$timer.Interval=[timespan]::FromMilliseconds(200)
     $timer.Add_Tick({$timer.Stop();[IO.File]::WriteAllText($marker,'close');$ui.Window.Close()}.GetNewClosure());$timer.Start()

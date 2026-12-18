@@ -8,6 +8,7 @@ try{
   $script:restores=0
   $restored=Restore-DynamicWallpaperAppearance $root {$script:restores++;throw 'Fresh install must not restart ordinary Codex'}
   if($restored -ne $true -or $script:restores -ne 0){throw 'Original appearance must be a no-op'}
+  if(!(Test-DreamSkinPaused -StateRoot $root)){throw 'Explicit restore on a fresh install must survive the next launch'}
   $image=(Import-DynamicWallpaper (Join-Path $repo 'engine/assets/demo-background.png') Image $root).Item
   Use-DynamicWallpaper $root $image.Id {}|Out-Null
   $before=(Get-FileHash (Join-Path $root 'active-theme/theme.json')).Hash

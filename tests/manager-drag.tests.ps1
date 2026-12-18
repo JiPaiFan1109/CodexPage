@@ -17,13 +17,13 @@ try{
  Assert ($w.Left -eq 200 -and $w.Top -eq 250) 'Pointer movement did not move actual window with DPI correction'
  Move-DynamicWindowFromPointer $w $gesture ([Windows.Point]::new(520,540)) 2 2
  Assert ($w.Left -eq 210 -and $w.Top -eq 270) 'Continued pointer movement accumulated incorrectly'
- Assert ((Get-DynamicDragRegion $w.FindName('ApplyIcon')).Kind -eq 'Control') 'Button area cannot drag window'
+ Assert ((Get-DynamicDragRegion $w.FindName('ApplyLabel')).Kind -eq 'Control') 'Button area cannot drag window'
  Assert ((Get-DynamicDragRegion $w.FindName('WallpaperList')).Kind -eq 'Window') 'Gallery blank space is not draggable'
  Assert ((Get-DynamicDragRegion $w.FindName('ResizeTopLeft')).Kind -eq 'Excluded') 'Corner resizing intercepted'
  $card=New-Object Windows.Controls.ListBoxItem;$card.Content='fixture'
  Assert ((Get-DynamicDragRegion $card).Kind -eq 'Card') 'Card drag not separated'
  Assert ($null -eq $w.FindName('ConnectionText')) 'Duplicate Codex version still in settings'
- foreach($name in @('wallpaper-engine.png','apply-wallpaper.png')){
+ foreach($name in @('skin-manager.ico','chatgpt-app-light.ico')){
   $d=[Windows.Media.Imaging.BitmapDecoder]::Create([uri](Join-Path $repo ('appearance/'+$name)),[Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
   $frame=New-Object Windows.Media.Imaging.FormatConvertedBitmap $d.Frames[0],([Windows.Media.PixelFormats]::Bgra32),$null,0
   $stride=$frame.PixelWidth*4;$bytes=New-Object byte[] ($stride*$frame.PixelHeight);$frame.CopyPixels($bytes,$stride,0)

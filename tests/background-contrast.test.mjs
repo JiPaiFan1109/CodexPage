@@ -19,7 +19,12 @@ test('native light and dark text stays readable over the opposite wallpaper extr
       <body><div id="codex-dream-skin-image"></div><div id="codex-dream-skin-video-overlay"></div>
       <div data-app-shell-frame style="background-image:linear-gradient(#18181880,#18181880)">
         <div data-app-shell-surface-backing aria-hidden="true" style="background-color:#181818"></div>
-        <main class="main-surface">Native text</main>
+        <main class="main-surface">Native text
+          <div data-ds-part="message" data-message-author-role="assistant"></div>
+          <div data-ds-part="message" data-local-conversation-final-assistant></div>
+          <div data-ds-part="message" data-message-author-role="user"></div>
+          <div data-ds-part="message"></div>
+        </main>
       </div><pre id="result"></pre><script>
       const results = [];
       const rgb = value => value.match(/[\\d.]+/g).map(Number);
@@ -40,7 +45,8 @@ test('native light and dark text stays readable over the opposite wallpaper extr
         const a = luminance(text), b = luminance(background);
         const frame = getComputedStyle(document.querySelector('[data-app-shell-frame]'));
         const backing = getComputedStyle(document.querySelector('[data-app-shell-surface-backing]'));
-        results.push({mode, foreground, frameImage: frame.backgroundImage, backingColor: backing.backgroundColor,
+        const surfaces = Array.from(document.querySelectorAll('[data-ds-part="message"]'), x => getComputedStyle(x).backgroundColor);
+        results.push({mode, foreground, surfaces, frameImage: frame.backgroundImage, backingColor: backing.backgroundColor,
           nativeText: text, contrast: (Math.max(a,b) + .05) / (Math.min(a,b) + .05)});
       }
       document.getElementById('result').textContent = JSON.stringify(results);
@@ -57,6 +63,10 @@ test('native light and dark text stays readable over the opposite wallpaper extr
     const results = JSON.parse(match[1]);
     assert.equal(results.length, 2);
     for (const result of results) {
+      const clear = 'rgba(0, 0, 0, 0)';
+      const white = 'rgba(255, 255, 255, 0.34)';
+      const dark = 'rgba(8, 15, 26, 0.34)';
+      assert.deepEqual(result.surfaces, result.mode === 'light' ? [clear, clear, white, white] : Array(4).fill(dark));
       assert.equal(result.backingColor, 'rgba(0, 0, 0, 0)', 'Opaque workspace backing covers the wallpaper');
       assert.equal(result.frameImage, 'none', 'Native window gradient dims the wallpaper twice');
       assert.deepEqual(result.nativeText.slice(0,3), Array(3).fill(result.foreground), 'Native text color changed');

@@ -468,5 +468,70 @@
     "key": "ThemeValueText",
     "day": "#294D88",
     "night": "#A8C5FF"
+  },
+  {
+    "key": "StudioRail",
+    "day": "#F3F7FC",
+    "night": "#182334"
+  },
+  {
+    "key": "StudioCurrent",
+    "day": "#FFFFFF",
+    "night": "#263345"
+  },
+  {
+    "key": "StudioActive",
+    "day": "#2F60E4",
+    "night": "#91B7FF"
+  },
+  {
+    "key": "StudioSoft",
+    "day": "#E8EFFF",
+    "night": "#253F63"
+  },
+  {
+    "key": "StudioField",
+    "day": "#F3F7FB",
+    "night": "#222F42"
+  },
+  {
+    "key": "StudioMuted",
+    "day": "#566D8A",
+    "night": "#B0C0D5"
+  },
+  {
+    "key": "StudioLine",
+    "day": "#DFE8F4",
+    "night": "#344358"
+  },
+  {
+    "key": "StudioImport",
+    "day": "#E2ECFF",
+    "night": "#263B5A"
+  },
+  {
+    "key": "StudioImportLine",
+    "day": "#A6C4FF",
+    "night": "#46658D"
+  },
+  {
+    "key": "StudioImportInk",
+    "day": "#1749BC",
+    "night": "#D8E8FF"
+  },
+  {
+    "key": "StudioPrimary",
+    "day": "#3261DE",
+    "night": "#3463DF"
+  },
+  {
+    "key": "StudioMenu",
+    "day": "#FFFFFF",
+    "night": "#1C293D"
+  },
+  {
+    "key": "StudioDeep",
+    "day": "#182438",
+    "night": "#E7EEF9"
   }
 ]

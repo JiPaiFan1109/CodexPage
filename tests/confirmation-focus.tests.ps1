@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../scripts/skin-manager.ps1')
 function Assert($ok,$message){if(-not $ok){throw $message}}
 $window=New-DynamicSkinManagerWindow
@@ -19,7 +19,7 @@ try{
   Assert ([Windows.Input.FocusManager]::GetFocusedElement($window) -eq $controls.ImportButton) 'Closing confirmation loses original logical focus'
   Complete-DynamicManagerConfirmation $false
   Assert ([Windows.Input.FocusManager]::GetFocusedElement($window) -eq $controls.ImportButton) 'Repeated dismissal clears restored focus'
-  Show-DynamicImportResult 'fixture import result'
+  Show-DynamicManagerConfirmation -Title '导入结果' -AcceptText '关闭' -NoticeOnly -Message 'fixture import result'
   Assert ([Windows.Input.FocusManager]::GetFocusedElement($window) -eq $controls.ConfirmAcceptButton) 'Import result focuses hidden cancel button'
   Complete-DynamicManagerConfirmation $true
   'PASS modal logical focus, tab boundaries, replacement notice, import notice and restoration'

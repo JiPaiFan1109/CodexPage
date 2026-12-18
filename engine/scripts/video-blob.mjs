@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { restoreVideoCache, persistVideoCache } from './video-cache.mjs';
 
 const MAX_BYTES = 128 * 1024 * 1024;
-const CHUNK_BYTES = 512 * 1024;
+const CHUNK_BYTES = 256 * 1024;
 const VERIFIED_BYTES_IDLE_MS = 5000;
 let cached = null;
 let cachedExpiry = null;
@@ -58,20 +58,21 @@ async function downloadVerified(config, key) {
   const response = await fetch(config.url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
   if (!response.ok || !response.body) throw Error(`Video download failed: HTTP ${response.status}`);
   const reader = response.body.getReader();
-  const chunks = [];
   let length = 0;
   try {
     const declared = response.headers.get('content-length');
     if (declared !== null && Number(declared) !== config.fileSize) throw Error('Video content length differs from expected size');
+    // validate() bounded fileSize before the request. Fill one buffer directly
+    // so a 128 MiB video never needs another 128 MiB concatenation copy.
+    const bytes = Buffer.alloc(config.fileSize);
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (value.byteLength > bytes.length - length) throw Error('Video stream exceeds expected size');
+      bytes.set(value, length);
       length += value.byteLength;
-      if (length > config.fileSize || length > MAX_BYTES) throw Error('Video stream exceeds expected size');
-      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
     }
     if (length !== config.fileSize) throw Error('Video stream size differs from expected size');
-    const bytes = Buffer.concat(chunks, length);
     if (createHash('sha256').update(bytes).digest('hex') !== config.fileSha256) throw Error('Video SHA256 mismatch');
     retainVerifiedBytes(key, bytes);
     return bytes;
@@ -108,19 +109,32 @@ export async function installVideoBlob(session, videoConfig) {
       return true;
     })()`);
     if (!begun) throw Error('Video upload cancelled: runtime changed');
-    for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
-      const base64 = bytes.subarray(offset, offset + CHUNK_BYTES).toString('base64');
+    // Keep the same 512 KiB in-flight byte budget. Index each half so even
+    // out-of-order CDP replies cannot reorder the final Blob. The next pair
+    // waits for both replies and always uses the original pinned document.
+    const appendChunk = async offset => {
+      const base64 = bytes.toString('base64', offset, offset + CHUNK_BYTES);
       const uploaded = await session.evaluate(`(() => {
         const s = window.__CODEX_DREAM_SKIN_STATE__;
         if (!(${uploadCheck})) return false;
-        const text = atob(${JSON.stringify(base64)});
-        const chunk = new Uint8Array(text.length);
-        for (let i = 0; i < text.length; i++) chunk[i] = text.charCodeAt(i);
-        s.videoUpload.chunks.push(chunk);
+        const encoded = ${JSON.stringify(base64)};
+        let chunk;
+        if (typeof Uint8Array.fromBase64 === 'function') {
+          chunk = Uint8Array.fromBase64(encoded);
+        } else {
+          const text = atob(encoded);
+          chunk = new Uint8Array(text.length);
+          for (let i = 0; i < text.length; i++) chunk[i] = text.charCodeAt(i);
+        }
+        s.videoUpload.chunks[${offset / CHUNK_BYTES}] = chunk;
         s.videoUpload.size += chunk.length;
         return true;
       })()`);
       if (!uploaded) throw Error('Video upload cancelled: runtime changed');
+    };
+    for (let offset = 0; offset < bytes.length; offset += 2 * CHUNK_BYTES) {
+      const next = offset + CHUNK_BYTES;
+      await Promise.all([appendChunk(offset), next < bytes.length ? appendChunk(next) : undefined]);
     }
     const committed = await session.evaluate(`(async () => {
       const s = window.__CODEX_DREAM_SKIN_STATE__;

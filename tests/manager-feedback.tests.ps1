@@ -23,7 +23,7 @@ try{
  Complete-DynamicManagerConfirmation $true
  Assert ($script:applied -eq 1) 'Confirmation did not execute exactly once'
  [Windows.Input.FocusManager]::SetFocusedElement($w,$controls.ImportButton)
- Show-DynamicImportResult "Imported 2; skipped 1"
+ Show-DynamicManagerConfirmation -Title '导入结果' -AcceptText '关闭' -NoticeOnly -Message "Imported 2; skipped 1"
  Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmationMessage.Text -eq 'Imported 2; skipped 1') 'Import result must display all details'
  Assert ($controls.ConfirmCancelButton.Visibility -eq 'Collapsed') 'Import result must be acknowledgement only'
  Assert ([Windows.Input.FocusManager]::GetFocusedElement($w) -eq $controls.ConfirmAcceptButton -and [Windows.Input.KeyboardNavigation]::GetTabNavigation($controls.ConfirmationOverlay) -eq 'Cycle') 'Import result focus escapes panel'

@@ -60,6 +60,9 @@ function text(limit, fallback = '', interpolate = false) {
   return value => {
     if (typeof value !== 'string') return fallback;
     let clean = value.slice(0, limit).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '').toWellFormed();
+    // A text layer can contain a pasted web address mid-sentence. Strip
+    // that address without weakening the existing checks for active content.
+    if (interpolate && /\b(?:https?|ftp):|\bwww\./iu.test(clean)) clean = clean.replace(/\b(?:(?:https?|ftp):\/\/|www\.)[^\s<>{}，。！？；、（）【】“”]+/giu, '').replace(/[ \t]+(?=[，。！？；、])/g, '').trim();
     if (activeText.test(clean) || /[{}]/.test(clean) && !interpolate) return fallback;
     if (interpolate) {
       const token = /\{([^{}]*)\}/g;
@@ -256,12 +259,17 @@ function keyframes(value) {
 function normalizeLayers(value, context) {
   const layers = new Map();
   let hasSendButton = false;
+  let hasTodo = false;
   for (const item of boundedArray(value, MAX_LAYERS)) {
     const source = record(item);
     const type = own(source, 'type');
     const layerId = id(own(source, 'id'));
     if (!layerId || layers.has(layerId) || typeof type !== 'string' || !Object.hasOwn(layerTypes, type)) continue;
     if (type === 'sendButton' && hasSendButton) continue;
+    if (type === 'todo' && hasTodo) {
+      context.repairs.todo = true;
+      continue;
+    }
     const [defaultName, rules] = layerTypes[type];
     const layer = { id: layerId, type, name: text(40, defaultName)(own(source, 'name')), ...fields(source, layerRules),
       props: fields(own(source, 'props'), rules, context),
@@ -277,7 +285,15 @@ function normalizeLayers(value, context) {
       if (layer.props.icon === 'image' && !layer.props.asset) layer.props.icon = 'arrow';
       hasSendButton = true;
     }
-    const tracks = keyframes(own(source, 'kf'));
+    if (type === 'todo') {
+      hasTodo = true;
+      // A clickable layer must remain visible and inside the composer's safe area.
+      if (layer.opacity < .65 || layer.scale > 1 || layer.rotate || layer.kblur || own(source, 'kf')) context.repairs.todo = true;
+      layer.opacity = Math.max(.65, layer.opacity);
+      layer.scale = Math.min(1, layer.scale);
+      layer.rotate = layer.kblur = 0;
+    }
+    const tracks = type === 'todo' ? {} : keyframes(own(source, 'kf'));
     if (Object.keys(tracks).length) layer.kf = tracks;
     layers.set(layerId, layer);
   }
@@ -311,7 +327,7 @@ function normalizeParams(value, layers, palette) {
   return [...params.values()];
 }
 
-export function migrateWork(input) {
+export function migrateWork(input, repairs = {}) {
   const root = record(input);
   if (!root) throw new TypeError('Work must be a JSON object');
   const version = own(root, 'v');
@@ -325,7 +341,7 @@ export function migrateWork(input) {
   if (Array.isArray(own(root, 'assets')) && root.assets.length > MAX_ASSETS) throw new RangeError('Work exceeds 64 assets');
   const palette = normalizePalette(own(root, 'palette'));
   const { assets, inlineSources } = normalizeAssets(own(root, 'assets'));
-  const layers = normalizeLayers(rawLayers, { assets, palette: new Set(['accent', ...palette.keys()]) });
+  const layers = normalizeLayers(rawLayers, { assets, repairs, palette: new Set(['accent', ...palette.keys()]) });
   attachReferencedMedia(assets, inlineSources, layers);
   const rawMeta = own(root, 'meta');
   const meta = fields(rawMeta, metaRules);
@@ -341,7 +357,9 @@ export function migrateWork(input) {
 
 export function validateWork(input) {
   try {
-    return { ok: true, work: migrateWork(input), errors: [] };
+    const repairs = {};
+    const work = migrateWork(input, repairs);
+    return { ok: true, work, errors: [], ...(repairs.todo && { todoAdjusted: true }) };
   } catch (error) {
     return { ok: false, work: null, errors: [error.message] };
   }

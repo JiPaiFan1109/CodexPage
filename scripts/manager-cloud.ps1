@@ -1,4 +1,4 @@
-﻿# Gallery side of cloud wallpapers: a dimmed thumbnail with a download button and
+﻿# The title row holds the download button so the cover stays unobstructed. Show
 # the file size. Downloads run in their own background job, one at a time, so the
 # gallery stays usable; a finished download becomes an ordinary library item.
 
@@ -16,7 +16,7 @@ function Initialize-DynamicCloudUI {
   $handler = [Windows.RoutedEventHandler]{
     param($sender, $eventArgs)
     $button = $eventArgs.OriginalSource
-    if ($button -is [Windows.Controls.Button] -and "$($button.Tag)" -ceq 'cloud-download' -and $button.DataContext) {
+    if ($button -is [Windows.Controls.Button] -and "$($button.Tag)" -ceq 'cloud-download' -and $button.DataContext -and !$button.DataContext.IsRemoteTheme) {
       $eventArgs.Handled = $true
       Request-DynamicCloudDownload ([string]$button.DataContext.Id)
     }
@@ -101,7 +101,8 @@ function Complete-DynamicCloudWork {
       Show-DynamicManagerToast '下载完成，可以应用了' Success
     }
   }
-  if ($ui.CloudSyncId -and -not $ui.Busy) { $id = $ui.CloudSyncId; $ui.CloudSyncId = $null; Start-DynamicManagerWork LibrarySync $id }
+  if ($ui.CloudSyncId) { Invoke-DynamicManagerPending }
+  elseif ($ui.Busy) { $ui.SyncPending = $true }
   elseif (-not $ui.Busy) { Update-DynamicManagerList }
   if ($ui.CloudQueue.Count) { Start-DynamicCloudJob Download } else { $ui.CloudTimer.Stop() }
 }
@@ -110,8 +111,14 @@ function Complete-DynamicCloudWork {
 function Update-DynamicCloudCards {
   $ui = $script:SkinManager
   foreach ($card in @($ui.Controls.WallpaperList.ItemsSource)) {
-    if (-not $card -or -not $card.Item -or -not $card.Item.IsCloud) { continue }
+    if (-not $card -or $card.IsRemoteTheme -or -not $card.Item -or -not $card.Item.IsCloud) { continue }
     Set-DynamicCloudCardState $card
+    # The user may have selected a different, queued or not-yet-downloaded item.
+    # Never overwrite an idle button with the empty progress of that selection.
+    if ($ui.Controls.DownloadLabel -and $card.Id -eq $ui.Selected.Id -and $card.ProgressText) {
+      $ui.Controls.DownloadLabel.Text=$card.ProgressText
+      $ui.Controls.DownloadButton.IsEnabled=$false
+    }
   }
 }
 

@@ -81,7 +81,7 @@ try{
     [pscustomobject]@{Id=$entry.id;Name=$entry.name;Kind='Video';Sources=@('Local');IsAvailable=$true;Size=$entry.size;MediaPath=$mediaPath;ThumbnailPath=(Join-Path $dir 'thumbnail.png');ImportedAtUtc=[datetime]::UtcNow;PreviewLevel=50}
   })
   $script:SkinManager=@{Window=$window;Controls=$controls;Items=$items;Filter='All';Source='Local';Status=@{CurrentId=$null};Busy=$false;PrepareOnly=$true;Connection=@{Available=$false};PageIndex=0;PageCount=1}
-  $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=40;$window.Top=40;$window.Show();Pump
+  $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000;$window.Show();Pump
   Update-DynamicManagerList;Pump 2500
   $videos=@(Videos $controls.WallpaperList)
   Assert ($videos.Count -eq 3) 'Template did not realize three video cards'
@@ -116,14 +116,14 @@ try{
   foreach($video in $videos){Assert ($null -eq $video.Source) 'Write operation retained video handles'}
   $script:SkinManager.Busy=$false;Update-DynamicManagerButtons
   Switch-DynamicManagerFilter Image;Pump 500
-  Assert ($controls.WallpaperList.Items.Count -eq 0 -and $controls.FilterThumbTransform.X -eq 0) 'Left image filter has wrong behavior'
+  Assert ($controls.WallpaperList.Items.Count -eq 0 -and $controls.ImageFilter.Foreground -eq $window.Resources['StudioActive']) 'Image filter has wrong behavior'
   foreach($video in $videos){Assert ($null -eq $video.Source) 'Filter unload retained media'}
   Switch-DynamicManagerFilter Video;Pump 1200
-  Assert ($controls.WallpaperList.Items.Count -eq 3 -and $controls.FilterThumbTransform.X -eq 108) 'Right video filter has wrong behavior'
+  Assert ($controls.WallpaperList.Items.Count -eq 3 -and $controls.VideoFilter.Foreground -eq $window.Resources['StudioActive']) 'Video filter has wrong behavior'
   Switch-DynamicManagerFilter Video;Pump 500
-  Assert ($script:SkinManager.Filter -eq 'All' -and $controls.FilterThumb.Visibility -eq 'Collapsed') 'Repeated click did not clear filter'
+  Assert ($script:SkinManager.Filter -eq 'All' -and $controls.AllFilter.Foreground -eq $window.Resources['StudioActive']) 'Repeated click did not clear filter'
   $parent=[Windows.Media.VisualTreeHelper]::GetParent($controls.ImageFilter)
-  Assert ($parent.Children[0] -eq $controls.ImageFilter -and $parent.Children[1] -eq $controls.VideoFilter) 'Visual order differs from filter behavior'
+  Assert ($parent.Children[0] -eq $controls.AllFilter -and $parent.Children[1] -eq $controls.ThemeFilter -and $parent.Children[2] -eq $controls.VideoFilter -and $parent.Children[3] -eq $controls.ImageFilter) 'Visual order differs from filter behavior'
   $remaining=@(Videos $controls.WallpaperList);$window.Close();Pump 500
   foreach($video in $remaining){Assert ($null -eq $video.Source) 'Closed window retained decoder'}
   foreach($item in $items){$handle=[IO.File]::Open($item.MediaPath,'Open','ReadWrite','None');$handle.Dispose()}

@@ -22,7 +22,7 @@ namespace CodexDynamicSkin {
           string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
           string script = Path.Combine(root, "scripts", "manage-background.ps1");
           if (!File.Exists(script)) throw new FileNotFoundException("安装文件不完整，请从项目发布页重新下载安装 CodexPage。", script);
-          string arguments = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" + script + "\" -InstallRoot \"" + root + "\"";
+          string arguments = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" + script + "\" -ManagerLaunch -InstallRoot \"" + root + "\"";
           if (args.Length == 2 && args[0] == "--update-ready") {
             Guid token;
             if (!Guid.TryParseExact(args[1], "N", out token)) throw new ArgumentException("Invalid update token");
@@ -37,6 +37,13 @@ namespace CodexDynamicSkin {
           info.WindowStyle = ProcessWindowStyle.Hidden;
           using (var process = Process.Start(info)) {
             process.WaitForExit();
+            if (process.ExitCode == 23 || process.ExitCode == 24) {
+              var message = process.ExitCode == 23
+                ? "CodexPage 正在更新，请等待安装完成后重新打开。"
+                : "CodexPage 意外停止。请重新打开，若仍失败，请查看本机日志或联系作者。";
+              MessageBox.Show(message, "CodexPage", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+              return process.ExitCode;
+            }
             if (process.ExitCode != 0) throw new Exception("CodexPage 无法启动。请重新打开；若仍失败，请从项目发布页重新下载安装。");
           }
           return 0;

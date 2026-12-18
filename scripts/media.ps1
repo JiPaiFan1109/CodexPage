@@ -227,7 +227,7 @@ function Invoke-DynamicBackgroundTransaction {
   $root = [IO.Path]::GetFullPath($StateRoot)
   $active = Join-Path $root 'active-theme'; $video = Join-Path $root 'video-theme.json'
   $backup = Join-Path $root ('media-rollback-' + [guid]::NewGuid().ToString('N'))
-  $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 10000
+  $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 20000
   $mutating = $false
   try {
     Ensure-DreamSkinManagedDirectory -Path $backup -Root $root
@@ -274,7 +274,7 @@ function Invoke-DynamicBackgroundTransaction {
   } finally { Exit-DreamSkinOperationLock -Mutex $lock }
   try { & $Apply } catch {
     $failure = $_
-    $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 10000
+    $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 20000
     try {
       Assert-DreamSkinNoReparseComponents -Path $active
       Assert-DreamSkinNoReparseComponents -Path $video
@@ -293,14 +293,17 @@ function Invoke-DynamicBackgroundTransaction {
 }
 
 function Invoke-DynamicEngine {
-  param([switch]$Restore, [string]$StateRoot, [switch]$ConnectionOnly)
+  param([switch]$Restore, [string]$StateRoot, [switch]$ConnectionOnly, [hashtable]$RestoreStatus, [switch]$AutomaticConnection)
+  if($AutomaticConnection -and !$ConnectionOnly){throw 'Automatic launch is only available for connection checks.'}
   if($Restore -and $ConnectionOnly){throw '恢复操作不能使用仅连接模式。'}
   $expected = [IO.Path]::GetFullPath($script:DynamicInstallRoot)
   if ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -ine $expected.TrimEnd('\')) { throw '真实操作必须使用当前安装目录及其状态目录。' }
   $name = 'start-dream-skin.ps1'; if ($Restore) { $name = 'restore-dream-skin.ps1' }
   $arguments = @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(ConvertTo-DreamSkinProcessArgument (Join-Path $script:DynamicInstallRoot ('engine/scripts/' + $name))))
   $token = [guid]::NewGuid().ToString('N')
-  $arguments += @('-PromptRestart', '-ResultToken', $token)
+  if($AutomaticConnection){$arguments += '-AutomaticConnection'}
+  else{$arguments += '-PromptRestart'}
+  $arguments += @('-ResultToken', $token)
   if($ConnectionOnly){$arguments += '-ConnectionOnly'}
   $logs = Join-Path $StateRoot 'logs'
   Assert-DreamSkinNoReparseComponents -Path $logs
@@ -318,11 +321,22 @@ function Invoke-DynamicEngine {
   # The engine writes a bounded result even when its process exits unsuccessfully.
   # Read it first so the manager can explain the cause instead of showing only an exit code.
   try { $result = Read-DreamSkinStartResult -StateRoot $StateRoot -Token $token } catch {
+    if($Restore){throw "恢复未完成：restore-result-missing ($($process.ExitCode))"}
     if($process.ExitCode -ne 0){throw "应用操作失败（退出码 $($process.ExitCode)）。请查看安装目录中的日志。"}
     throw
   }
-  if ($Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled') { return $false }
-  if ($result.outcome -eq 'failure' -and $result.category -eq 'cancelled') {
+  if ($AutomaticConnection -and $process.ExitCode -eq 0 -and $result.outcome -eq 'failure' -and
+      $result.category -in @('restart-required','superseded') -and $result.appearanceRecovery -eq 'retained') {return $false}
+  if ($Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled' -and $process.ExitCode -eq 0) { return $false }
+  if ($Restore -and $null -ne $RestoreStatus -and $result.outcome -eq 'failure' -and
+    $result.category -eq 'restore-relaunch-failed' -and $result.appearanceRecovery -eq 'restored' -and
+    (Test-DreamSkinPaused -StateRoot $StateRoot) -and
+    -not (Test-Path -LiteralPath (Join-Path $StateRoot 'state.json')) -and
+    -not (Test-Path -LiteralPath (Join-Path $StateRoot 'recovery-intent.json'))) {
+    $RestoreStatus.ReopenFailed=$true
+    return $true
+  }
+  if (-not $Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled') {
     throw [OperationCanceledException]::new('已取消操作，原有外观未改变。')
   }
   if ($result.outcome -eq 'pending' -and $ConnectionOnly -and $process.ExitCode -eq 0) { return }
@@ -330,6 +344,7 @@ function Invoke-DynamicEngine {
     if ($Restore) { throw ('恢复未完成：' + $result.category) }
     throw ('应用失败：' + $result.category)
   }
+  if ($Restore -and $process.ExitCode -ne 0) { throw "恢复未完成：restore-exit ($($process.ExitCode))" }
   if ($process.ExitCode -ne 0) { throw "应用操作失败（退出码 $($process.ExitCode)）。请查看安装目录中的日志。" }
   if ($Restore) { return $true }
 }

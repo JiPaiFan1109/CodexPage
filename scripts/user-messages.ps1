@@ -9,7 +9,7 @@ function Get-DynamicMessageCatalog {
 
 function Get-DynamicOperationLabel {
   param([string]$Operation)
-  $labels=@{Open='连接 Codex';ConnectionProbe='检查壁纸显示';Refresh='检查 Codex 连接';LibraryLoad='读取壁纸库';LibrarySync='读取壁纸库';Import='导入壁纸';EngineLocate='查找壁纸文件夹';EngineImport='导入壁纸';EngineRefresh='刷新壁纸';EngineConvert='转换壁纸';Apply='应用壁纸';Restore='恢复原始外观';Rename='保存名称';Delete='删除壁纸';Swap='调整壁纸顺序';SaveCurrent='保存当前壁纸';SaveOpacity='保存背景强度';Check='检查更新';Download='下载更新';Update='安装更新';Locate='选择 Codex';Preview='读取壁纸';Install='安装 CodexPage'}
+  $labels=@{Open='连接 Codex';ConnectionProbe='检查壁纸显示';Refresh='检查 Codex 连接';LibraryLoad='读取壁纸库';LibrarySync='读取壁纸库';Import='导入壁纸';ApplyWork='应用作品';ClearWork='取消应用作品';Pause='暂停壁纸';Resume='继续显示';Apply='应用壁纸';Restore='恢复原始外观';Rename='保存名称';Delete='删除壁纸';Swap='调整壁纸顺序';SaveCurrent='保存当前壁纸';SaveOpacity='保存背景强度';Check='检查更新';Download='下载更新';Update='安装更新';Locate='选择 Codex';Preview='读取壁纸';Install='安装 CodexPage'}
   if($labels.ContainsKey($Operation)){return $labels[$Operation]}
   return '完成操作'
 }
@@ -105,4 +105,21 @@ function Assert-DynamicImportFileSize {
   elseif($File.Length -le 0){$code='file-empty'}
   elseif($File.Length -gt $Limit){$code='file-too-large'}
   if($code){$error=[IO.InvalidDataException]::new('媒体大小超出导入限制。');$error.Data['UserMessageCode']=$code;$error.Data['MaximumFileBytes']=$Limit;throw $error}
+}
+
+# Uncaught errors can contain a URL, arguments or user input. Record only
+# the stage, exception type, system result and a source line, never the text.
+function Write-DynamicManagerFault {
+  param([string]$StateRoot,[ValidateSet('startup','dispatcher','update-gate')][string]$Stage,$ErrorObject)
+  try{
+    $cause=if($ErrorObject -is [Management.Automation.ErrorRecord]){$ErrorObject.Exception}else{$ErrorObject}
+    $leaf=$cause.GetBaseException()
+    $line=[int]$ErrorObject.InvocationInfo.ScriptLineNumber
+    if(!$line){$line=[int]$cause.ErrorRecord.InvocationInfo.ScriptLineNumber}
+    $record=[pscustomobject]@{
+      Operation='Manager';Code=$Stage;Exception=$null
+      RawMessage=('{0} HResult=0x{1:X8} line={2}' -f $leaf.GetType().FullName,$leaf.HResult,$line)
+    }
+    $null=Write-DynamicMessageDiagnostic $StateRoot $record
+  }catch{}
 }

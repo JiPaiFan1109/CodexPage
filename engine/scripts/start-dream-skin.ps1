@@ -3,10 +3,12 @@ param(
   [int]$Port = 9345,
   [switch]$RestartExisting,
   [switch]$PromptRestart,
+  [switch]$FromShortcut,
+  [switch]$AutomaticConnection,
   [switch]$ConnectionOnly,
   [string]$ProfilePath,
   [switch]$ForegroundInjector,
-  [ValidateRange(0, 300000)][int]$OperationLockTimeoutMilliseconds = 0,
+  [ValidateRange(0, 300000)][int]$OperationLockTimeoutMilliseconds = 20000,
   [switch]$RequireUnpaused,
   # Accepted only so that a helper spawned by an older monitor exits quietly.
   [ValidatePattern('^[a-f0-9]{64}$')][string]$UpdateRecoveryKey,
@@ -27,6 +29,22 @@ $Injector = Join-Path $PSScriptRoot 'injector.mjs'
 . (Join-Path $PSScriptRoot 'fast-resume.ps1')
 . (Join-Path $PSScriptRoot 'existing-session.ps1')
 . (Join-Path $PSScriptRoot 'multi-instance.ps1')
+
+function Request-DreamSkinRollbackClose {
+  param([int[]]$Preserve = @())
+  $targets = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
+  if (-not $targets.Count) { return }
+  if ($LaunchGuard -or -not (Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。取消后请手动退出 Codex。')) {
+    throw 'Rollback restart declined.'
+  }
+  $remaining = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
+  foreach ($item in $remaining) {
+    if (-not @($targets | Where-Object { $_.ProcessId -eq $item.ProcessId -and $_.CreationDate -eq $item.CreationDate }).Count) {
+      throw 'Codex session changed during confirmation.'
+    }
+  }
+  Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $Preserve
+}
 
 function Invoke-DreamSkinStartupAppearanceRecovery {
   param(
@@ -109,7 +127,13 @@ $appearanceRecovery = 'not-needed'
 try {
   $startupTimer = [Diagnostics.Stopwatch]::StartNew()
   $updateEntryGate=[IO.File]::Open((Join-Path $StateRoot '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
-  # Restart prompts were replaced by the launch guard (TASK-117).
+  if ($AutomaticConnection -and (!$ConnectionOnly -or !$ResultToken -or $PromptRestart -or $RestartExisting -or $LaunchGuard)) {
+    throw 'Automatic connection cannot restart an existing Codex session.'
+  }
+  if ($FromShortcut -and ($RestartExisting -or $PromptRestart -or $ResultToken -or $LaunchGuard)) {
+    throw 'A plain shortcut cannot authorize a restart or request a manager operation.'
+  }
+  # Old recovery helpers must exit without presenting a prompt.
   if($UpdateRecoveryKey){exit 0}
   if(Test-DreamSkinExternalSourceMissing -StateRoot $StateRoot){
     Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null
@@ -131,9 +155,28 @@ try {
   $currentCodex = Get-DreamSkinCodexInstall
   $codex = $currentCodex
   $openingProfile = Join-Path $StateRoot 'cdp-profile'
+  if ($AutomaticConnection -and (Test-DreamSkinPaused -StateRoot $StateRoot)) {
+    Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category superseded -AppearanceRecovery retained
+    exit 0
+  }
+  $openingProcesses = @(Get-DreamSkinCodexProcesses -Codex $currentCodex)
+  if ($AutomaticConnection -and (Test-DreamSkinOrdinarySession -Processes $openingProcesses)) {
+    Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category restart-required -AppearanceRecovery retained
+    exit 0
+  }
+  if ($FromShortcut) {
+    $shortcutPaused = Test-DreamSkinPaused -StateRoot $StateRoot
+    if (Open-DreamSkinNativeShortcut -Codex $currentCodex -Processes $openingProcesses -Paused $shortcutPaused) {
+      Write-Host 'Native Codex activation requested. Wallpaper settings preserved.'
+      exit 0
+    }
+    if ($shortcutPaused) {
+      Write-Host 'Wallpaper paused. Existing profile preserved.'
+      exit 0
+    }
+  }
   $openingState = Read-DreamSkinState -Path (Join-Path $StateRoot 'state.json')
   $openingPort = if ($null -ne $openingState -and $openingState.port) { [int]$openingState.port } else { $Port }
-  $openingProcesses = @(Get-DreamSkinCodexProcesses -Codex $currentCodex)
   $openingInstances = Get-DreamSkinCodexInstanceStatus `
     -Processes $openingProcesses -Port $openingPort -ProfilePath $openingProfile
   $coexistingProfiles = @($openingInstances.Managed).Count -gt 0 -and -not $openingInstances.IsExclusive
@@ -221,7 +264,7 @@ try {
     $Port = $savedPort
   }
   $savedPathCandidate = Get-DreamSkinCodexStatePathCandidate -State $previousState
-  $savedCodex = Get-DreamSkinCodexInstallFromState -State $previousState
+  $savedCodex = Get-DreamSkinCodexInstallFromState -State $previousState -PreferredInstall $currentCodex
   $candidateMatchesCurrent = [bool]($null -ne $savedPathCandidate -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.PackageRoot -Right $currentCodex.PackageRoot) -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.Executable -Right $currentCodex.Executable))
@@ -247,6 +290,10 @@ try {
     }
   }
   $closedExistingCodex = $false
+  if ($AutomaticConnection -and !$attachExisting -and !$currentInstances.IsExclusive -and @($currentInstances.Managed).Count) {
+    Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category restart-required -AppearanceRecovery retained
+    exit 0
+  }
   $coexistenceAction = if($attachExisting){'continue'}else{ Resolve-DreamSkinCodexCoexistenceAction `
     -Status $currentInstances -RestartExisting:$RestartExisting -PromptRestart:$PromptRestart `
     -Message (Get-DreamSkinText -Key 'MultipleInstancesPrompt' -Language $language)
@@ -265,7 +312,9 @@ try {
   }
   $codexToStop = $currentCodex
   $cdpIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $currentCodex
-  if ($null -eq $cdpIdentity) {
+  # A free port cannot belong to an older Store registration. The final
+  # pre-launch port and identity checks still run immediately before use.
+  if ($null -eq $cdpIdentity -and -not (Test-DreamSkinPortAvailable -Port $Port)) {
     # After a Store auto-update the running (older) package still owns the
     # verified endpoint while Get-DreamSkinCodexInstall already resolves to
     # the new one.  Adopt the running install instead of restarting it.
@@ -330,9 +379,14 @@ try {
   if (-not $debugReady -and $codexProcesses.Count -gt 0) {
     Write-Host ('Restart check: ' + ([pscustomobject]@{
       time = (Get-Date).ToString('o'); port = $Port; pendingAppearance = $pendingAppearanceTransaction
-      processes = @($codexProcesses | Where-Object { $_.CommandLine -notmatch '--type=' } |
-        Select-Object ProcessId, ParentProcessId, ExecutablePath, CommandLine)
+      mainProcessCount = @(Get-DreamSkinCodexMainProcesses -Processes $codexProcesses).Count
     } | ConvertTo-Json -Depth 4 -Compress))
+    if ($AutomaticConnection) {
+      # The user opened the library. Leave a live session where it is. Clicking
+      # Connect or Apply later gets a fresh identity check and explicit consent.
+      Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category restart-required -AppearanceRecovery retained
+      exit 0
+    }
     $restartAuthorized = [bool]$RestartExisting
     if (-not $restartAuthorized -and $PromptRestart) {
       $restartAuthorized = Confirm-DreamSkinRestart -Message `
@@ -435,8 +489,7 @@ try {
     $launchError = $_
     if ($debugLaunchAttempted) {
       try {
-        Stop-DreamSkinCodex -Codex $codex `
-          -PreserveProcessIds $debugLaunchBaselineProcessIds -AllowForce
+        Request-DreamSkinRollbackClose -Preserve $debugLaunchBaselineProcessIds
       } catch {
         Write-Warning 'Launch rollback could not fully close the failed CDP session.'
       }
@@ -494,7 +547,7 @@ try {
     if ($launchedWithCdp) {
       $stateRollbackClosed = $false
       try {
-        Stop-DreamSkinCodex -Codex $codex -AllowForce
+        Request-DreamSkinRollbackClose
         $stateRollbackClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
       } catch {
         $stateRollbackClosed = $false
@@ -597,7 +650,7 @@ try {
               $foregroundIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex
               if ($null -ne $foregroundIdentity -and
                 "$($foregroundIdentity.BrowserId)" -ceq "$($cdpIdentity.BrowserId)") {
-                Stop-DreamSkinCodex -Codex $codex -AllowForce
+                Request-DreamSkinRollbackClose
                 $foregroundClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
               }
             }
@@ -807,7 +860,7 @@ try {
     if ($launchedWithCdp -and -not $skinLooksRendered) {
       $rendererRollbackClosed = $false
       try {
-        Stop-DreamSkinCodex -Codex $codex -AllowForce
+        Request-DreamSkinRollbackClose
         $rendererRollbackClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
       } catch {
         $rendererRollbackClosed = $false
@@ -837,7 +890,7 @@ try {
           $renderedIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex
           if ($null -ne $renderedIdentity -and
             "$($renderedIdentity.BrowserId)" -ceq "$($cdpIdentity.BrowserId)") {
-            Stop-DreamSkinCodex -Codex $codex -AllowForce
+            Request-DreamSkinRollbackClose
             $renderedRollbackClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
           }
         }

@@ -28,7 +28,12 @@ foreach($readme in @('README.md','README.en.md')){
   Assert (-not $text.Contains('Codex-Skin-Manager-Setup.exe')) 'README must not direct users to the legacy alias.'
 }
 $workflow=[IO.File]::ReadAllText((Join-Path $repo '.github/workflows/release-windows.yml'))
-Assert ($workflow.Contains('publish-release-assets.ps1 -OutputDirectory .\dist -Version $version -Publish')) 'CI must use the verified resumable publisher.'
+Assert ($workflow.Contains('uses: ./.github/workflows/stage-reviewed-release.yml') -and $workflow -notmatch '-Publish') 'Only reviewed drafts are allowed'
+foreach($file in Get-ChildItem -LiteralPath (Join-Path $repo '.github/workflows') -Filter '*.yml'){
+  $yaml=[IO.File]::ReadAllText($file.FullName)
+  Assert ($yaml -notmatch 'uses: actions/[^@]+@(?![a-f0-9]{40}\b)') 'Action SHA required'
+  Assert ([regex]::Matches($yaml,'actions/checkout@').Count -eq [regex]::Matches($yaml,'persist-credentials: false').Count) 'Do not persist credentials'
+}
 $publisher=[IO.File]::ReadAllText((Join-Path $repo 'scripts/publish-release-assets.ps1'))
 Assert ($publisher.Contains('get-release-assets.ps1')) 'Publisher must validate the complete release inventory.'
 Assert ($publisher.Contains('foreach($name in $names)')) 'Publisher must process all validated assets.'
@@ -38,3 +43,14 @@ Assert (-not $verification.Contains('Expand-Archive .\dist\*.zip')) 'CI extracti
 $updater=[IO.File]::ReadAllText((Join-Path $repo 'scripts/app-update.ps1'))
 Assert (-not $updater.Contains('JiPaiFan1109/Codex-SkinDIY/')) 'Update discovery must use the current repository.'
 'PASS canonical downloads, CI inventory and byte-identical compatibility aliases'
+
+$stage=[IO.File]::ReadAllText((Join-Path $repo '.github/workflows/stage-reviewed-release.yml'))
+foreach($guard in @('refs/heads/main','refs/tags/','verify-windows.yml','$run.workflow_id -ne $workflow.id',
+  '$run.head_repository.full_name','$run.head_sha -ne $sha',"$([char]36)run.event -ne 'push'",
+  '$draft.target_commitish -cne $sha','-not $draft.draft','Existing draft asset differs')){
+  Assert ($stage.Contains($guard)) "Missing reviewed draft guard $guard"
+}
+Assert ($stage -notmatch '--clobber|--latest|release edit|-Publish') 'A draft job cannot overwrite assets or promote a release'
+foreach($file in @('cloud-publish','manager-pending','rollback-confirm','connection-performance','work-read-lock')){
+  Assert ($verification.Contains("$file.tests.ps1")) "Regression absent from CI: $file"
+}

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_WORK_JSON_BYTES, validateWork } from '../engine/minecodex/schema.mjs';
+import { renderCover, usesIllustration } from './theme-cover-art.mjs';
 import { catalogEntries } from '../engine/minecodex/theme-catalog.mjs';
 
 const [mode, source, target] = process.argv.slice(2);
@@ -39,12 +40,38 @@ for (const { key, name, distribution, download } of themes) {
     ({ start, end, kfEase, kf }));
   if (layers.length) openingTimings[key] = { duration: work.launch.duration, layers };
   if (distribution === 'download') {
+    // Reproduce cloud adoption: only referenced assets, with content-derived
+    // local IDs and decoded lengths. Check the exact schema used by preset-library.
+    const adopted = structuredClone(work);
+    const used = new Set(adopted.layers.map(layer => layer.props.asset));
+    const ids = new Map();
+    adopted.assets = adopted.assets.filter(a => used.has(a.id));
+    for (const asset of adopted.assets) {
+      if (!asset.data) continue;
+      const bytes = Buffer.from(asset.data.split(',')[1], 'base64');
+      delete asset.data;
+      const id = 'a' + sha(bytes).slice(0, 16);
+      ids.set(asset.id, id);
+      asset.id = id;
+      asset.size = bytes.length;
+    }
+    for (const { props } of adopted.layers) if (ids.has(props.asset)) props.asset = ids.get(props.asset);
+    if (sha(JSON.stringify(validateWork(adopted).work)) !== download.workHash)
+      throw new Error('Downloaded workHash differs under the current schema: ' + key);
     const preview = key + '.jpg';
     const poster = await readFile(join(source, 'previews', preview));
     if (sha(bytes) !== download.sourceHash || sha(poster) !== download.posterHash ||
         poster.length > 256 * 1024) throw new Error('The cloud record or preview is out of date: ' + key);
-    if (mode === 'stage') await writeFile(join(previews, preview), poster, { flag: 'wx' });
-    else if (!poster.equals(await readFile(join(previews, preview)))) throw new Error('Packaged preview differs from source: ' + key);
+    // A digest establishes integrity, not redistribution rights. Never fall
+    // back to a historical preview when a new theme has no review decision.
+    const illustrated = usesIllustration(key);
+    if (!illustrated && !['gallery-paddock', 'term', 'fortune'].includes(key))
+      throw new Error('No reviewed cover for ' + key);
+    const cover = illustrated ? renderCover(key) : poster;
+    if (cover.length > 256 * 1024) throw new Error('Oversized cover: ' + key);
+    const path = join(previews, illustrated ? key + '.png' : preview);
+    if (mode === 'stage') await writeFile(path, cover, { flag: 'wx' });
+    else if (!cover.equals(await readFile(path))) throw new Error('Packaged preview differs from source: ' + key);
     continue;
   }
   const output = join(folder, file);
@@ -59,4 +86,4 @@ async function inventory(directory) {
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
 }
 assert.deepEqual(await inventory(folder), bundled.map(row => row.key + '.minecodex').sort(), 'Unexpected packaged theme files');
-assert.deepEqual(await inventory(previews), remote.map(row => row.key + '.jpg').sort(), 'Unexpected packaged previews');
+assert.deepEqual(await inventory(previews), remote.map(row => row.key + (usesIllustration(row.key) ? '.png' : '.jpg')).sort(), 'Unexpected packaged previews');

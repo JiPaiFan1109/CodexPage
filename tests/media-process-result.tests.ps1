@@ -14,11 +14,18 @@ try {
   $engine=Join-Path $root 'engine/scripts'
   [void][IO.Directory]::CreateDirectory($engine)
   $fixture=@'
-param([switch]$PromptRestart,[string]$ResultToken,[switch]$ConnectionOnly)
+param([switch]$PromptRestart,[string]$ResultToken,[switch]$ConnectionOnly,[switch]$AutomaticConnection)
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Start-Sleep -Milliseconds 350
 $mode=[IO.File]::ReadAllText((Join-Path $root 'fixture-mode'))
 if($mode -eq 'missing'){exit 7}
+if($mode -eq 'deferred'){
+  if($PromptRestart -or !$AutomaticConnection -or !$ConnectionOnly){throw 'Unexpected automatic launch policy'}
+  $json=@{schemaVersion=1;token=$ResultToken;outcome='failure';category='restart-required';appearanceRecovery='retained'}|ConvertTo-Json -Compress
+  [IO.File]::WriteAllText((Join-Path $root ('.start-result-'+$ResultToken+'.json')),$json)
+  exit 0
+}
+if(!$PromptRestart -or $AutomaticConnection){throw 'Explicit requests must keep consent'}
 $outcome='success';$category='none'
 if($mode -eq 'cancelled'){$outcome='failure';$category='cancelled'}
 if($mode -eq 'failure'){$outcome='failure';$category='cdp-launch-failed'}
@@ -47,6 +54,9 @@ exit 0
   'PASS earth to campfire persists through startup initialization without rollback'
   if((Invoke-DynamicEngine -StateRoot $root -Restore) -ne $true){throw 'Successful restore was rejected'}
   'PASS redirected successful apply and restore retain success'
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'deferred')
+  if((Invoke-DynamicEngine -StateRoot $root -ConnectionOnly -AutomaticConnection) -ne $false){throw 'Deferred restart was presented as a connection'}
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'success')
   foreach($mode in @('nonzero','missing','failure','cancelled')){
     [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),$mode)
     $failure=$null

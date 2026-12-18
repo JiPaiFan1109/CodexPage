@@ -45,6 +45,24 @@ try{
   $rejected=$false
   try{Invoke-DynamicUninstallRestore -InstallRoot $root -Silent}catch{$rejected=$true}
   Assert $rejected 'Recovery intent must block silent uninstall even when paused without state'
+  $cache=Join-Path $root 'update-cache'
+  $null=[IO.Directory]::CreateDirectory($cache)
+  $file=Join-Path $cache 'fixture'
+  [IO.File]::WriteAllText($file,'cache fixture')
+  $valid=Join-Path $cache ((Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()+'.exe')
+  [IO.File]::Move($file,$valid)
+  $other=Join-Path $cache 'keep.txt'
+  [IO.File]::WriteAllText($other,'user fixture')
+  $lease=[IO.File]::Open((Join-Path $cache '.lease'),'CreateNew','ReadWrite','None')
+  try{
+    Remove-DynamicUninstallUpdateCache $root
+    Assert ([IO.File]::Exists($valid)) 'An active download lost its cache'
+  }finally{$lease.Dispose()}
+  Remove-DynamicUninstallUpdateCache $root
+  Assert (![IO.File]::Exists($valid) -and [IO.File]::Exists($other)) 'Only cached setup bytes should be reclaimed'
+  [IO.File]::Delete($other)
+  Remove-DynamicUninstallUpdateCache $root
+  Assert (![IO.Directory]::Exists($cache)) 'Empty update cache was left behind'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)
   $expectedPrefix=Join-Path ([IO.Path]::GetFullPath([IO.Path]::GetTempPath())) 'skin-uninstall-'

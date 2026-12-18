@@ -3,7 +3,7 @@ $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/skin-manager.ps1')
 function Test-DynamicManagerDraftSaved {return $true}
 function Assert($Value,$Message){if(-not $Value){throw $Message}}
-foreach($operation in @('LibraryLoad','Refresh','EngineLocate','UpdateCheck','UpdateDownload')){
+foreach($operation in @('LibraryLoad','Refresh','ConnectionProbe','UpdateCheck','UpdateDownload')){
   $window=New-DynamicSkinManagerWindow
   $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000
   $space=[RunspaceFactory]::CreateRunspace();$space.Open();$worker=[PowerShell]::Create();$worker.Runspace=$space

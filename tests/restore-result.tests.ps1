@@ -11,6 +11,7 @@ function Enter-DreamSkinOperationLock {return $null}
 function Exit-DreamSkinOperationLock {param($Mutex)}
 function Get-DreamSkinThemePaths {param($StateRoot);return @{Root=$StateRoot}}
 function Ensure-DreamSkinManagedDirectory {param($Path,$Root);[IO.Directory]::CreateDirectory($Path)|Out-Null}
+function Set-DreamSkinPaused {param($Paused,$StateRoot);if($Paused){[IO.File]::WriteAllText((Join-Path $StateRoot 'paused'),'paused')}}
 function Read-DreamSkinState {param($Path);if($Path.EndsWith('recovery-intent.json')){return [IO.File]::ReadAllText($Path)|ConvertFrom-Json};return $null}
 function Get-DreamSkinCodexInstall {return @{Executable='fake.exe';PackageRoot='fake'}}
 function Get-DreamSkinCodexStatePathCandidate {param($State);return $null}

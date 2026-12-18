@@ -1,80 +1,21 @@
-name: Build and upload Windows release
-
+name: Prepare reviewed Windows draft
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing release tag to build and upload
+      run_id:
+        description: Successful Windows UX regression review run
         required: true
-
+      tag:
+        description: Existing draft tag
+        required: true
 permissions:
+  actions: read
   contents: write
-
 jobs:
-  release:
-    runs-on: windows-latest
-    steps:
-      - name: Check out release tag
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag }}
-
-      - name: Verify release notes and download links
-        shell: powershell
-        run: .\scripts\check-release-docs.ps1 -RequireRelease
-
-      - name: Install pinned build compiler
-        shell: powershell
-        run: |
-          New-Item .tools/inno -ItemType Directory -Force | Out-Null
-          $download = '.tools/inno/innosetup-7.1.0-x64.exe'
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_0/innosetup-7.1.0-x64.exe' -OutFile $download
-          if ((Get-FileHash $download -Algorithm SHA256).Hash -ine '0362a383ed217d4c4239b5933866dd96d3eb2102737da92f80f6057a4b40df2f') { throw 'Compiler checksum mismatch' }
-          if ((Get-AuthenticodeSignature $download).Status -ne 'Valid') { throw 'Compiler signature is invalid' }
-          $directory = Join-Path (Get-Location) '.tools/inno/compiler'
-          $process = Start-Process -FilePath $download -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',('/DIR="'+$directory+'"')) -WindowStyle Hidden -PassThru
-          $process.WaitForExit()
-          if ($process.ExitCode -ne 0) { throw 'Compiler installation failed' }
-
-      - name: Build verified Windows application
-        env:
-          CODEXPAGE_MINECODEX_CLIENT_KEY: ${{ secrets.CODEXPAGE_MINECODEX_CLIENT_KEY }}
-        shell: powershell
-        run: .\scripts\build-app.ps1 -OutputDirectory .\dist -RequireClientUpload
-
-      - name: Verify packaged application and setup lifecycle
-        shell: powershell
-        run: |
-          & .\dist\app-package\engine\runtime\node\node.exe --test tests/*.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Node tests failed' }
-          foreach ($test in @('codex-connection.tests.ps1','distribution-cleanup.tests.ps1','uninstall-app.tests.ps1','app-package.tests.ps1','app-update.tests.ps1','update-flow.tests.ps1','update-ui.tests.ps1','update-staging.tests.ps1','update-progress.tests.ps1','upgrade-helper-cleanup.tests.ps1','upgrade-multi-live.tests.ps1','multi-instance.tests.ps1','apply-clarity.tests.ps1')) {
-            & powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File (Join-Path tests $test)
-            if ($LASTEXITCODE -ne 0) { throw "Application test failed: $test" }
-          }
-          & powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File installer/verify-setup.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Setup lifecycle test failed' }
-
-      - name: Complete update regression gate
-        shell: powershell
-        run: .\scripts\test-updates.ps1
-
-      - name: Sign and verify update manifest
-        shell: powershell
-        env:
-          UPDATE_SIGNING_KEY_XML: ${{ secrets.UPDATE_SIGNING_KEY_XML }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          if (-not $env:UPDATE_SIGNING_KEY_XML) { throw 'Missing update signing key' }
-          if ($env:RELEASE_TAG -cne ('v'+(Get-Content VERSION -Raw).Trim())) { throw 'Tag does not match VERSION' }
-          $notes = Join-Path 'docs/releases' ($env:RELEASE_TAG+'-app-notes.txt')
-          if (-not (Test-Path $notes)) { $notes = Join-Path 'docs/releases' ($env:RELEASE_TAG+'.md') }
-          .\scripts\sign-update.ps1 -OutputDirectory .\dist -NotesPath $notes
-
-      - name: Upload assets to a draft, then publish
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          $version = (Get-Content VERSION -Raw).Trim()
-          .\scripts\publish-release-assets.ps1 -OutputDirectory .\dist -Version $version -Publish
+  draft:
+    uses: ./.github/workflows/stage-reviewed-release.yml
+    with:
+      run_id: ${{ inputs.run_id }}
+      tag: ${{ inputs.tag }}
+    secrets:
+      UPDATE_SIGNING_KEY_XML: ${{ secrets.UPDATE_SIGNING_KEY_XML }}

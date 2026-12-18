@@ -47,17 +47,17 @@ function Invoke-DynamicUpdateInstall {
 }
 
 function Start-DynamicUpdatedManager {
-  param([string]$Root,[int]$TimeoutMilliseconds=30000)
+  param([string]$Root,[int]$TimeoutMilliseconds=60000)
   $token=[guid]::NewGuid().ToString('N');$ready=Join-Path $Root ('update-ready-'+$token)
   $launcher=Join-Path $Root 'CodexSkinManager.exe'
   $process=Start-Process -FilePath $launcher -ArgumentList @('--update-ready',$token) -WindowStyle Hidden -PassThru
   try{
     $watch=[Diagnostics.Stopwatch]::StartNew()
-    while(-not(Test-Path $ready)){
+    while(-not(Test-Path -LiteralPath $ready)){
       if($process.HasExited -or $watch.ElapsedMilliseconds -ge $TimeoutMilliseconds){throw '管理器启动未确认，请手动打开或修复安装。'}
       Start-Sleep -Milliseconds 100
     }
-  }finally{$process.Dispose();if(Test-Path $ready){Remove-Item -LiteralPath $ready -Force}}
+  }finally{$process.Dispose();if(Test-Path -LiteralPath $ready){Remove-Item -LiteralPath $ready -Force}}
 }
 
 if($MyInvocation.InvocationName -ne '.'){

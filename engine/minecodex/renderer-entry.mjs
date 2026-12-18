@@ -31,6 +31,7 @@ export function createRendererEntry(document, contract) {
         if (pending === controller) pending = undefined;
       }
     },
+    update(work) { return active?.update(work) ?? false; },
     refresh() { active?.refresh(); },
     setQuality(preference) {
       if (!active) return null;

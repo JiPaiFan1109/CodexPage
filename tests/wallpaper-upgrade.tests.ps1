@@ -13,6 +13,9 @@ try{
     Install-DynamicSkin -SourceRoot $repo -InstallRoot $root -NodeRuntimePath $NodeRuntimePath -SkipShortcuts -SkipBackgroundTask
     $after=@(Get-ChildItem -LiteralPath $item -File|Sort-Object Name|ForEach-Object {(Get-FileHash -LiteralPath $_.FullName).Hash}) -join ','
     if($after -ne $before){throw 'Upgrade changed user wallpapers'}
+    foreach($old in 'scripts/wallpaper-engine.ps1','appearance/wallpaper-engine.png','appearance/apply-wallpaper.png'){
+      if(Test-Path -LiteralPath (Join-Path $root $old)){throw "Retired module reinstalled: $old"}
+    }
     foreach($file in @('skin-manager.ps1','skin-manager.xaml','wallpaper-library.ps1','wallpaper-preview.ps1')){
       if(-not(Test-Path -LiteralPath (Join-Path $root "scripts/$file"))){throw "Upgrade missing $file"}
     }

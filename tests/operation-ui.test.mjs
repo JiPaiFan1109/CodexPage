@@ -15,3 +15,16 @@ test('status display failure cannot turn a completed skin action into a failure'
   assert.equal(typeof injector.presentOperationUi,'function');
   assert.equal(await injector.presentOperationUi({closed:false,async evaluate(){throw Error('renderer closed');}},'1:1700000000000:1','success','Done'),false);
 });
+
+test('operation UI passes its time budget through to both CDP commands', async () => {
+  const session = Object.create(injector.CdpSession.prototype);
+  const calls = [];
+  session.send = async (method, params, timeout) => {
+    assert.equal(method, 'Runtime.evaluate');
+    calls.push(timeout);
+    return { result:{value:{visible:calls.length > 1}} };
+  };
+  assert.equal(await injector.presentOperationUi(session, 'fixture', 'success', 'Done', 245), true);
+  await session.evaluate('void 0');
+  assert.deepEqual(calls, [245, 245, 10000]);
+});

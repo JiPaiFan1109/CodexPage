@@ -54,7 +54,7 @@ try {
   try { Install-DynamicSkin -SkipBackgroundTask -SourceRoot $repo -InstallRoot $nestedRoot -SkipShortcuts -NodeRuntimePath $NodeRuntimePath } catch { $nestedRejected = $true }
   if (-not $nestedRejected -or (Test-Path $nestedRoot)) { throw 'Nested source install must be rejected before creating files.' }
   $customRejected = $false
-  try { Install-DynamicSkin -SkipBackgroundTask -SourceRoot $repo -InstallRoot "$temp/custom" -DesktopPath ([Environment]::GetFolderPath('Desktop')) -NodeRuntimePath "$temp/fake.exe" } catch {
+  try { Install-DynamicSkin -SkipBackgroundTask -SourceRoot $repo -InstallRoot "$temp/custom" -DesktopPath $desktop -NodeRuntimePath "$temp/fake.exe" } catch {
     $customRejected = $_.Exception.Message -notlike 'Custom installation roots*'
   }
   if (-not $customRejected -or (Test-Path "$temp/custom/engine")) { throw 'Custom root must validate safely before creating the engine.' }

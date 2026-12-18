@@ -15,3 +15,22 @@ if(-not(Get-DynamicUpgradeBlockReason $root)){throw 'Legacy wrong-root monitor m
 function Get-CimInstance {param($ClassName,$Filter);throw 'Query unavailable'}
 if(-not(Get-DynamicUpgradeBlockReason $root)){throw 'Discovery failure must not permit a partial upgrade'}
 'PASS upgrade preflight protects active runtime without blocking unrelated processes'
+
+$root=Join-Path ([IO.Path]::GetTempPath()) ('version-[test]-'+[guid]::NewGuid().ToString('N'))
+$null=[IO.Directory]::CreateDirectory($root)
+if(Get-DynamicVersionBlockReason $root '4.0.4'){throw 'First install rejected'}
+$file=Join-Path $root 'VERSION'
+foreach($older in @('3.9.99','4.0.3','4.0.4')){
+  [IO.File]::WriteAllText($file,$older)
+  if(Get-DynamicVersionBlockReason $root '4.0.4'){throw 'Upgrade or repair rejected'}
+}
+foreach($bad in @('4.0.10','4.1.0','5.0.0','4.0','a','')){
+  [IO.File]::WriteAllText($file,$bad)
+  if(!(Get-DynamicVersionBlockReason $root '4.0.4')){throw 'Downgrade or invalid version accepted'}
+}
+[IO.File]::WriteAllText($file,'4.0.10')
+& powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $scriptPath -InstallRoot $root -TargetVersion 4.0.4 | Out-Null
+if($LASTEXITCODE -ne 11 -or [IO.File]::ReadAllText($file) -ne '4.0.10'){throw 'Setup did not stop before preparation'}
+$iss=[IO.File]::ReadAllText((Join-Path $repo 'installer/windows.iss'))
+if(!$iss.Contains('-TargetVersion "{#AppVersion}"')){throw 'Setup did not supply its compiled version'}
+exit 0

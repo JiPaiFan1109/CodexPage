@@ -3,9 +3,74 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace DynamicSkin {
+    // One background decode at a time, only for the item still selected after
+    // the user stops browsing. Keep the existing thumbnail until the image is ready.
+    public sealed class GalleryCover {
+        private readonly Image image;
+        private readonly DispatcherTimer debounce;
+        private string requested;
+        private long generation;
+        private bool decoding, closed;
+        public GalleryCover(Window owner, Image target) {
+            image = target;
+            debounce = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher);
+            debounce.Interval = TimeSpan.FromMilliseconds(150);
+            debounce.Tick += delegate { debounce.Stop(); Start(); };
+            owner.Closed += delegate { closed = true; Select(null, null); };
+        }
+        public void Select(string path, ImageSource poster) {
+            generation++;
+            debounce.Stop();
+            image.Source = poster;
+            requested = path;
+            if (!closed && !String.IsNullOrEmpty(path)) debounce.Start();
+        }
+        private void Start() {
+            if (closed || decoding || String.IsNullOrEmpty(requested)) return;
+            string path = requested;
+            long ticket = generation;
+            decoding = true;
+            var dispatcher = image.Dispatcher;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+                ImageSource source = null;
+                try {
+                    using (var stream = new System.IO.FileStream(path, System.IO.FileMode.Open,
+                        System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)) {
+                        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                        var first = decoder.Frames[0];
+                        double w = first.PixelWidth, h = first.PixelHeight;
+                        if (w > 0 && h > 0 && w * h <= 64000000) {
+                            stream.Position = 0;
+                            var bitmap = new BitmapImage();
+                            bitmap.BeginInit();
+                            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                            bitmap.StreamSource = stream;
+                            // Fit into a bounded surface even for a very tall imported photo.
+                            if (w >= h) bitmap.DecodePixelWidth = (int)Math.Min(w, 1600);
+                            else bitmap.DecodePixelHeight = (int)Math.Min(h, 1600);
+                            bitmap.EndInit();
+                            bitmap.Freeze();
+                            source = bitmap;
+                        }
+                    }
+                } catch (Exception) {
+                    // Optional higher-resolution image. The verified card remains usable.
+                }
+                if (dispatcher.HasShutdownStarted) return;
+                dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate {
+                    decoding = false;
+                    if (closed) return;
+                    if (ticket != generation) { if (!debounce.IsEnabled) Start(); return; }
+                    if (source != null) image.Source = source;
+                }));
+            });
+        }
+    }
+
     // One muted player per realized video card; no media survives an unloaded card.
     public sealed class ThumbnailPlayback {
         // Bound decoder use even when a full page of video cards is realized.

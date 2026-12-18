@@ -1,71 +1,65 @@
-# CodexPage 云端分享服务（MineCodex 4.0.0）
+# CodexPage 云端分享服务
 
-让 CodexPage 码（`CP-` 开头的短码）带上作品里的图片和视频，对方粘贴码就能一次导入。服务是一个 Cloudflare Worker 加一个 R2 存储桶，代码在 `src/worker.mjs`，配置在 `wrangler.toml`。方案和用户决定见 `docs/minecodex/cloud-share-plan.md`。
+通过 Cloudflare Worker 和私有 R2 桶分发作品。源代码在 [worker.mjs](src/worker.mjs)，使用 SHARE 存储绑定，配置与迁移要求见下文。仓库中的 20261217.3 经隔离测试，未随 Windows 应用发布到 Cloudflare。线上版本仍待控制台确认。
 
-## 已经完成（不需要账号）
+- 服务端保存上传授权及删除凭据的哈希。客户端随包提供公共上传凭证，能取得安装包的人就能取得它。它无法识别单个用户。维护者凭证独立，不能随包或进入仓库、操作记录和日志。
+- 管理器上传作品及实际用到的媒体，按 2 MiB 分片。导入前逐片验证哈希，完成后核对文件。知道分享码的人可以获取内容。删除会让分享码失效，不能收回已下载文件或阻止他人按已知哈希访问已发布片段。
+- 服务不要求注册。新计量代码保留按日期计算的 IP 摘要和计数。Cloudflare 的请求日志还可能包含请求路径等信息。历史部署记录显示日志默认开启，当前控制台状态未知。不要记录请求体、认证头、完整分享码或删除凭据。
+- 运行 [Worker 和客户端回归](../../tests/minecodex-cloud-share.test.mjs) 与 [管理器测试](../../tests/minecodex-cloud-manager.tests.ps1) 使用本地回环地址和 [内存桶](../../tests/support/cloud-share-server.mjs)。这不验证线上 CPU、存储收费或平台限流。
 
-- 服务端：上传需要钥匙，下载不需要。每个文件分成 2 MiB 的片段，逐片校验 SHA-256。同一个文件只存一份。单个作品最多 100 MB，总量超过 `MAX_TOTAL_BYTES`（默认 9 GiB，低于 R2 免费的 10 GB）后拒绝新上传。作者可以用删除凭据让码失效。
-- 管理器：分享总是上传整个作品（没有“只含设置”）。上传钥匙随软件自带，用户不用填写。导入时自动识别 `CP-` 码，下载图片和视频，逐个核对 SHA-256，通过后才保存。上传和下载都显示进度，窗口不会卡住。
-- 测试：`tests/minecodex-cloud-share.test.mjs` 和 `tests/minecodex-cloud-manager.tests.ps1` 都在本机模拟的云端上运行（`tests/support/cloud-share-server.mjs`，即真实的 Worker 代码加内存存储桶）。
-- 安装包里的 `engine/minecodex/cloud.json` 已写入线上地址 `https://codexpage-share.jipaifanyyds.workers.dev`，管理器的分享窗口会出现云端选项。
-- 管理器启动后台进程时让 Node 走代理：沿用 `HTTP(S)_PROXY` 环境变量，没有时读取 Windows 系统代理。每次请求的超时按数据大小放宽，网络出错重试两次。
-
-## 需要你本人完成（账号相关）
-
-1. 注册 Cloudflare 账号（免费）。
-2. 在控制台开通 R2。Cloudflare 可能要求绑定支付方式，免费额度内不扣费。
-3. 新建存储桶，名字为 `codexpage-share`。再加一条生命周期规则：前缀 `pending/` 的对象 1 天后删除，用来清掉没传完的上传。
-4. 在本目录的终端里运行 `npx wrangler login`，在弹出的浏览器里登录并授权。登录由你本人完成，账号密码不交给 Claude 或 Codex。
-
-## 之后由我来做（每一步部署前都会先问你）
-
-1. 生成上传钥匙：`node tools/cloud/new-upload-key.mjs 20`。钥匙发给要分享作品的同学，哈希放进服务端，钥匙本身不进安装包。
-2. 设置服务端密钥：`npx wrangler secret put UPLOAD_KEYS`，粘贴上一步输出的哈希（用逗号分隔）。
-3. 部署：`npx wrangler deploy`，得到 `https://codexpage-share.<你的子域>.workers.dev`。
-4. 把这个地址写进 `engine/minecodex/cloud.json` 的 `urls`，用真实服务跑一遍上传和导入，再随 4.0.0 发布。
-
-## 2026-11-29 存储加固（代码已改，尚未部署）
-
-审查发现：随包的公共钥匙可以覆盖任何已知哈希的片段（包括云端壁纸），容量计数在 finish 时才累加且方向不对。按用户同意改为：
+## 分片与兼容性
 
 - 用公共钥匙分享时，清单里每个素材要带上各片段的哈希（`parts`），片段存在 `chunks/<片段哈希>`，服务端核对字节哈希等于键名，并且只写一次。别人无法在你的哈希下存进其他内容，也无法覆盖已有片段。
 - `blobs/<文件哈希>/<序号>`（云端壁纸目录和已发布的 3.9.x 客户端在用）只有维护者钥匙（新的加密变量 `MAINTAINER_KEYS`）能写。
-- 容量在片段真正写入时计数，finish 不再累加；公共钥匙每天最多上传 `DAILY_UPLOAD_BYTES`（默认 2 GiB），超出返回 429。
+- 旧版仅在创建时预检全站日额度，写片后才计数，无法保证上限。
 - 片段下载加 `x-content-type-options: nosniff` 和 `content-disposition: attachment`。
 - 旧的分享（没有 `parts`）仍按文件哈希下载，兼容。
 
-部署前要做的（需要你本人登录 Cloudflare）：
-1. 用 `node tools/cloud/new-upload-key.mjs 1` 生成一把维护者钥匙，把它的哈希设为加密变量 `MAINTAINER_KEYS`，钥匙本身只保存在本机。
-2. 按下文“部署记录”的方式压缩 `src/worker.mjs` 并部署。
-3. 以后上传云端壁纸时，`upload-blobs.mjs` 的钥匙文件改用这把维护者钥匙。
-4. 现有 `meta/usage.json` 是旧算法算出来的，部署后可以按 R2 实际用量改正一次。
+切换前须停写并核对历史用量，写入期间不能手动改计数器。见下文的控制台步骤。
 
 ## 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/health` | 检查服务是否在线 |
+| GET | `/v1/health` | 查看可用性及代码标识 build |
 | POST | `/v1/shares` | 需要钥匙。提交作品和文件清单（`{work, assets:[{id, sha256, size, type, parts}]}`，`parts` 是各 2 MiB 片段的哈希，公共钥匙必填；下载新分享的片段用 `GET /v1/chunks/<片段哈希>`），返回短码、删除凭据、片段大小和还需要上传的片段 |
 | PUT | `/v1/shares/<码>/parts/<sha256>/<序号>` | 需要钥匙。上传一个片段，请求头 `x-part-sha256` 为该片段的哈希 |
 | POST | `/v1/shares/<码>/finish` | 需要钥匙。所有片段都到齐后发布这个码 |
 | GET | `/v1/shares/<码>` | 读取作品和文件清单 |
-| GET | `/v1/parts/<sha256>/<序号>` | 下载一个片段 |
+| GET | `/v1/parts/<sha256>/<序号>` | 既有文件哈希格式的片段 |
+| GET | `/v1/chunks/<sha256>` | 下载已发布的内容哈希片段 |
+| GET / PUT | `/v1/catalog` | 读取目录或发布更高序号的签名目录 |
 | DELETE | `/v1/shares/<码>` | 请求头 `x-delete-token` 为删除凭据，让码失效 |
 
-存储桶内容：`pending/<码>.json`（未完成的上传）、`works/<码>.json`（作品、清单和删除凭据的哈希）、`blobs/<sha256>/<序号>`（文件片段）、`meta/usage.json`（已用字节数）。服务端不保存账号、邮箱或使用记录。
+私有桶中，`pending/` 保存待完成的清单、私有分片和限速计数，`recovery/` 保存转正中断时需要检查的对象名，`works/` 保存完成记录或删除标记。`chunks/` 和 `blobs/` 保存只写一次的媒体。新片段以所属作品的完成记录为可见条件。`meta/usage.json` 保存原子计量和清理状态，`catalog/signed.json` 保存签名目录。
 
-## 部署记录（2026-11-16）
+## 已知的历史配置
 
-用户注册账号并在付款页绑定支付方式、开通 R2 后，在 Cloudflare 网页控制台完成部署（这台电脑没有 npm，没用 wrangler）：
+2026-11-16 的控制台记录显示，服务使用私有 R2 桶、SHARE 绑定、UPLOAD_KEYS 加密变量、pending/ 前缀一天后删除的生命周期规则和默认开启的 Workers Logs。该记录不能证明这些设置今天仍有效。2026-11-29 的调整引入了内容哈希分片和独立维护者权限。客户端仍能读取之前按文件哈希保存的分享。
 
-- R2 存储桶 `codexpage-share`（自动位置，西北美；Standard；公开访问关闭），生命周期规则 `clean-unfinished-uploads`：前缀 `pending/`，1 天后删除。
-- Worker `codexpage-share`，地址 `https://codexpage-share.jipaifanyyds.workers.dev`（子域名由 Cloudflare 按账号邮箱生成，可在 Workers 设置里更换）。
-- 绑定：R2 bucket `SHARE` → `codexpage-share`；变量 `MAX_TOTAL_BYTES` = 9663676416；加密变量 `UPLOAD_KEYS` = 20 把钥匙的 SHA-256 哈希。
-- 代码：`src/worker.mjs` 用 esbuild 0.25.12 压成一行（`--minify --format=esm --target=es2022`）后粘贴进在线编辑器并部署。以后改服务端：修改 `src/worker.mjs`，跑 `tests/minecodex-cloud-share.test.mjs`，再用同样方式压缩、粘贴、部署。
-- 用户 2026-11-16 决定软件自带公共钥匙（基本防护即可）：第 1 把钥匙写在 `engine/minecodex/cloud.json` 的 `key` 里，随安装包发布。拆开安装包的人能拿到它，但单个作品 100 MB、总量 9 GiB 的上限不变，不会产生费用。若有人滥用，生成一把新钥匙，把新哈希写进 `UPLOAD_KEYS`、删掉旧哈希，再发更新。其余 19 把钥匙保存在维护者本机 `current/.local-evidence/cloud-keys/upload-keys-20261115.txt`（不进安装包、不进 Git），可留作维护者自用。
-- 请求日志（Workers Logs）保持 Cloudflare 默认开启，未改动。
+## 2026-12-17 服务端修订与核验范围
 
-线上实测（这台电脑走代理，上传约 27–50 KB/s）：
-- 直接调用：2.5 MB 测试作品上传 97 秒、下载 20 秒，文件逐字节一致；错误钥匙返回 401；删除后返回 404。
-- 管理器自己的后台调用加发行配置：识别到云端可用，300 KB 上传 19.6 秒（有进度行），导入 2.5 秒并保存图片，测试码已删除。
-- 测试留下的少量数据：未完成的上传会被生命周期规则在 1 天内清掉；测试图片的片段（几 MB）留在 `blobs/`；另有一个 300 KB 的测试作品“管理器云端实测”（`works/CP-RXS9R79J0T2W8J.json`）已按用户同意在控制台删除，查询返回 404。
+只读请求返回 HTTP 404、错误标识 route，和 4.0.1 的验收记录不符。只能确认本次请求未命中分片路由，无法判定线上具体提交。只有控制台才能核对路由、部署记录、日志和维护者变量。上传云端壁纸之前，由维护者在控制台确认 MAINTAINER_KEYS 已配置。
+
+### 写入和回收
+
+1. 新代码用 R2 [条件写入](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)按 ETag 预扣全站、UTC 日和 IP 额度。创建时收取作品 JSON、清单记录及预留字节，并估算缺片空间。每次实际写片之前重新计量，同一待完成作品的同一片重试仅预扣一次。不带素材也计量。超总量返回 507，超日、IP 和速率限制返回 429，多次竞争仍无法安全写入返回 503。暂时失败不会退还可能已写入的字节。
+2. 全站默认 9 GiB（MAX_TOTAL_BYTES），公共上传每天 2 GiB（DAILY_UPLOAD_BYTES），单个 IP 每天 256 MiB（IP_DAILY_BYTES）及 64 个新码。每分钟每 IP 最多 150 次已鉴权的分享写请求（WRITES_PER_MINUTE）。仅用平台提供的 CF-Connecting-IP，缺失时共用一组。代理用户可能共享额度，多来源仍可能占满全站预算。维护者仍受总量和速率限制。单份媒体合计上限 100 MiB，最多 64 项，请求 JSON 上限 1 MiB。
+3. 创建后 24 小时内可完成。finish 先核对所有片段，封存已扣额度，写入恢复清单后逐片转正，最后以单个作品记录开放读取。完成请求可重试。私有片段由 pending/ 一日生命周期清理，未封存预扣从最后预扣起两天后在后续计量中释放。已封存的预扣由 scheduled 处理，不能单靠生命周期。完成记录和删除标记均保留已用额度。转正中断满两天后，定时任务仅清自己的未发布对象，清理成功再归还总量，不回退当日计数。多次并发触发由 20 分钟租约互斥，清理失败等待下一次可用触发。每次最多核对 200 条，积压分批处理。触发器长期失效或封存堆积会占满 8192 条记录上限。
+4. 旧的无归属标记对象保持兼容读取，无法仅从哈希认定当年是否完成分享。需要停写清点并核对历史引用，禁止直接批量删除。删除标记、跨作品去重、临时双份和延迟清理使计量不能等同于平台账单。元数据、请求次数和其他服务也可能计费。参见 [R2 计费说明](https://developers.cloudflare.com/r2/pricing/)。
+
+### 经维护者批准后的控制台步骤
+
+1. 核对 Worker 路由和当前部署，留存可回退的代码版本与非敏感配置。在独立测试绑定中先验证兼容性、重试、定时清理、日志和计费监控。公开桶访问保持关闭。在 Workers & Pages 中选中目标 Worker，核对 R2 绑定 SHARE，按前述名称检查变量和加密变量。UPLOAD_KEYS 和 MAINTAINER_KEYS 分别存放公共上传和维护者凭据的 SHA-256 十六进制哈希，多个值用英文逗号分隔。R2 桶设置中保留 pending/ 前缀一日删除规则，不能把该规则扩大到 recovery/、works/、chunks/ 或 blobs/。
+2. 在 Worker 的 Settings → Triggers → Cron Triggers 中配置 UTC `*/10 * * * *`，让 scheduled 每 10 分钟执行一次。验证触发成功、清理量和积压，留意超时与失败。见 [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)。若改用配置文件部署，先把触发器同步到配置并复核，避免覆盖控制台配置。
+3. 如使用自有域名且套餐支持，在区域安全规则中按 IP 和路径设置[边缘限速](https://developers.cloudflare.com/waf/rate-limiting-rules/)。把分享写请求、未鉴权请求和公开下载分开，先按正常大作品、并行导入及 13 套主题下载流量校准，避免误封。默认 workers.dev 地址未核实可用该规则。无法配置时不能宣称有边缘防护。核对 Workers Logs 字段、采样和保留期，禁记敏感数据，设置用量及预算告警。
+4. 先停止旧写入，等待在途请求结束，保留可回退副本，盘点历史未计量的清单、分片、残留和旧日计数。核准后在停写期间校准 meta/usage.json，旧 pending 要重新发起。使用新代码后检查 health.build 为 20261217.3，零哈希分片应返回 not-found。验证后再开放写入。回退时同样先停写、核对计量和可见性，禁止混用两版写入逻辑。
+5. 重点核对 [R2 同一对象写入限制](https://developers.cloudflare.com/r2/platform/limits/)和 [Workers 平台限制](https://developers.cloudflare.com/workers/platform/limits/)。同一键每秒一次写入使总账成为吞吐瓶颈，瞬时竞争可失败。每次 finish 最多处理 113 片，本机极限用例在重试、竞争和逐项清理计数下低于 1000 次内部调用。免费计划 HTTP 的 CPU 预算有限，尤其需复测 2 MiB 哈希和大账本解析。若实测超限，先暂停上线，再评估分批转正、按桶分配保守额度或额外资源。未获授权不得增购或部署。
+
+目录发布须传 -Sequence 正整数，每次严格递增。序号和内容一起签名，服务端对 catalog/signed.json 条件写入，旧双文件只读兼容。客户端保留已验签最大序号，拒绝无序号的网络更新。旧缓存只在本机首次接收新版前可用。先准备带序号的签名目录，避免新装客户端暂时只有内置目录。
+
+### 云端壁纸的只读核验与修复准备
+
+维护工具在完成后逐片回读新片和复用片，比对原件并核对整文件 SHA-256。重查时可用 `node tools/cloud/upload-blobs.mjs --verify <HTTPS源站> <已核准的本地原件> [新目录]`。不需要上传凭据。遇到哈希不符或确认为缺失的片段，会以非零状态退出，指定新目录时仅在本机写入坏片对应的正确字节和 `repair.json`。网络错误和权限错误不能作为损坏证据。
+
+修复需要单独授权。先比对原件与已验签目录的整文件哈希，核实分发权，再从 R2 核对目标对象、现有哈希和所有者元数据并备份。只有实际损坏的对象才由管理员按清单逐一恢复，保留元数据，随后刷新相关缓存并再次回读全片。若仅缓存错误，直接处理缓存。日常 Worker API 保留只写一次的约束。

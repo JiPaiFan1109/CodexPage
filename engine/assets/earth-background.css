@@ -60,3 +60,8 @@ html[data-dream-skin="active"][data-dream-shell="light"] :is([data-ds-part="comp
 html[data-dream-skin="active"][data-dream-shell="light"] :is(.group\/home-suggestions button, [data-ds-part="message"]) {
   background-color: rgb(255 255 255 / .34) !important;
 }
+/* Use only the global tint behind light-mode replies. Keep the shared wallpaper overlay and interactive surfaces. */
+html[data-dream-skin="active"][data-dream-shell="light"]
+  [data-ds-part="message"]:is([data-local-conversation-final-assistant], [data-message-author-role="assistant"]) {
+  background-color: transparent !important;
+}

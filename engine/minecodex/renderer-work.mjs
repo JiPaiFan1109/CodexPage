@@ -12,6 +12,19 @@ function embeddedBlob(view, data) {
   return new view.Blob([bytes], { type });
 }
 
+// These options are captured by the shell's observers, styles and controls.
+// Pure layer edits keep that shell, its task input and all decoded media alive.
+function hostKey(work) {
+  const visible = work.layers.filter(l => l.visible);
+  return JSON.stringify([
+    work.theme, visible.find(l => l.type === 'sendButton'),
+    visible.some(l => l.type === 'todo'),
+    visible.some(l => l.type === 'sprite' && l.props.live && l.region !== 'launch'),
+    visible.some(l => l.type === 'particles' && l.props.speed && l.region !== 'launch'),
+    visible.some(l => l.react.error !== 'none'),
+  ]);
+}
+
 // The renderer owns only the resources it decodes from the portable work.
 export async function openRendererWork(input, root, contract, options = {}) {
   const result = validateWork(input);
@@ -95,19 +108,34 @@ export async function openRendererWork(input, root, contract, options = {}) {
       release();
       return null;
     }
-    // One task list per applied work, shared by every scene session the host starts.
-    const hasTodo = work.layers.some(layer => layer.type === 'todo' && layer.visible);
-    const todoStore = hasTodo && typeof options.saveTodo === 'function' ?
-      createTodoStore({ state: options.todo, save: options.saveTodo, load: options.loadTodo }) : undefined;
-    const quality = createAnimationQuality(view, work, options.quality);
-    const host = connectRendererHost(work, root, contract, {
-      ...options,
-      quality,
-      todoStore,
-      releaseOpening,
-      resolveBitmap: id => bitmaps.get(id) ?? options.resolveBitmap?.(id),
-      resolveVideo: id => videos.get(id) ?? options.resolveVideo?.(id),
-    });
+    let todoStore;
+    let signature = hostKey(work);
+    let quality = createAnimationQuality(view, work, options.quality);
+    function attach(next, target, opening, animation) {
+      if (next.layers.some(l => l.type === 'todo' && l.visible) && typeof options.saveTodo === 'function') {
+        todoStore ??= createTodoStore({ state: options.todo, save: options.saveTodo, load: options.loadTodo });
+      }
+      return connectRendererHost(next, target, contract, {
+        ...options, quality: animation, todoStore, releaseOpening, playOpening: opening,
+        resolveBitmap: id => bitmaps.get(id) ?? options.resolveBitmap?.(id),
+        resolveVideo: id => videos.get(id) ?? options.resolveVideo?.(id),
+      });
+    }
+    let host = attach(work, root, options.playOpening, quality);
+    function update(input) {
+      const { ok, work: next } = validateWork(input);
+      if (!ok || signal?.aborted || (options.canMount && !options.canMount())) return false;
+      const key = hostKey(next);
+      if (signature === key) return host.updateLayers(next);
+      // A different host control needs new listeners, not another media transfer.
+      const animation = createAnimationQuality(view, next, quality.status());
+      const replacement = attach(next, root.ownerDocument.createElement('div'), false, animation);
+      host.dispose();
+      host = replacement;
+      quality = animation;
+      signature = key;
+      return true;
+    }
     function dispose() {
       signal?.removeEventListener('abort', dispose);
       try { host.dispose(); }
@@ -118,7 +146,7 @@ export async function openRendererWork(input, root, contract, options = {}) {
       dispose();
       signal.throwIfAborted();
     }
-    return Object.freeze({ refresh: host.refresh, dispose, quality });
+    return Object.freeze({ refresh: () => host.refresh(), update, dispose, get quality() { return quality; } });
   } catch (error) {
     release();
     throw error;

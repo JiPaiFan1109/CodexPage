@@ -167,12 +167,16 @@ function Stop-DreamSkinRecordedVideo {
   # A protected non-Node process may have recycled the saved helper PID.
   # Do not inspect privileged properties or stop it; retain readiness evidence.
   if ($handle.ProcessName -and $handle.ProcessName -ine 'node') { return $false }
-  $startedAt = $handle.StartTime.ToUniversalTime().ToString('o')
+  try { $startedAt = $handle.StartTime.ToUniversalTime().ToString('o') } catch {
+    if ($handle.HasExited) { return $true }
+    throw
+  }
   if ($State.videoStartedAt -and $startedAt -cne "$($State.videoStartedAt)") {
     if ($State.videoReadyPath) { Remove-Item -LiteralPath "$($State.videoReadyPath)" -Force -ErrorAction SilentlyContinue }
     return $false
   }
   $process = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction SilentlyContinue
+  if ($handle.HasExited) { return $true }
   $identityMatches = $false
   if ($process) {
     $processPath = Get-DreamSkinProcessExecutablePath -ProcessInfo $process
@@ -198,11 +202,16 @@ function Stop-DreamSkinRecordedVideo {
       $startedAt -ceq "$($State.videoStartedAt)"
     )
   }
+  if ($handle.HasExited) { return $true }
   if (-not $identityMatches) {
     throw "The recorded video PID $processId does not match the saved Dream Skin process."
   }
-  Stop-Process -InputObject $handle -Force -ErrorAction Stop
-  [void]$handle.WaitForExit(15000)
+  try {
+    Stop-Process -InputObject $handle -Force -ErrorAction Stop
+    [void]$handle.WaitForExit(15000)
+  } catch {
+    if (-not $handle.HasExited) { throw }
+  }
   if (-not $handle.HasExited) { throw "The recorded video process did not stop: PID $processId" }
   if ($State.videoReadyPath) { Remove-Item -LiteralPath "$($State.videoReadyPath)" -Force -ErrorAction SilentlyContinue }
   return $true

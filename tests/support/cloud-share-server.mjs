@@ -5,18 +5,23 @@ import { createHash } from 'node:crypto';
 
 export function createMemoryBucket() {
   const objects = new Map();
-  const view = value => {
+  const metadata = new Map();
+  const view = (value, key) => {
     const bytes = Buffer.from(value);
-    return { size: bytes.length, body: bytes, text: async () => bytes.toString('utf8'), arrayBuffer: async () => bytes };
+    return { etag: createHash('sha256').update(bytes).digest('hex'), customMetadata: metadata.get(key), size: bytes.length, body: bytes, text: async () => bytes.toString('utf8'), arrayBuffer: async () => bytes };
   };
   return {
     objects,
-    async get(key) { return objects.has(key) ? view(objects.get(key)) : null; },
-    async head(key) { return objects.has(key) ? { size: objects.get(key).length } : null; },
-    async put(key, value) {
+    async get(key) { return objects.has(key) ? view(objects.get(key), key) : null; },
+    async head(key) { return objects.has(key) ? view(objects.get(key), key) : null; },
+    async put(key, value, { onlyIf, customMetadata } = {}) {
+      if (onlyIf?.get?.('if-none-match') === '*' && objects.has(key)) return null;
+      if (onlyIf?.etagMatches && (!objects.has(key) || view(objects.get(key)).etag !== onlyIf.etagMatches)) return null;
+      metadata.set(key, customMetadata);
       objects.set(key, typeof value === 'string' ? Buffer.from(value, 'utf8') : Buffer.from(new Uint8Array(value)));
+      return view(objects.get(key), key);
     },
-    async delete(key) { objects.delete(key); },
+    async delete(key) { for (const id of [key].flat()) { objects.delete(id); metadata.delete(id); } },
   };
 }
 

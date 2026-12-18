@@ -1,3 +1,24 @@
 *.minecodex binary
 *.webp binary
 *.mp4 binary
+
+# Historical artwork is not included in source archives. Official Windows
+# packages use the separate reviewed list in scripts/release-themes.mjs.
+/engine/minecodex/themes/bit.minecodex export-ignore
+/engine/minecodex/themes/gallery-*.minecodex export-ignore
+/engine/minecodex/previews/bit.jpg export-ignore
+/engine/minecodex/previews/gallery-*.jpg export-ignore
+/prototypes/minecodex-host/theme-art export-ignore
+/appearance/chatgpt-app-light.ico export-ignore
+/appearance/wallpaper-engine.png export-ignore
+/appearance/apply-wallpaper.png export-ignore
+/docs/images/minecodex-*.jpg export-ignore
+/docs/images/codexpage-library.jpg export-ignore
+/docs/images/skin-manager*.png export-ignore
+/docs/images/sea-letter*.jpg export-ignore
+/docs/images/focus-preview*.png export-ignore
+/docs/images/wallpaper-library.png export-ignore
+/docs/images/earth-preview.png export-ignore
+/docs/images/gallery-pagination-*.png export-ignore
+/docs/media/*.mp4 export-ignore
+/docs/media/earth-demo.webp export-ignore

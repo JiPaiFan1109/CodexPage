@@ -34,6 +34,37 @@ try {
   if($status.Enabled -or $script:starts -ne 1){throw 'Explicit restore was undone'}
   $errorLog=Join-Path $root 'logs/multi-instance/monitor-error.log'
   if(Test-Path $errorLog){throw (Get-Content $errorLog -Raw)}
+  # A new opt-in can arrive between status publication and the monitor wait.
+  # The old implementation still scanned the process table with no session,
+  # then sampled a second baseline that lost programs started meanwhile.
+  $script:probes=0
+  $script:waits=0
+  $script:observedIds=@()
+  function Get-DreamSkinCodexProcessIds { $script:probes++;return @(222,333) }
+  function Wait-DreamSkinCodexLaunch {
+    param([int[]]$KnownProcessIds,[int]$TimeoutMilliseconds)
+    $script:waits++
+    $script:observedIds=@($KnownProcessIds)
+  }
+  foreach($file in 'state.json','recovery-intent.json'){
+    $script:waits=0
+    $script:observedIds=@()
+    function Write-DreamSkinInstanceStatus {
+      param($Status,$Workers,$StateRoot)
+      if(!$Status.Enabled){
+        Write-DreamSkinState (Join-Path $StateRoot $file) ([pscustomobject]@{schemaVersion=1;port=9345;injectorPid=123;browserId='old-browser'})
+      }
+    }
+    Invoke-DreamSkinInstanceMonitor $root -MaxCycles 2 -PollMilliseconds 1
+    if($script:waits -ne 1 -or $script:probes -ne 0 -or ($script:observedIds -join ',') -cne '222'){
+      throw 'Restored monitor used process scans or an unverified baseline'
+    }
+    [IO.File]::Delete((Join-Path $root $file))
+  }
+  if(Test-Path -LiteralPath $errorLog){throw 'Unexpected monitor failure'}
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  [CodexPage.LaunchGuardProbe]::WaitForSession($root,320)
+  if($watch.ElapsedMilliseconds -lt 300){throw 'Missing state spun without waiting'}
   'PASS: lost session recovers once with fresh identity; ordinary launch is reported; restore stays disabled'
 } finally {
   $resolved=[IO.Path]::GetFullPath($root)

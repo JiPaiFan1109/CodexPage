@@ -1,7 +1,7 @@
 ﻿# Local wallpaper storage. Call Initialize-DynamicMedia before using this module.
 if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'wallpaper-preview.ps1')) { . (Join-Path $PSScriptRoot 'wallpaper-preview.ps1') }
 
-. (Join-Path $PSScriptRoot 'wallpaper-engine.ps1')
+. (Join-Path $PSScriptRoot 'user-messages.ps1')
 
 function Initialize-DynamicDefaultWallpapers {
   param([string]$StateRoot,[string]$InstallRoot)
@@ -100,7 +100,7 @@ function Get-DynamicWallpaperPaths {
 }
 
 function Invoke-DynamicWallpaperLock {
-  param([string]$StateRoot,[scriptblock]$Action)
+  param([string]$StateRoot,[scriptblock]$Action,[ValidateRange(0,60000)][int]$TimeoutMilliseconds=10000)
   $canonical = [IO.Path]::GetFullPath($StateRoot).TrimEnd('\').ToLowerInvariant()
   $hasher = [Security.Cryptography.SHA256]::Create()
   try { $digest = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)))).Replace('-','') } finally { $hasher.Dispose() }
@@ -108,8 +108,8 @@ function Invoke-DynamicWallpaperLock {
   $mutex = [Threading.Mutex]::new($false,"Local\CodexDynamicSkin.$sid.Wallpapers.$digest")
   $held=$false
   try {
-    try { $held=$mutex.WaitOne(10000) } catch [Threading.AbandonedMutexException] { $held=$true }
-    if(-not $held){ throw '另一个壁纸管理操作正在进行，请稍后重试。' }
+    try { $held=$mutex.WaitOne($TimeoutMilliseconds) } catch [Threading.AbandonedMutexException] { $held=$true }
+    if(-not $held){ throw [TimeoutException]::new('另一个壁纸管理操作正在进行，请稍后重试。') }
     & $Action
   } finally { if($held){$mutex.ReleaseMutex()}; $mutex.Dispose() }
 }
@@ -264,8 +264,8 @@ function Set-DynamicWallpaperTransparency {
 }
 
 function Set-DynamicWallpaperPreviewLevel {
-  param([string]$StateRoot,[string]$Id,[ValidateRange(0,100)][int]$Level)
-  Invoke-DynamicWallpaperLock $StateRoot {
+  param([string]$StateRoot,[string]$Id,[ValidateRange(0,100)][int]$Level,[int]$LockTimeoutMilliseconds=10000)
+  Invoke-DynamicWallpaperLock $StateRoot -TimeoutMilliseconds $LockTimeoutMilliseconds -Action {
     $item=Get-DynamicWallpaperItem $StateRoot $Id
     if(-not $item.IsAvailable -or $item.Kind -ne 'Image'){throw '仅可调整可用的图片壁纸。'}
     $path=Join-Path (Get-DynamicWallpaperDirectory $StateRoot $Id) 'item.json'
@@ -464,12 +464,21 @@ function Restore-DynamicWallpaperAppearance {
   Invoke-DynamicWallpaperLock $StateRoot {
     $hasSession=(Test-Path -LiteralPath (Join-Path $StateRoot 'state.json')) -or (Test-Path -LiteralPath (Join-Path $StateRoot 'recovery-intent.json'))
     $hasTheme=(Test-Path -LiteralPath (Join-Path $StateRoot 'active-theme')) -or (Test-Path -LiteralPath (Join-Path $StateRoot 'video-theme.json'))
-    if(-not $hasSession -and ((Test-DreamSkinPaused -StateRoot $StateRoot) -or -not $hasTheme)){return $true}
+    if(-not $hasSession){
+      if(Test-DreamSkinPaused -StateRoot $StateRoot){return $true}
+      if(-not $hasTheme){
+        # The user explicitly chose the original appearance even on an empty
+        # installation. Remember it for the next shortcut and library open.
+        Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot | Out-Null
+        return $true
+      }
+    }
     $restored = & $Restore
     if ($restored -eq $false) { return $false }
-    # The restore engine closes the injected session and removes its paused file.
-    # Its caller confirms the result token; persist the manager's inactive state afterward.
-    Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null
+    # Older engines and alternate restore callbacks may leave this to the manager.
+    if(-not (Test-DreamSkinPaused -StateRoot $StateRoot)){
+      Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null
+    }
     $video=Read-DynamicCurrentVideo $StateRoot
     if($video){
       $paths=Get-DynamicWallpaperPaths $StateRoot

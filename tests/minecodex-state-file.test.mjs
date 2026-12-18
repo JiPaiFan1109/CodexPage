@@ -92,3 +92,27 @@ test('same-process concurrent share updates retain the newest 200 distinct entri
   assert.deepEqual((await fs.readdir(dir)).sort(), ['cloud-shares.json', 'todo.json']);
   assert.equal((await fs.stat(todoPath(root))).isFile(), true);
 });
+
+test('failed flush never replaces the old state and the next operation recovers', async t => {
+  const { dir, file, read, add } = await fixture(t);
+  const open = fs.open;
+  let synced = 0;
+  const patch = t.mock.method(fs, 'open', async (path, flags, ...args) => {
+    const handle = await open(path, flags, ...args);
+    if (flags === 'wx' && path.startsWith(file+'.')) {
+      handle.sync = async () => {
+        synced++;
+        assert.ok((await handle.stat()).size > 0);
+        throw busy('EIO');
+      };
+    }
+    return handle;
+  });
+  await assert.rejects(add(1), {code:'EIO'});
+  assert.equal(synced, 1);
+  assert.deepEqual((await read()).map(x => x.code), ['sample-0']);
+  assert.deepEqual(await fs.readdir(dir), ['cloud-shares.json']);
+  patch.mock.restore();
+  await add(2);
+  assert.deepEqual((await read()).map(x => x.code), ['sample-0', 'sample-2']);
+});

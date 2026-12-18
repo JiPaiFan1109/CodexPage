@@ -3,7 +3,7 @@
   $Window.Add_Closing({
     param($sender,$eventArgs)
     $ui=$script:SkinManager
-    if($ui.Busy -and -not $ui.UpdateClosing -and $ui.PendingOperation -notin @('LibraryLoad','Refresh','ConnectionProbe','EngineLocate')){$eventArgs.Cancel=$true
+    if($ui.Busy -and -not $ui.UpdateClosing -and $ui.PendingOperation -notin @('LibraryLoad','Refresh','ConnectionProbe')){$eventArgs.Cancel=$true
     $ui.Controls.StatusText.Text='正在保存或应用更改，请完成后再关闭。你可以先最小化窗口。'
     return}
     if(-not (Test-DynamicManagerDraftSaved)){
@@ -25,7 +25,8 @@ function Stop-DynamicManagerWorkers {
     $ui.UpdateCancellation.Cancel=$true
     if($ui.UpdateCancellation.Request){try{$ui.UpdateCancellation.Request.Abort()}catch{}}
   }
-  foreach($names in @(@('UpdateWorker','UpdateRunspace','UpdateAsync'),@('Worker','Runspace','Async'))){
+  if($ui.ProbeTimer){$ui.ProbeTimer.Stop()}
+  foreach($names in @(@('ProbeWorker','ProbeRunspace','ProbeAsync'),@('UpdateWorker','UpdateRunspace','UpdateAsync'),@('Worker','Runspace','Async'))){
     $worker=$ui[$names[0]]
     $space=$ui[$names[1]]
     $async=$ui[$names[2]]
@@ -46,32 +47,37 @@ function Stop-DynamicManagerWorkers {
 function Start-DynamicManagerWork {
   param([string]$Operation,[string]$Argument,[string]$Name)
   $ui=$script:SkinManager
+  $probe=$Operation -eq 'ConnectionProbe'
+  if($probe -and $ui.ProbeWorker){return}
   if($ui.Busy){
+    if($Operation -eq 'LibrarySync'){$ui.SyncPending=$true;$ui.CloudSyncId=$Argument}
     # A confirmed user action must not vanish silently while a background check or sync is running.
-    if($Operation -in @('Apply','Delete','Rename','Restore','Import','EngineImport')){
+    if($Operation -in @('Apply','ApplyWork','ClearWork','Pause','Resume','Delete','Rename','Restore','Import')){
       Show-DynamicManagerToast '正在处理上一项操作，请稍后再试一次。' Info
     }
     return
   }
   if($Operation -ne 'ConnectionProbe' -and -not (Test-DynamicManagerDraftSaved)){return}
   if($Operation -ne 'ConnectionProbe'){Stop-DynamicManagerPreview}
+  if(-not $probe){
+  $ui.WorkGeneration=[int]$ui.WorkGeneration+1
   $ui.Busy=$true
   $ui.Controls.WorkProgress.Visibility='Visible'
   $ui.Controls.StatusText.Text='正在'+(Get-DynamicOperationLabel $Operation)+'…'
-  if($Operation -eq 'ConnectionProbe'){$ui.Controls.StatusText.Text='正在检查壁纸是否显示…'}
   $ui.Controls.StatusText.Visibility='Visible'
   $ui.PendingOperation=$Operation
   if($Operation -eq 'LibraryLoad'){
     $count=$ui.Window.FindName('GalleryCount')
     if($count){$count.Text='加载中'}
+    if($ui.Controls.EmptyActionButton){$ui.Controls.EmptyActionButton.Visibility='Collapsed'}
     $ui.Controls.EmptyState.Visibility='Visible'
     $ui.Controls.EmptyTitle.Text='正在读取壁纸库…'
     $hint=$ui.Window.FindName('EmptyHint')
     if($hint){$hint.Text='读取完成后会显示已保存的壁纸'}
   }
   if($Operation -in @('Refresh','Open')){Set-DynamicConnectionChecking $true}
-  if($Operation -in @('EngineLocate','EngineImport','EngineRefresh','EngineConvert')){Set-DynamicEngineSearchState -Searching $true}
   Update-DynamicManagerButtons
+  }
   $queue=New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
   $worker=[PowerShell]::Create()
   $runspace=[RunspaceFactory]::CreateRunspace()
@@ -80,7 +86,7 @@ function Start-DynamicManagerWork {
   $runspace.Open()
   $worker.Runspace=$runspace
   $body={
-    param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection,$KnownEngineRoots)
+    param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection)
     $ErrorActionPreference='Stop'
     . (Join-Path $ModuleRoot 'media.ps1')
     Initialize-DynamicMedia -InstallRoot $InstallRoot
@@ -92,16 +98,13 @@ function Start-DynamicManagerWork {
     if($Operation -eq 'ConnectionProbe'){
       return [pscustomobject]@{Connection=(Get-DynamicCodexConnection -StateRoot $StateRoot)}
     }
-    if($PrepareOnly -and $Operation -in @('Apply','Open','Restore')){throw '预览模式不能更改真实 Codex。'}
+    if($PrepareOnly -and $Operation -in @('Apply','ApplyWork','ClearWork','Pause','Resume','Open','Restore')){throw '预览模式不能更改真实 Codex。'}
     # Detection is read-only, including in preview mode. Apply/open/restore remain blocked there.
     $connection=$PreviousConnection
-    if($Operation -ne 'LibraryLoad' -and (-not $connection -or $Operation -in @('Refresh','Apply','Restore'))){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
-    if($Operation -eq 'Apply' -and -not $connection.Available){throw $connection.Message}
+    if($Operation -notin @('LibraryLoad','Restore') -and (-not $connection -or $Operation -in @('Refresh','Apply','ApplyWork','Resume'))){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
+    if($Operation -in @('Apply','ApplyWork','Resume') -and -not $connection.Available){throw $connection.Message}
     $selected=$null
     $message='壁纸库已加载。'
-    $engineReport=$null
-    $engineRoots=$null
-    $conversionPrompt=$null
     $cancelled=$false
     $connectionError=$null
     try { switch($Operation){
@@ -110,44 +113,42 @@ function Start-DynamicManagerWork {
         if([IO.Path]::GetExtension($Argument).ToLowerInvariant() -in @('.png','.jpg','.jpeg','.webp','.bmp','.tif','.tiff','.avif')){$kind='Image'}
         $result=Import-DynamicWallpaper $Argument $kind $StateRoot $report
         $selected=$result.Item.Id
-        $message='已导入壁纸。选中后点击“应用壁纸”即可使用。'
+        $message='已导入壁纸。选中后点击“应用到 Codex”即可使用。'
         if($result.AlreadyExists){$message='这张壁纸已在库中，已为你选中。'}
-      }
-      'EngineLocate' {$engineRoots=@(Get-DynamicWallpaperEngineRoots)
-      $message='壁纸文件夹查找完成。'}
-      {$_ -in @('EngineImport','EngineRefresh','EngineConvert')} {
-        $roots=@($KnownEngineRoots)
-        if($Argument -and $Operation -ne 'EngineConvert'){$roots=@($Argument)}
-        if($roots.Count){$roots=@($roots|Where-Object {Test-Path -LiteralPath $_ -PathType Container})
-        if(-not $roots.Count){throw '已定位的目录不可用，请重新选择壁纸目录。'}}
-        if($Operation -eq 'EngineConvert'){
-          $projects=ConvertFrom-Json -InputObject $Argument
-          $batch=Import-DynamicWallpaperEngine -Roots $roots -StateRoot $StateRoot -Report $report -ProjectDirectories $projects
-        }else{
-          $batch=Import-DynamicWallpaperEngine -Roots $roots -StateRoot $StateRoot -Report $report -DeferConversion
-          if($batch.PendingProjects.Count){
-            $download=$batch.NeedsConverter -and -not (Get-DynamicMediaTool ffmpeg -Optional)
-            $conversionPrompt=[pscustomobject]@{Projects=@($batch.PendingProjects)
-            NeedsDownload=$download
-            Imported=$batch.Imported
-            Existing=$batch.Existing}
-          }
-        }
-        $selected=$batch.SelectedId
-        if($Operation -eq 'EngineRefresh'){$selected=$null}
-        $engineRoots=@($batch.Roots)
-        $message=('本次导入完成：新增 {0} 张，已有 {1} 张，暂不支持 {2} 张，未能导入 {3} 张。' -f $batch.Imported,$batch.Existing,$batch.Skipped,$batch.Failed)
-        if($batch.Converted){$batch.Details=@(('已自动转换 '+$batch.Converted+' 项，原文件保留。'))+$batch.Details}
-        if($batch.Previews){$message+=(' 其中仅为预览素材的有 '+$batch.Previews+' 项。')}
-        if(-not $batch.Roots.Count){$message='未找到本机的 Wallpaper Engine 壁纸。请点击“选择壁纸目录”，选择已下载壁纸所在的文件夹。'}
-        if($Operation -in @('EngineImport','EngineConvert')){$engineReport=$message+"`n"+($batch.Details -join "`n")}
       }
       'Swap' {Switch-DynamicWallpaperOrder $StateRoot $Argument $Name
       $selected=$Argument
       $message='壁纸位置已交换。'}
-      'Apply' {Use-DynamicWallpaper $StateRoot $Argument {Invoke-DynamicEngine -StateRoot $StateRoot}|Out-Null
-      $selected=$Argument
-      $message='壁纸已应用。'}
+      'Apply' {
+        Use-DynamicWallpaper $StateRoot $Argument {
+          Invoke-DynamicSelectionChange $StateRoot '' {Invoke-DynamicEngine -StateRoot $StateRoot}
+        }|Out-Null
+        $selected=$Argument
+        $message='壁纸已应用。'
+      }
+      'ApplyWork' {
+        Invoke-DynamicWorkActivation $StateRoot $Argument {
+          if(!$connection.Connected -or (Test-DreamSkinPaused -StateRoot $StateRoot)){
+            Invoke-DynamicEngine -StateRoot $StateRoot
+          }
+        }|Out-Null
+        $selected='work:'+$Argument
+        $message='已选择作品，Codex 将在几秒内刷新。'
+      }
+      'ClearWork' {
+        Invoke-DynamicWallpaperLock $StateRoot {Clear-MineCodexActiveWork $StateRoot}
+        $message='已取消应用作品，原壁纸保持不变。'
+      }
+      'Pause' {
+        $lock=Enter-DreamSkinOperationLock
+        try{Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null}
+        finally{Exit-DreamSkinOperationLock $lock}
+        $message='已暂停壁纸。'
+      }
+      'Resume' {
+        Invoke-DynamicEngine -StateRoot $StateRoot|Out-Null
+        $message='已继续显示壁纸。'
+      }
       'Rename' {Rename-DynamicWallpaper $StateRoot $Argument $Name|Out-Null
       $selected=$Argument
       $message='名称已保存。'}
@@ -159,7 +160,7 @@ function Start-DynamicManagerWork {
       $message='当前壁纸已保存到壁纸库。'}
       'DismissPrompt' {Set-DynamicCurrentImportPromptDismissed $StateRoot}
       'Open' {
-        $attempt=Connect-DynamicCodex -StateRoot $StateRoot
+        $attempt=Connect-DynamicCodex -StateRoot $StateRoot -Automatic:($Argument -ceq 'Startup')
         $connection=$attempt.Connection
         $cancelled=$attempt.Cancelled
         $connectionError=$attempt.Error
@@ -167,8 +168,10 @@ function Start-DynamicManagerWork {
         if($cancelled){$message='已取消连接。'}
       }
       'Restore' {
-        $restored=Restore-DynamicWallpaperAppearance $StateRoot {Invoke-DynamicEngine -StateRoot $StateRoot -Restore}
+        $restoreStatus=@{}
+        $restored=Restore-DynamicWallpaperAppearance $StateRoot {Invoke-DynamicEngine -StateRoot $StateRoot -Restore -RestoreStatus $restoreStatus}
         $message='已恢复原始外观，壁纸库已保留。'
+        if($restoreStatus.ReopenFailed){$message='原始外观已恢复，壁纸库已保留。若 Codex 没有自动重新打开，请手动打开。'}
         if($restored -eq $false){$message='已取消恢复。'
         $cancelled=$true}
       }
@@ -184,7 +187,7 @@ function Start-DynamicManagerWork {
     }
     $items=@(Get-DynamicWallpaperItems $StateRoot)
     $status=Get-DynamicWallpaperStatus $StateRoot -Items $items
-    if($Operation -in @('Apply','Restore')){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
+    if($Operation -in @('Apply','ApplyWork','Restore','Resume')){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
     if($status.Error){$message=Get-DynamicUserErrorMessage ('读取当前背景失败：'+$status.Error) LibraryLoad}
     if($PrepareOnly){$message='预览模式 · '+$message}
     $cloudEntries=$null
@@ -197,14 +200,24 @@ function Start-DynamicManagerWork {
     Connection=$connection
     SelectedId=$selected
     Message=$message
-    EngineReport=$engineReport
-    EngineRoots=$engineRoots
-    ConversionPrompt=$conversionPrompt
     Cancelled=$cancelled
     ConnectionError=$connectionError
     CloudEntries=$cloudEntries}
   }
-  $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection).AddArgument(@($ui.EngineRoots))
+  $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection)
+  if($probe){
+    $ui.ProbeGeneration=$ui.WorkGeneration
+    $ui.ProbeWorker=$worker
+    $ui.ProbeRunspace=$runspace
+    if(-not $ui.ProbeTimer){
+      $ui.ProbeTimer=New-Object Windows.Threading.DispatcherTimer
+      $ui.ProbeTimer.Interval=[timespan]::FromMilliseconds(150)
+      $ui.ProbeTimer.Add_Tick({Complete-DynamicConnectionProbe})
+    }
+    try{$ui.ProbeAsync=$worker.BeginInvoke();$ui.ProbeTimer.Start()}
+    catch{$worker.Dispose();$runspace.Dispose();$ui.ProbeWorker=$ui.ProbeRunspace=$null;throw}
+    return
+  }
   $ui.Worker=$worker
   $ui.Runspace=$runspace
   $ui.Queue=$queue
@@ -218,8 +231,6 @@ function Complete-DynamicManagerWork {
   while($ui.Queue.TryDequeue([ref]$message)){$ui.Controls.StatusText.Text=$message}
   if(-not $ui.Async.IsCompleted){return}
   $ui.Timer.Stop()
-  $importReport=$null
-  $conversionPrompt=$null
   $connectionFailure=$null
   $workFailure=$null
   $startupNext=$null
@@ -229,38 +240,27 @@ function Complete-DynamicManagerWork {
     if($ui.Worker.HadErrors){throw $ui.Worker.Streams.Error[0].Exception}
     $result=$results|Select-Object -Last 1
     if(-not $result){throw '后台操作未返回结果。'}
-    if($ui.PendingOperation -eq 'ConnectionProbe'){
-      $ui.Connection=$result.Connection
-      $ui.Controls.StatusText.Text=$ui.Connection.Message
-      Update-DynamicManagerConnectionBadge
-      if($ui.Connection.Reason -notin @('waiting-visible','rendering-unverified')){
-        if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $ui.Controls.ConfirmAcceptButton.Content -eq '重新检查'){Complete-DynamicManagerConfirmation $false}
-        if($ui.Connection.Connected){Show-DynamicManagerToast '已确认壁纸显示' Success}
-      }
-      return
-    }
-    if($ui.PendingOperation -in @('EngineLocate','EngineImport','EngineRefresh','EngineConvert')){$ui.EngineLocated=$true
-    Set-DynamicEngineSearchState -Roots @($result.EngineRoots)}
-    $conversionPrompt=$result.ConversionPrompt
     $ui.Items=@($result.Items)
     $ui.Status=$result.Status
     $ui.Controls.StatusText.Text=$result.Message
     if($null -ne $result.CloudEntries){$ui.CloudEntries=@($result.CloudEntries)}
-    if($null -ne $result.EngineReport){$importReport=$result.EngineReport
-    $ui.Controls.StatusText.Text=''
-    $ui.Controls.StatusText.Visibility='Collapsed'}
-     $ui.Connection=$result.Connection
+    $ui.Connection=$result.Connection
     Update-DynamicManagerConnectionBadge
-    if($ui.PendingOperation -in @('Import','SaveCurrent')){$ui.Source='Local'}
-    if($ui.PendingOperation -in @('EngineImport','EngineRefresh','EngineConvert')){$ui.Source='WallpaperEngine'}
+    if($ui.PendingOperation -in @('Import','SaveCurrent')){Reset-DynamicStudioLocation Themes}
+    if($ui.Workspace){
+      if($ui.PendingOperation -eq 'LibraryLoad'){Import-DynamicWorkCatalog -SkipView}
+      else{$ui.ActiveWork=Get-MineCodexActiveWorkId $ui.StateRoot}
+    }
+    if($ui.Controls.EmptyActionButton){$ui.Controls.EmptyActionButton.Visibility='Visible'}
     Update-DynamicManagerList $result.SelectedId
-    if($ui.PendingOperation -eq 'EngineRefresh'){Show-DynamicManagerToast $result.Message Info}
     if($result.Cancelled){Show-DynamicManagerToast $result.Message Info}
     elseif($ui.PendingOperation -eq 'Open'){
       if($result.ConnectionError){$connectionFailure=$result.ConnectionError}
       elseif($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){$showWaiting=$true}
       elseif($ui.Connection.Connected){Show-DynamicManagerToast ('连接成功 · Codex '+$ui.Connection.Version) Success}
     }
+    elseif($ui.PendingOperation -eq 'Restore' -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Info}
+    elseif($ui.PendingOperation -in @('ApplyWork','ClearWork','Pause','Resume','Import','Delete','Rename') -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Success}
     elseif($ui.PendingOperation -eq 'Apply' -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸已应用' Success}
     if($ui.PendingOperation -eq 'Refresh' -and $ui.HasCheckedConnection){
       if($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){Show-DynamicManagerToast $ui.Connection.Message Info}
@@ -269,7 +269,9 @@ function Complete-DynamicManagerWork {
     if($ui.PendingOperation -eq 'Refresh'){$ui.HasCheckedConnection=$true}
     if($ui.PendingOperation -eq 'LibraryLoad' -and $ui.StartupConnectionPending){
       $ui.StartupConnectionPending=$false
-      $startupNext=if($ui.PrepareOnly){'Refresh'}else{'Open'}
+      # A deliberate pause/restore survives reopening the library. Only an
+      # explicit connection, apply or resume may start a new session there.
+      $startupNext=if($ui.PrepareOnly -or $ui.Status.Paused -or $ui.Status.Error){'Refresh'}else{'Open'}
     }
   }catch{
     if($ui.PendingOperation -eq 'LibraryLoad'){
@@ -281,7 +283,6 @@ function Complete-DynamicManagerWork {
       $hint=$ui.Window.FindName('EmptyHint')
       if($hint){$hint.Text='请关闭并重新打开 CodexPage 后再试'}
     }
-    if($ui.PendingOperation -in @('EngineLocate','EngineImport','EngineRefresh','EngineConvert')){Set-DynamicEngineSearchState}
     $workFailure=$_.Exception
   }finally{
     $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
@@ -293,10 +294,9 @@ function Complete-DynamicManagerWork {
     $ui.Async=$null
     $ui.Busy=$false
     $ui.Controls.WorkProgress.Visibility='Collapsed'
+    if($ui.Controls.StudioNavigation){$ui.Controls.StatusText.Visibility='Collapsed'}
     Update-DynamicManagerButtons
   }
-  if($conversionPrompt){Show-DynamicSteamConversionConfirmation $conversionPrompt $importReport}
-  elseif($null -ne $importReport){Show-DynamicImportResult $importReport}
   if($connectionFailure){Show-DynamicManagerFailure $connectionFailure Open}
   elseif($workFailure){Show-DynamicManagerFailure $workFailure $ui.PendingOperation}
   elseif($showWaiting){Show-DynamicConnectionWaiting}
@@ -306,10 +306,55 @@ function Complete-DynamicManagerWork {
     $ui.CloudRefreshed=$true
     Start-DynamicCloudJob Refresh
   }
-  if($startupNext){Start-DynamicManagerWork $startupNext}
-  elseif($ui.CloudSyncId -and -not $ui.Busy){
+  if($startupNext){Start-DynamicManagerWork $startupNext -Argument Startup}
+  else{Invoke-DynamicManagerPending}
+}
+
+function Complete-DynamicConnectionProbe {
+  $ui=$script:SkinManager
+  if(-not $ui.ProbeAsync.IsCompleted){return}
+  $ui.ProbeTimer.Stop()
+  try{
+    $result=$ui.ProbeWorker.EndInvoke($ui.ProbeAsync) | Select-Object -Last 1
+    if($ui.ProbeWorker.HadErrors){throw $ui.ProbeWorker.Streams.Error[0].Exception}
+    if(-not $result.Connection){throw '未收到连接状态。'}
+    if(-not $ui.Busy -and $ui.ProbeGeneration -eq $ui.WorkGeneration){
+      $ui.Connection=$result.Connection
+      $ui.Controls.StatusText.Text=$ui.Connection.Message
+      Update-DynamicManagerConnectionBadge
+      if($ui.Connection.Reason -notin @('waiting-visible','rendering-unverified')){
+        if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $ui.Controls.ConfirmAcceptButton.Content -eq '重新检查'){Complete-DynamicManagerConfirmation $false}
+        if($ui.Connection.Connected){Show-DynamicManagerToast '已确认壁纸显示' Success}
+      }
+      return
+    }
+  }catch{
+    if($ui.ProbeGeneration -eq $ui.WorkGeneration){Show-DynamicManagerFailure $_.Exception ConnectionProbe}
+  }finally{
+    $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
+    $ui.ProbeWorker.Dispose()
+    $ui.ProbeRunspace.Dispose()
+    $ui.ProbeWorker=$ui.ProbeRunspace=$ui.ProbeAsync=$null
+  }
+}
+
+function Invoke-DynamicManagerPending {
+  $ui=$script:SkinManager
+  if($ui.Busy -or $ui.UpdateClosing -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){return}
+  if($ui.PendingFailures.Count){
+    $notice=$ui.PendingFailures.Dequeue()
+    Show-DynamicManagerFailure $notice.ErrorObject $notice.Operation
+    return
+  }
+  if($ui.PendingHandoff -and -not $ui.UpdateWorker){
+    $stage=$ui.PendingHandoff
+    $ui.PendingHandoff=$null
+    if($ui.ReadyUpdateStage -eq $stage){Start-DynamicUpdateHandoff $stage;return}
+  }
+  if(($ui.CloudSyncId -or $ui.SyncPending) -and -not $ui.PendingOpacity){
     $id=$ui.CloudSyncId
     $ui.CloudSyncId=$null
+    $ui.SyncPending=$false
     Start-DynamicManagerWork LibrarySync $id
   }
 }

@@ -2,6 +2,7 @@
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $repo 'scripts/media.ps1');Initialize-DynamicMedia $repo
 . (Join-Path $repo 'scripts/wallpaper-library.ps1')
+. (Join-Path $PSScriptRoot 'support/legacy-media-fixture.ps1')
 function Assert($condition,$message){if(-not $condition){throw $message}}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('steam-preview-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
@@ -18,7 +19,7 @@ try{
     [IO.File]::WriteAllText((Join-Path $project 'project.json'),(@{title=$type;type=$projectType;file=$projectFile;preview=$preview}|ConvertTo-Json))
   }
   $state=Join-Path $root 'state'
-  $batch=Import-DynamicWallpaperEngine @((Join-Path $root 'Steam')) $state
+  $batch=New-LegacyMediaFixture @((Join-Path $root 'Steam')) $state
   Assert ($batch.Imported -eq 2 -and $batch.Previews -eq 2 -and $batch.Skipped -eq 2 -and $batch.Failed -eq 1) 'Scene/web preview classification or unsafe-path rejection failed'
   $items=@(Get-DynamicWallpaperItems $state)
   Assert (@($items|Where-Object {$_.Kind -eq 'Image' -and $_.ConversionMode -eq 'StaticPreview' -and $_.Name.EndsWith('图片预览')}).Count -eq 2) 'Preview was presented as a complete animated wallpaper'

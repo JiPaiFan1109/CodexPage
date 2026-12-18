@@ -192,12 +192,12 @@ function Select-DynamicCodexFile {
 }
 
 function Connect-DynamicCodex {
-  param([Parameter(Mandatory)][string]$StateRoot)
+  param([Parameter(Mandatory)][string]$StateRoot,[switch]$Automatic)
   # Recheck in the worker: the icon's last result may already be stale.
   $connection=Get-DynamicCodexConnection -StateRoot $StateRoot
   if($connection.Available -and (Test-DreamSkinExternalSourceMissing -StateRoot $StateRoot)){
     Invoke-DynamicEngine -StateRoot $StateRoot
-    $connection.Message='找不到正在使用的 Wallpaper Engine 壁纸，已打开 Codex 的原始外观。请在 Wallpaper Engine 中重新下载这张壁纸，再回到这里导入。'
+    $connection.Message='找不到正在使用的外部壁纸，已打开 Codex 的原始外观。请重新连接原磁盘，或改用本机图片和视频。'
     return [pscustomobject]@{Connection=$connection
     Cancelled=$false
     Error=$null}
@@ -206,13 +206,19 @@ function Connect-DynamicCodex {
   $failure=$null
   if(-not $connection.Available){$failure=$connection.Message}
   elseif(-not $connection.Connected){
-    try{Invoke-DynamicEngine -StateRoot $StateRoot -ConnectionOnly}
+    $deferred=$false
+    try{
+      if($Automatic){
+        $outcome=Invoke-DynamicEngine -StateRoot $StateRoot -ConnectionOnly -AutomaticConnection
+        $deferred=($outcome -is [bool] -and !$outcome)
+      }else{Invoke-DynamicEngine -StateRoot $StateRoot -ConnectionOnly}
+    }
     catch{
       if(Test-DynamicOperationCancelled $_.Exception){$cancelled=$true}
       else{$failure=$_.Exception}
     }
     $connection=Get-DynamicCodexConnection -StateRoot $StateRoot
-    if(-not $cancelled -and -not $failure -and -not $connection.Connected){$failure=[Exception]::new('应用失败：cdp-endpoint-unavailable')}
+    if(-not $deferred -and -not $cancelled -and -not $failure -and -not $connection.Connected){$failure=[Exception]::new('应用失败：cdp-endpoint-unavailable')}
   }
   if($failure){$connection.Message=Get-DynamicUserErrorMessage $failure Open}
   [pscustomobject]@{Connection=$connection
@@ -230,9 +236,32 @@ function Show-DynamicConnectionWaiting {
   $ui.Controls.ConfirmCancelButton.Content='稍后处理'
 }
 
+# Use the icon belonging to the already detected installation. No additional
+# package discovery, process scan, download or private cache at window startup.
+function Set-DynamicConnectionIcon {
+  param($Manager)
+  $image=$Manager.Controls.CodexIcon
+  if(!$image -or $image.Source -or !$Manager.Connection.Available){return}
+  try{
+    $exe=[string]$Manager.Connection.Executable
+    if($exe -notmatch '^[a-z]:[\\/]' -or [IO.Path]::GetExtension($exe) -ine '.exe'){return}
+    $icon=Join-Path ([IO.Path]::GetDirectoryName($exe)) 'resources/chatgpt-app-light.ico'
+    $file=[IO.FileInfo]::new($icon)
+    if(!$file.Exists -or $file.Length -gt 2MB){return}
+    $bitmap=Read-DynamicManagerBitmap $file.FullName
+    if($bitmap){
+      $image.Source=$bitmap
+      $Manager.Controls.CodexIconFallback.Visibility='Collapsed'
+    }
+  }catch{
+    # Manual selection and the status badge must still work without the icon.
+  }
+}
+
 function Update-DynamicManagerConnectionBadge {
   $ui=$script:SkinManager
   if(-not $ui.Controls.ConnectionBadge){return}
+  Set-DynamicConnectionIcon $ui
   $ui.Controls.ConnectionBadge.Visibility='Visible'
   $ui.Controls.ConnectionBadgeText.Text=[string][char]0x00d7
   $color='#E25563'

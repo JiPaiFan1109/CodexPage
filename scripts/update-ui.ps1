@@ -143,7 +143,12 @@ function Complete-DynamicUpdateWork {
 function Start-DynamicUpdateHandoff {
   param([string]$Stage)
   $ui=$script:SkinManager
-  if($ui.Busy -or $ui.UpdateWorker -or -not $Stage){return}
+  if(-not $Stage){return}
+  if($ui.Busy -or $ui.UpdateWorker -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){
+    $ui.PendingHandoff=$Stage
+    return
+  }
+  $ui.PendingHandoff=$null
   Save-DynamicManagerOpacity
   if($ui.PendingOpacity){Show-DynamicManagerToast '背景强度尚未保存。请先返回预览并重试保存，再安装。' Error;return}
   Stop-DynamicManagerPreview

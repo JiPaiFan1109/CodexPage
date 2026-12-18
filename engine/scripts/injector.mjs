@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readImageMetadata } from "./image-metadata.mjs";
-import { decodeAndValidateSafeCss } from "../assets/safe-css-validator.mjs";
+import { compileSafeCss, decodeAndValidateSafeCss } from "../assets/safe-css-validator.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const here = path.dirname(scriptPath);
@@ -321,13 +321,40 @@ export class CdpSession {
     });
   }
 
-  async evaluate(expression) {
+  // A remote document handle is tied to one execution context. A navigation
+  // invalidates it instead of redirecting a later call (including video bytes)
+  // to the page that happened to replace the one we checked.
+  async pinDocument(isCurrent) {
+    const { result } = await this.send("Runtime.evaluate", { expression: "document" });
+    const objectId = result?.objectId;
+    if (!objectId) throw new Error("Missing renderer document");
+    return {
+      evaluate: async (expression) => {
+        if (!isCurrent()) throw new Error("Renderer update superseded");
+        const reply = await this.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: `function() {
+            if (this !== document) throw Error("Renderer document changed");
+            return (
+${expression}
+);
+          }`,
+          awaitPromise: true, returnByValue: true, userGesture: false,
+        });
+        if (reply.exceptionDetails) throw new Error("Renderer evaluation failed on the verified document");
+        return reply.result?.value;
+      },
+      release: () => this.send("Runtime.releaseObject", { objectId }).catch(() => {}),
+    };
+  }
+
+  async evaluate(expression, timeoutMs = 10000) {
     const result = await this.send("Runtime.evaluate", {
       expression,
       awaitPromise: true,
       returnByValue: true,
       userGesture: false,
-    });
+    }, timeoutMs);
     if (result.exceptionDetails) {
       const detail = result.exceptionDetails.exception?.description ?? result.exceptionDetails.text;
       throw new Error(`Renderer evaluation failed: ${detail}`);
@@ -669,6 +696,13 @@ function normalizeVideoPayloadConfig(videoConfig) {
 
 // The normal wallpaper stays on disk. Only the effective media for this
 // payload changes, so one-shot verification and the watcher agree.
+function workWarning(stage, error) {
+  // Keep file names, paths, theme text and the original exception out of
+  // the watcher log and the one-shot JSON protocol.
+  const transient = ["EACCES", "EPERM", "EBUSY", "EMFILE", "EIO", "io-failed"].includes(error?.code);
+  return transient ? stage + "-read-busy" : stage + "-unavailable";
+}
+
 async function wallpaperWork(themeDir, previous) {
   if (path.basename(themeDir).toLowerCase() !== 'active-theme') return null;
   try {
@@ -678,8 +712,8 @@ async function wallpaperWork(themeDir, previous) {
     if (previous?.stateRoot === stateRoot && previous.stamp === stamp) return previous;
     const id = (await readActiveWork(stateRoot))?.id ?? null;
     return { stateRoot, id, stamp: await readActiveWorkStamp(stateRoot, id) };
-  } catch {
-    return null; // Optional works support or an invalid selection.
+  } catch (error) {
+    return { warning: workWarning("selection", error) };
   }
 }
 
@@ -691,30 +725,38 @@ async function wallpaperBackdrop(selection) {
     const art = await readWorkBackdrop(selection.stateRoot, selection.id, MAX_ART_BYTES);
     const metadata = art && readImageMetadata(art.bytes);
     if (metadata) return { ...art, metadata };
-  } catch { /* A missing or damaged work must not disable the local wallpaper. */ }
+    if (art) return { warning: "backdrop-invalid-image" };
+  } catch (error) {
+    return { warning: workWarning("backdrop", error) };
+  }
   return null;
 }
 
 export async function loadPayload(
-  themeDir = path.join(root, "assets"), candidateTheme = null, videoConfig = null,
+  themeDir = path.join(root, "assets"), candidateTheme = null, videoConfig = null, { verifyOnly = false } = {},
 ) {
-  const loadedTheme = candidateTheme ?? await loadTheme(themeDir);
+  // Even a caller providing a preloaded candidate may only supply source
+  // accepted by the same whitelist. Never accept externally compiled CSS.
+  const loadedTheme = candidateTheme ? {
+    ...candidateTheme, safeCssRuntime: candidateTheme.safeCss ? compileSafeCss(candidateTheme.safeCss) : "",
+  } : await loadTheme(themeDir);
   const workSelection = await wallpaperWork(themeDir);
-  return buildWallpaperPayload(loadedTheme, videoConfig, workSelection, await wallpaperBackdrop(workSelection));
+  return buildWallpaperPayload(loadedTheme, videoConfig, workSelection, await wallpaperBackdrop(workSelection), verifyOnly);
 }
 
 function wallpaperArtKey(bytes) {
   return createHash("sha256").update(bytes).digest("hex").slice(0, 20);
 }
 
-async function buildWallpaperPayload(loadedTheme, videoConfig, workSelection, backdrop) {
+async function buildWallpaperPayload(loadedTheme, videoConfig, workSelection, backdrop, verifyOnly = false) {
+  const workWarning = workSelection?.warning ?? backdrop?.warning;
+  if (workWarning) backdrop = null;
   const artBytes = backdrop?.bytes ?? loadedTheme.imageBytes;
-  const template = await fs.readFile(path.join(root, "assets", "renderer-inject.js"), "utf8");
-  const combinedCss = await fs.readFile(path.join(root, "assets", "earth-background.css"), "utf8");
-  const extension = path.extname(loadedTheme.imagePath).toLowerCase();
-  const mime = extension === ".jpg" || extension === ".jpeg" ? "image/jpeg"
-    : extension === ".webp" ? "image/webp" : "image/png";
-  const artDataUrl = `data:${backdrop?.type ?? mime};base64,${artBytes.toString("base64")}`;
+  const [template, baseCss] = await Promise.all([
+    fs.readFile(path.join(root, "assets", "renderer-inject.js"), "utf8"),
+    fs.readFile(path.join(root, "assets", "earth-background.css"), "utf8"),
+  ]);
+  const combinedCss = loadedTheme.safeCssRuntime ? baseCss + "\n" + loadedTheme.safeCssRuntime : baseCss;
   const styleRevision = createHash("sha256").update(combinedCss).digest("hex").slice(0, 20);
   const theme = { ...loadedTheme.theme, artKey: wallpaperArtKey(artBytes) };
   if (backdrop) {
@@ -734,19 +776,36 @@ async function buildWallpaperPayload(loadedTheme, videoConfig, workSelection, ba
     .update(JSON.stringify(payloadTheme))
     .digest("hex")
     .slice(0, 20);
+  // Verification needs the exact same content hashes, template, CSS, work
+  // selection and video identity, but never sends a second renderer script.
+  if (verifyOnly) return { theme, revision, video: normalizedVideo, workWarning };
+  const extension = path.extname(loadedTheme.imagePath).toLowerCase();
+  const mime = extension === ".jpg" || extension === ".jpeg" ? "image/jpeg"
+    : extension === ".webp" ? "image/webp" : "image/png";
+  // Video mode never mounts an image. Preserve the poster identity above
+  // for change detection, but don't transmit an unused copy to each window.
+  const artType = backdrop?.type ?? mime;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(artType) || !Buffer.isBuffer(artBytes)) {
+    throw new Error("Invalid wallpaper media");
+  }
+  // Only a fixed MIME and Node-generated Base64 can enter this literal.
+  // Neither alphabet needs escaping. Keep all user text on JSON.stringify.
+  const artLiteral = normalizedVideo ? "null" :
+    `"data:${artType};base64,${Buffer.prototype.toString.call(artBytes, "base64")}"`;
   // Every replacement uses a function so String.prototype.replace never
   // interprets $$, $&, $` or $' inside the substituted JSON. Theme text is
   // user-controlled (theme.json legitimately allows "$"), and a literal-string
   // replacement would splice the template source back into the payload -- a
   // stray "$`" produced a SyntaxError, while "$&"/"$$" silently corrupted the
   // theme name.
-  const payload = template
-    .replace("__DREAM_SKIN_CSS_JSON__", () => JSON.stringify(combinedCss))
-    .replace("__DREAM_SKIN_ART_JSON__", () => JSON.stringify(artDataUrl))
-    .replace("__DREAM_SKIN_THEME_JSON__", () => JSON.stringify(payloadTheme))
-    .replace("__DREAM_SKIN_VERSION_JSON__", () => JSON.stringify(SKIN_VERSION))
-    .replace("__DREAM_SKIN_STYLE_REVISION_JSON__", () => JSON.stringify(styleRevision))
-    .replace("__DREAM_SKIN_PAYLOAD_REVISION_JSON__", () => JSON.stringify(revision));
+  // Substitute once. Chaining replacements after inserting multi-MiB
+  // artwork repeatedly flattens the entire script and revisits user text.
+  const inputs = { CSS: combinedCss, THEME: payloadTheme,
+    VERSION: SKIN_VERSION, STYLE_REVISION: styleRevision, PAYLOAD_REVISION: revision };
+  const payload = template.replace(/__DREAM_SKIN_([A-Z0-9_]+)_JSON__/g, (token, key) => {
+    if (key === "ART") return artLiteral;
+    return Object.hasOwn(inputs, key) ? JSON.stringify(inputs[key]) : token;
+  });
   // Defence in depth for every caller, not just --check-payload: a template
   // splice leaves an unreplaced placeholder token behind and usually breaks the
   // syntax outright, so refuse to hand a corrupted script to the renderer.
@@ -761,7 +820,7 @@ async function buildWallpaperPayload(loadedTheme, videoConfig, workSelection, ba
     throw new Error(`Payload failed to parse as JavaScript: ${error.message}`);
   }
   const { imageBytes: _imageBytes, ...themeState } = loadedTheme;
-  return { ...themeState, theme, workSelection, usesBackdrop: Boolean(backdrop), payload, revision, video: normalizedVideo };
+  return { ...themeState, theme, workSelection, workWarning, usesBackdrop: Boolean(backdrop), payload, revision, video: normalizedVideo };
 }
 
 async function fileExists(filePath) {
@@ -796,15 +855,23 @@ export async function refreshWallpaperPayload(themeDir, current, videoConfig, au
     if (stamp === current.sourceStamp) return current;
   }
   const theme = await loadTheme(themeDir);
-  const backdrop = await wallpaperBackdrop(selection);
+  const result = await wallpaperBackdrop(selection);
+  const warning = selection?.warning ?? result?.warning;
+  if (warning?.endsWith("-read-busy") && current.usesBackdrop) {
+    // Keep an already displayed image during a transient lock. Leave its
+    // previous stamp intact so the next watch pass will retry the read.
+    throw new Error(warning);
+  }
+  const backdrop = warning ? null : result;
   // On a strong audit, validate the asset again, but avoid rebuilding the
   // full script if only the work's widgets or its file timestamps changed.
   const sameArt = backdrop
     ? current.usesBackdrop && wallpaperArtKey(backdrop.bytes) === current.theme.artKey
     : !current.usesBackdrop;
   if (theme.fingerprint !== current.fingerprint || !sameArt) {
-    return buildWallpaperPayload(theme, videoConfig, selection, backdrop);
+    return buildWallpaperPayload(theme, videoConfig, selection, result);
   }
+  current.workWarning = warning;
   current.workSelection = selection;
   current.sourceStamp = theme.sourceStamp;
   return current;
@@ -897,7 +964,7 @@ async function waitForCodexProbe(session, timeoutMs = 1800, { pendingAppTimeoutM
   while (true) {
     try {
       probe = await probeSession(session);
-      if (probe?.codex) return probe;
+      if (probe?.codex || probe?.excludedPetSurface) return probe;
     } catch {
       // The renderer may be between documents while the early payload waits.
     }
@@ -1019,12 +1086,34 @@ export async function connectCodexTargets(port, timeoutMs, expectedBrowserId, re
 }
 
 export async function applyToSession(session, payload, videoConfig = null) {
-  const result = await session.evaluate(payload);
+  const outcome = await onCodexDocument(session, () => !session.closed, page => installPayload(page, payload, videoConfig));
+  if (!outcome) throw new Error("Current document is not a verified Codex surface");
+  return outcome.value;
+}
+
+async function installPayload(page, payload, videoConfig) {
+  const result = await page.evaluate(payload);
   if (videoConfig) {
     const { installVideoBlob } = await import("./video-blob.mjs");
-    await installVideoBlob(session, videoConfig);
+    await installVideoBlob(page, videoConfig);
   }
   return result;
+}
+
+async function onCodexDocument(session, isCurrent, run) {
+  if (!isCurrent()) return null;
+  const page = session.pinDocument ? await session.pinDocument(isCurrent) : session;
+  try {
+    const probe = await probeSession(page);
+    if (!probe?.codex || !isCurrent()) return null;
+    return { value: await run(page) };
+  } finally {
+    if (page !== session) await page.release();
+  }
+}
+
+export async function reapplyToSession(session, payload, videoConfig = null, isCurrent = () => !session.closed) {
+  return Boolean(await onCodexDocument(session, isCurrent, page => installPayload(page, payload, videoConfig)));
 }
 
 export async function maintainSession(session, payload, videoConfig = null) {
@@ -1032,22 +1121,31 @@ export async function maintainSession(session, payload, videoConfig = null) {
     const state = window.__CODEX_DREAM_SKIN_STATE__;
     if (typeof state?.ensure !== "function" || window.__CODEX_DREAM_SKIN_DISABLED__) return false;
     state.ensure({root: true});
+    if (${Boolean(videoConfig)} && !state.videoBlobUrl && !state.videoUpload) return "missing-blob";
     return true;
   })()`);
+  if (present === "missing-blob") {
+    const { installVideoBlob } = await import("./video-blob.mjs");
+    return Boolean(await onCodexDocument(session, () => !session.closed, page => installVideoBlob(page, videoConfig)));
+  }
   if (present) return true;
   // A reload can finish before the load listener is attached. Never reapply
   // to an unrelated page or an excluded pet surface on the same target.
-  const probe = await probeSession(session);
-  if (!probe?.codex) return false;
-  await applyToSession(session, payload, videoConfig);
-  return true;
+  return reapplyToSession(session, payload, videoConfig);
 }
 
 export function earlyPayloadFor(payload, revision) {
   return `(() => {
+    if (location.protocol !== "app:" || (window.top && window.top !== window)) return;
+    const route = new URLSearchParams(location.search || "").get("initialRoute") || "";
+    if (String(location.pathname || "").endsWith("/avatar-overlay-composition-surface.html") ||
+        route === "/avatar-overlay" || route.startsWith("/avatar-overlay/")) return;
     const generationKey = "__CODEX_DREAM_SKIN_EARLY_GENERATION__";
     const appliedKey = "__CODEX_DREAM_SKIN_EARLY_APPLIED__";
     const generation = ${JSON.stringify(revision)};
+    const stopKey = "__CODEX_DREAM_SKIN_EARLY_STOP__";
+    if (typeof window[stopKey] === "function") window[stopKey]();
+    if (window.__CODEX_DREAM_SKIN_DISABLED__) return;
     window[generationKey] = generation;
     let bootstrapTimer = null;
     let timeout = null;
@@ -1056,6 +1154,8 @@ export function earlyPayloadFor(payload, revision) {
       bootstrapTimer = null;
       if (timeout) clearTimeout(timeout);
       timeout = null;
+      document.removeEventListener?.("DOMContentLoaded", install);
+      if (window[stopKey] === stop) delete window[stopKey];
     };
     const hasCodexSurface = () => {
       if (location.protocol !== "app:") return false;
@@ -1074,7 +1174,7 @@ export function earlyPayloadFor(payload, revision) {
         (genericMain && genericInput && branded));
     };
     const install = () => {
-      if (window[generationKey] !== generation) { stop(); return true; }
+      if (window.__CODEX_DREAM_SKIN_DISABLED__ || window[generationKey] !== generation) { stop(); return true; }
       const root = document.documentElement;
       // The shared renderer can install against documentElement before body is
       // committed; requiring body here would create a visible unskinned first
@@ -1085,6 +1185,7 @@ export function earlyPayloadFor(payload, revision) {
       window[appliedKey] = generation;
       return true;
     };
+    window[stopKey] = stop;
     if (install()) return;
     document.addEventListener?.("DOMContentLoaded", install, { once: true });
     bootstrapTimer = setInterval(install, 250);
@@ -1271,9 +1372,13 @@ export async function presentOperationUi(session, token, state, message, timeout
   return bestEffortOperationUi(session, "show", token, state, message, timeoutMs);
 }
 
-async function removeFromSession(session) {
+export async function removeFromSession(session) {
   return session.evaluate(`(() => {
     window.__CODEX_DREAM_SKIN_DISABLED__ = true;
+    delete window.__CODEX_DREAM_SKIN_EARLY_GENERATION__;
+    delete window.__CODEX_DREAM_SKIN_EARLY_APPLIED__;
+    const stopEarly = window.__CODEX_DREAM_SKIN_EARLY_STOP__;
+    if (typeof stopEarly === "function") stopEarly();
     const state = window.__CODEX_DREAM_SKIN_STATE__;
     let cleaned = false;
     try { cleaned = Boolean(state?.cleanup && state.cleanup()); } catch {}
@@ -1633,7 +1738,9 @@ async function runOneShot(options) {
   try {
     const videoConfig = options.videoState ? await loadVideoReadiness(options.videoState) : null;
     loadedPayload = (options.mode === "once" || options.mode === "verify" || options.reload)
-      ? await loadPayload(options.themeDir, null, videoConfig) : null;
+      ? await loadPayload(options.themeDir, null, videoConfig, {
+        verifyOnly: options.mode === "verify" && !options.reload,
+      }) : null;
   } catch (error) {
     if (operationToken) {
       await Promise.all(connected.map(({ session }) => presentOperationUi(
@@ -1664,6 +1771,9 @@ async function runOneShot(options) {
         if (options.reload) {
           await reloadAndWaitForPage(session);
           if (options.mode !== "remove") {
+            if (!(await waitForCodexProbe(session, Math.min(10000, options.timeoutMs)))?.codex) {
+              throw new Error("Reloaded page did not return to the Codex shell");
+            }
             if (operationToken) {
               await presentOperationUi(
                 session, operationToken, "loading",
@@ -1734,7 +1844,7 @@ async function runOneShot(options) {
   } finally {
     for (const { session } of connected) session.close();
   }
-  console.log(JSON.stringify({ mode: options.mode, port: options.port, targets: results }, null, 2));
+  console.log(JSON.stringify({ mode: options.mode, port: options.port, workWarning: loadedPayload?.workWarning, targets: results }, null, 2));
   const failed = results.length === 0 || results.some((item) =>
     item.error || (options.mode === "remove" ? item.result !== true : !item.result?.pass));
   if (failed) process.exitCode = 2;
@@ -1798,10 +1908,12 @@ async function runWatch(options) {
   const fallbackTargets = new Map();
   const fallbackListeners = new Set();
   const targetFailures = new Map();
+  const cleanedPets = new Map();
   let stopping = false;
   let listFailures = 0;
   let lastListErrorLogAt = 0;
   let lastThemeErrorLogAt = 0;
+  let lastWorkWarning;
   let lastStrongThemeAuditAt = 0;
   let lastSessionAuditAt = 0;
   const unhealthySince = new Map();
@@ -1836,8 +1948,11 @@ async function runWatch(options) {
     session.on("Page.loadEventFired", () => {
       if (!fallbackTargets.get(id)) return;
       setTimeout(() => {
-        const operation = paused ? removeFromSession(session) : applyToSession(session, loadedPayload.payload, loadedPayload.video);
-        operation.catch((error) => {
+        const current = loadedPayload;
+        const isCurrent = () => !paused && !stopping && !identityAnchor.closed && !session.closed &&
+          sessions.get(id) === session && fallbackTargets.get(id) && loadedPayload === current;
+        if (!isCurrent()) return;
+        reapplyToSession(session, current.payload, current.video, isCurrent).catch((error) => {
           if (Date.now() - lastReinjectErrorLogAt >= 30000) {
             console.error(`[dream-skin] reinject failed for ${target.id}: ${error.message}`);
             lastReinjectErrorLogAt = Date.now();
@@ -1890,6 +2005,10 @@ async function runWatch(options) {
           }
         }
       }
+      if (!nextPaused && nextPayload.workWarning !== lastWorkWarning) {
+        lastWorkWarning = nextPayload.workWarning;
+        if (lastWorkWarning) console.error(`[dream-skin] ${lastWorkWarning}; using the local wallpaper`);
+      }
       const pauseChanged = nextPaused !== paused;
       const payloadChanged = !nextPaused && nextPayload !== loadedPayload;
       loadedPayload = nextPayload;
@@ -1900,14 +2019,15 @@ async function runWatch(options) {
           try {
             const previousEarlyScript = earlyScripts.get(id);
             if (paused) {
-              await removeFromSession(session);
               await removeEarlyPayload(session, previousEarlyScript);
+              await removeFromSession(session);
               earlyScripts.delete(id);
               // Keep the load listener attached to this live session. The
               // paused state only disables its target; deleting the marker
               // here would register a duplicate listener on every resume.
               fallbackTargets.delete(id);
             } else {
+              if (!(await probeSession(session))?.codex) throw new Error("Surface changed before theme refresh");
               let nextEarlyScript = null;
               try {
                 if (loadedPayload.video) {
@@ -1946,6 +2066,7 @@ async function runWatch(options) {
       }
 
       const activeIds = new Set(targets.map((target) => target.id));
+      for (const id of cleanedPets.keys()) if (!activeIds.has(id)) cleanedPets.delete(id);
       for (const id of targetFailures.keys()) {
         if (!activeIds.has(id)) targetFailures.delete(id);
       }
@@ -1994,13 +2115,33 @@ async function runWatch(options) {
 
       for (const target of targets) {
         if (identityAnchor.closed) break;
-        if (sessions.has(target.id)) continue;
+        if (sessions.has(target.id) || cleanedPets.get(target.id) === target.url) continue;
+        cleanedPets.delete(target.id);
         if ((targetFailures.get(target.id)?.until ?? 0) > Date.now()) continue;
         let session;
         let earlyScriptId = null;
         try {
           session = await connectTarget(target, options.port);
           if (identityAnchor.closed) throw new CdpIdentityMismatchError("Original CDP browser identity closed");
+          const probe = await waitForCodexProbe(session, 1800, {
+            pendingAppTimeoutMs: targetIsNew(target) ? PENDING_SHELL_WAIT_MS : 0,
+          });
+          if (!probe?.codex) {
+            // Probe before sending any wallpaper bytes. A cleaned Pet is
+            // terminal only for this target ID + URL, never for a later page.
+            if (probe?.excludedPetSurface) {
+              if (!await cleanupExcludedSurface(session)) throw new Error("Excluded Pet surface cleanup did not verify");
+              cleanedPets.set(target.id, target.url);
+              targetFailures.delete(target.id);
+              targetFirstSeen.delete(target.id);
+            } else if (probe?.appDocument && targetIsNew(target)) {
+              targetFailures.set(target.id, { failures: 0, lastLogAt: 0, until: Date.now() + PENDING_SHELL_RETRY_MS });
+            } else {
+              rejectTarget(target, 5000);
+            }
+            session.close();
+            continue;
+          }
           let earlyInjectionFallback = Boolean(loadedPayload?.video);
           if (!paused && !loadedPayload?.video) {
             try {
@@ -2010,29 +2151,12 @@ async function runWatch(options) {
                 loadedPayload.revision,
               );
               if (!earlyScriptId) throw new Error("CDP did not return an early-script identifier");
-              await session.evaluate(earlyPayloadFor(loadedPayload.payload, loadedPayload.revision));
             } catch (error) {
               await removeEarlyPayload(session, earlyScriptId);
               earlyScriptId = null;
               earlyInjectionFallback = true;
               console.error(`[dream-skin] early injection unavailable for ${target.id}: ${error.message}`);
             }
-          }
-          const probe = await waitForCodexProbe(session, 1800, {
-            pendingAppTimeoutMs: targetIsNew(target) ? PENDING_SHELL_WAIT_MS : 0,
-          });
-          if (!probe?.codex) {
-            await removeEarlyPayload(session, earlyScriptId);
-            if (probe?.excludedPetSurface && !await cleanupExcludedSurface(session)) {
-              throw new Error("Excluded Pet surface cleanup did not verify");
-            }
-            if (probe?.appDocument && targetIsNew(target)) {
-              targetFailures.set(target.id, { failures: 0, lastLogAt: 0, until: Date.now() + PENDING_SHELL_RETRY_MS });
-            } else {
-              rejectTarget(target, 5000);
-            }
-            session.close();
-            continue;
           }
           fallbackTargets.set(target.id, earlyInjectionFallback);
           if (earlyInjectionFallback) attachLoadFallback(target.id, target, session);
@@ -2154,6 +2278,7 @@ if (path.resolve(process.argv[1] || "") === path.resolve(scriptPath)) {
       art: loaded.theme.art,
       artMetadata: loaded.theme.artMetadata ?? null,
       safeCssStatus: loaded.safeCssStatus,
+      workWarning: loaded.workWarning,
     }));
   } else if (options.mode === "probe-shell") {
     const connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId, true, true);

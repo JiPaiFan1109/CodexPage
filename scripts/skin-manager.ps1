@@ -2,7 +2,11 @@
 . (Join-Path $PSScriptRoot 'manager-cloud.ps1')
 . (Join-Path $PSScriptRoot 'user-messages.ps1')
 . (Join-Path $PSScriptRoot 'manager-theme.ps1')
-$script:DynamicGalleryPageSize=12
+$script:DynamicGalleryPageSize=8
+. (Join-Path $PSScriptRoot 'manager/application.ps1')
+. (Join-Path $PSScriptRoot 'manager/studio.ps1')
+. (Join-Path $PSScriptRoot 'manager/work-actions.ps1')
+. (Join-Path $PSScriptRoot 'manager/studio-controls.ps1')
 . (Join-Path $PSScriptRoot 'manager/connection.ps1')
 . (Join-Path $PSScriptRoot 'manager/gallery.ps1')
 . (Join-Path $PSScriptRoot 'manager/work.ps1')
@@ -38,9 +42,10 @@ namespace DynamicSkin {
     public string ProgressVisibility { get { return progressVisibility; } set { progressVisibility = value; Notify("ProgressVisibility"); } }
     public string ProgressText { get { return progressText; } set { progressText = value; Notify("ProgressText"); } }
     public string CloudVisibility { get; set; }
+    public string FavoriteVisibility { get; set; }
     public bool IsRemoteTheme { get; set; }
     public string DownloadLabel { get { return IsRemoteTheme ? "下载主题" : "下载壁纸"; } }
-    public string MenuVisibility { get { return IsRemoteTheme ? "Collapsed" : "Visible"; } }
+    public string MenuVisibility { get { return CloudVisibility == "Visible" ? "Collapsed" : "Visible"; } }
     public string SizeText { get; set; }
     public string SendStyle { get; set; }
     public string SendPath { get; set; }
@@ -71,7 +76,8 @@ namespace DynamicSkin {
   }
   [DynamicSkin.ThumbnailPlayback]::Initialize()
   $xaml=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'skin-manager.xaml'))
-  $reader=New-Object Xml.XmlNodeReader ([xml]$xaml)
+  $doc=[xml]$xaml
+  $reader=New-Object Xml.XmlNodeReader $doc
   try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Close()}
   if(Test-Path -LiteralPath $IconPath -PathType Leaf){
     $iconStream=$null
@@ -93,11 +99,11 @@ namespace DynamicSkin {
   $window.FindName('MinimizeButton').Add_Click({$script:SkinManager.Window.WindowState='Minimized'})
   $window.FindName('MaximizeButton').Add_Click({Switch-DynamicManagerZoom $script:SkinManager.Window})
   $window.FindName('CloseWindowButton').Add_Click({$script:SkinManager.Window.Close()})
+  $window.FindName('MineIcon').Source=Read-DynamicManagerBitmap $IconPath
   foreach($asset in @(
     @('BrandWordmark','codexpage-wordmark.png'),
     @('ConfirmationWordmark','codexpage-wordmark.png'),
-    @('EngineNavImage','wallpaper-engine.png'),
-    @('ApplyIcon','apply-wallpaper.png'),
+
     @('ConfirmationIcon','confirmation-icon.png')
   )){
     $path=Join-Path (Split-Path $PSScriptRoot -Parent) ('appearance/'+$asset[1])
@@ -122,11 +128,21 @@ namespace DynamicSkin {
   $area=[Windows.SystemParameters]::WorkArea
   $window.Width=[Math]::Max(900,[Math]::Min(1440,[Math]::Min($area.Width*0.85,$area.Height*0.85*12/7)))
   $window.Height=$window.Width*7/12
-  # Respect the Windows setting for reduced interface motion.
+  # Resolve the declared names once. Template names live in their own namescope.
+  $controls=@{}
+  foreach($node in $doc.SelectNodes('//*[@*[local-name()="Name"]]')){
+    $name=$node.GetAttribute('Name','http://schemas.microsoft.com/winfx/2006/xaml')
+    if($name){
+      $element=$window.FindName($name)
+      if($element){$controls[$name]=$element}
+    }
+  }
+  $window.Resources['ManagerControls']=$controls
+  $window.Resources['GalleryCover']=[DynamicSkin.GalleryCover]::new($window,$controls.HeroImage)
   if(-not [Windows.SystemParameters]::ClientAreaAnimation){
-    foreach($name in @('ImportButton','ApplyButton')){
-      $button=$window.FindName($name)
-      $button.ApplyTemplate()|Out-Null
+    foreach($name in 'ImportButton','ApplyButton','NewWorkButton','EditWorkButton','DownloadButton','PreviewButton','FavoriteButton'){
+      $button=$controls[$name]
+      $null=$button.ApplyTemplate()
       $root=$button.Template.FindName('ActionRoot',$button)
       foreach($group in [Windows.VisualStateManager]::GetVisualStateGroups($root)){
         foreach($transition in $group.Transitions){$transition.GeneratedDuration=[Windows.Duration]::new([timespan]::Zero)}
@@ -142,49 +158,31 @@ namespace DynamicSkin {
   return $window
 }
 
+function Invoke-DynamicManagerDispatcherFault {
+  param($EventArgs)
+  $ui=$script:SkinManager
+  if(!$ui -or $ui.FaultInProgress){return}
+  $ui.FaultInProgress=$true
+  try{
+    Write-DynamicManagerFault $ui.StateRoot dispatcher $EventArgs.Exception
+    $cause=$EventArgs.Exception.GetBaseException()
+    # Do not continue an unknown or interrupted write transaction. Hand
+    # those failures to the launcher's outer boundary after logging.
+    if($ui.Busy -or $ui.UpdateClosing -or
+       ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException] -and $cause -isnot [FormatException])){return}
+    $now=[datetime]::UtcNow
+    if(!$ui.FaultWindow -or ($now-$ui.FaultWindow).TotalSeconds -ge 10){$ui.FaultWindow=$now;$ui.FaultCount=0}
+    if(++$ui.FaultCount -gt 3){return}
+    Show-DynamicManagerFailure ([InvalidOperationException]::new('界面操作未完成，请重试。')) 'Manager'
+    $EventArgs.Handled=$true
+  }finally{$ui.FaultInProgress=$false}
+}
+
 function Show-DynamicSkinManager {
   param([string]$InstallRoot,[string]$StateRoot,[switch]$PrepareOnly,[switch]$OwnProcess,[scriptblock]$WindowInitializer)
   if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'CodexPage 需要在 STA 模式下运行，请使用 powershell.exe -STA 启动。'}
   $window=New-DynamicSkinManagerWindow -StateRoot $StateRoot
-  $controls=@{}
-  foreach($name in @(
-    'EngineRefreshButton','EngineSearchSpinner','EngineSearchRotation','EngineSearchStatus','PreviewShade',
-    'OpacityPanel','WallpaperOpacitySlider','OpacityValue','GalleryPager','PageLabel',
-    'PreviousPageButton','NextPageButton','ImportButton','ImageFilter','VideoFilter',
-    'WallpaperList','EmptyState','EmptyTitle','PreviewPlaceholder','PreviewImage',
-    'PreviewVideo','SelectedName','SelectedDetails','SelectedFormat','SelectedSize',
-    'SelectedImportedAt','SelectedStatus','PreviewNotice','ApplyButton','RenameButton',
-    'DeleteButton','WorkProgress','StatusText','OpenButton','RestoreButton'
-  )){
-    $controls[$name]=$window.FindName($name)
-  }
-  foreach($name in @(
-    'LocalNavButton','EngineNavButton','EngineImportButton','EngineFolderButton','EnginePanel',
-    'SettingsButton','SettingsPanel','PreviewOverlay','ClosePreviewButton','EngineToolbar',
-    'LocalNavLabel','EngineNavLabel','LocalNavIcon','EngineNavIcon','NavThumbTransform',
-    'FilterThumb','FilterThumbTransform','ConnectionBadge','ConnectionBadgeText','ConnectionLoading',
-    'ConnectionSpinner'
-  )){
-    $controls[$name]=$window.FindName($name)
-  }
-  foreach($name in @(
-    'ConnectionLabel','ConnectionDetail','ConfirmationOverlay','ConfirmationTitle','ConfirmationMessage',
-    'ConfirmationScroll','ConfirmationCancelColumn','ConfirmationGapColumn','ConfirmAcceptButton','ConfirmCancelButton',
-    'ConfirmCloseButton','ToastPanel','ToastIcon','ToastIconBorder','ToastMessage'
-  )){
-    $controls[$name]=$window.FindName($name)
-  }
-  foreach($name in @(
-    'ContextPreviewButton','ContextApplyButton','AboutButton','AboutOverlay','AboutCloseButton',
-    'AboutDoneButton','AboutGithubButton','AboutEmailButton'
-  )){
-    $controls[$name]=$window.FindName($name)
-  }
-  foreach($name in @(
-    'PreviewButton','GalleryViewport','GalleryFilterPanel','CurrentWallpaperSummary','CurrentWallpaperName'
-  )){
-    $controls[$name]=$window.FindName($name)
-  }
+  $controls=$window.Resources['ManagerControls']
   $script:SkinManager=@{Window=$window
   Controls=$controls
   InstallRoot=$InstallRoot
@@ -197,7 +195,13 @@ function Show-DynamicSkinManager {
   HasExternalCurrent=$false
   Error=$null}
   Selected=$null
-  Source='Local'
+  WorkItems=@()
+  Section='Themes'
+  Favorites=@{}
+  VisibleItems=@()
+  Sort='Default'
+  Search=''
+  Source='Mine'
   Filter='All'
   Busy=$false
   UpdateClosing=$false
@@ -214,12 +218,20 @@ function Show-DynamicSkinManager {
   $sourceTimer.Interval=[timespan]::FromSeconds(3)
   $sourceTimer.Add_Tick({
     $ui=$script:SkinManager
-    if(-not $ui -or $ui.Busy){return}
+    if(-not $ui -or $ui.Busy -or $ui.UpdateClosing){return}
+    # A queued handoff or failure waits for the current prompt. Keep the
+    # read-only check alive so it can dismiss the waiting-for-window prompt.
+    if($ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and
+        ($ui.PendingHandoff -or $ui.PendingFailures.Count -or $ui.CloudSyncId -or $ui.SyncPending)){
+      Invoke-DynamicManagerPending
+      if($ui.Busy -or $ui.UpdateClosing){return}
+    }
     if(-not $ui.PrepareOnly -and $ui.Connection.Reason -eq 'waiting-visible' -and
         $ui.ConnectionProbeAfter -and [datetime]::UtcNow -ge $ui.ConnectionProbeAfter){
       Start-DynamicManagerWork ConnectionProbe
       return
     }
+    if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -or $ui.PendingOpacity -or $ui.SyncPending -or $ui.CloudSyncId){return}
     foreach($item in $ui.Items){
       if($item.External -and -not (Test-Path -LiteralPath $item.MediaPath -PathType Leaf)){
         Start-DynamicManagerWork LibrarySync
@@ -245,11 +257,6 @@ function Show-DynamicSkinManager {
   $controls.ConfirmAcceptButton.Add_Click({Complete-DynamicManagerConfirmation $true})
   $controls.ConfirmCancelButton.Add_Click({Complete-DynamicManagerConfirmation $false})
   $controls.ConfirmCloseButton.Add_Click({Complete-DynamicManagerConfirmation $false})
-  $controls.LocalNavButton.Add_Click({Set-DynamicManagerSource Local})
-  $controls.EngineNavButton.Add_Click({Set-DynamicManagerSource WallpaperEngine
-  if(-not $script:SkinManager.EngineLocated -and -not $script:SkinManager.Busy){Start-DynamicManagerWork EngineLocate}})
-  $controls.SettingsButton.Add_Click({$panel=$script:SkinManager.Controls.SettingsPanel
-  if($panel.Visibility -eq 'Visible'){$panel.Visibility='Collapsed'}else{$panel.Visibility='Visible'}})
   $controls.AboutButton.Add_Click({Set-DynamicManagerAboutVisible $true})
   $window.FindName('CopyProjectAddress').Add_Click({try{[Windows.Clipboard]::SetText('https://github.com/JiPaiFan1109/CodexPage')
   $script:SkinManager.Window.FindName('CopyProjectAddress').Content='已复制项目地址'}catch{$script:SkinManager.Window.FindName('CopyProjectAddress').Content='复制失败，请重试'}})
@@ -259,17 +266,6 @@ function Show-DynamicSkinManager {
   $controls.AboutDoneButton.Add_Click({Set-DynamicManagerAboutVisible $false})
   $controls.AboutGithubButton.Add_Click({Open-DynamicManagerAboutLink GitHub})
   $controls.AboutEmailButton.Add_Click({Open-DynamicManagerAboutLink Email})
-  $controls.EngineImportButton.Add_Click({
-    $ui=$script:SkinManager
-    Show-DynamicManagerConfirmation '导入本地壁纸？' '图片和兼容视频可直接加入；需要转换时会再询问。场景和网页壁纸只能使用其中可读取的预览图或视频，无法保留完整互动效果。原文件保留。' {Start-DynamicManagerWork EngineImport} -AcceptText '开始导入'
-  })
-  $controls.EngineRefreshButton.Add_Click({if(-not $script:SkinManager.Busy){Start-DynamicManagerWork EngineRefresh}})
-  $controls.EngineFolderButton.Add_Click({
-    Add-Type -AssemblyName System.Windows.Forms
-    $dialog=New-Object Windows.Forms.FolderBrowserDialog
-    $dialog.Description='选择 Wallpaper Engine 安装目录、壁纸父目录或单个项目目录；支持改名后的目录'
-    try{if($dialog.ShowDialog() -eq 'OK'){Start-DynamicManagerWork EngineImport $dialog.SelectedPath}}finally{$dialog.Dispose()}
-  })
   $controls.WallpaperOpacitySlider.Add_ValueChanged({
     $ui=$script:SkinManager
     if($ui.SyncOpacity -or -not $ui.Selected -or $ui.Selected.Kind -ne 'Image'){return}
@@ -293,6 +289,11 @@ function Show-DynamicSkinManager {
   $controls.WallpaperList.AddHandler([Windows.Controls.Button]::ClickEvent,[Windows.RoutedEventHandler]{
     param($sender,$eventArgs)
     $button=$eventArgs.OriginalSource
+    if($button.Tag -eq 'cloud-download' -and $button.DataContext.IsRemoteTheme){
+      $eventArgs.Handled=$true
+      Request-DynamicStudioDownload $button.DataContext
+      return
+    }
     if($button.Tag -ne 'card-menu'){return}
     $eventArgs.Handled=$true
     if($script:SkinManager.Busy -or !(Select-DynamicWallpaperContextTarget $button.DataContext)){return}
@@ -325,7 +326,7 @@ function Show-DynamicSkinManager {
   $controls.ContextPreviewButton.Add_Click({Show-DynamicCodexPreview})
   $controls.ContextApplyButton.Add_Click({$script:SkinManager.Controls.ApplyButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))})
   $controls.WallpaperList.Add_KeyDown({param($sender,$eventArgs)
-  if($eventArgs.Key -eq 'Return'){Show-DynamicCodexPreview}})
+  if($eventArgs.Key -eq 'Return'){$eventArgs.Handled=$true;Open-DynamicStudioSelection}})
   $window.Add_KeyDown({
     param($sender,$eventArgs)
     if($eventArgs.Key -eq 'Escape'){
@@ -341,45 +342,8 @@ function Show-DynamicSkinManager {
     }
   })
   $controls.WallpaperList.Add_SelectionChanged({Update-DynamicManagerSelection})
-  $controls.PreviousPageButton.Add_Click({
-    if(-not $script:SkinManager.Busy -and $script:SkinManager.PageIndex -gt 0){
-      $script:SkinManager.PageIndex--
-      Update-DynamicManagerList
-    }
-  })
-  $controls.NextPageButton.Add_Click({
-    if(-not $script:SkinManager.Busy -and $script:SkinManager.PageIndex -lt $script:SkinManager.PageCount-1){
-      $script:SkinManager.PageIndex++
-      Update-DynamicManagerList
-    }
-  })
-  $controls.ImageFilter.Add_Click({Switch-DynamicManagerFilter Image})
-  $controls.VideoFilter.Add_Click({Switch-DynamicManagerFilter Video})
-  $controls.ImportButton.Add_Click({
-    $dialog=New-Object Microsoft.Win32.OpenFileDialog
-    $dialog.Title='导入壁纸'
-    $dialog.Filter=(
-      '图片 动图和视频|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.avif;*.gif;*.apng;*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.m2ts;*.ogv|' +
-      '图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.avif|' +
-      '动图和视频|*.gif;*.apng;*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.m2ts;*.ogv'
-    )
-    if($dialog.ShowDialog($script:SkinManager.Window)){Start-DynamicManagerWork Import $dialog.FileName}
-  })
-  $controls.ApplyButton.Add_Click({if($script:SkinManager.PrepareOnly){Show-DynamicManagerToast '草稿预览：正式版将在这里应用选中的壁纸。' Info}else{Confirm-DynamicWallpaperApply}})
-  $controls.RenameButton.Add_Click({Show-DynamicWallpaperRename})
-  $controls.DeleteButton.Add_Click({
-    $ui=$script:SkinManager
-    $id=$ui.Selected.Id
-    Show-DynamicManagerConfirmation -Title ('删除“'+$ui.Selected.Name+'”？') -Message $(
-      if($ui.Selected.External){'仅从壁纸库列表移除，不删除 Wallpaper Engine 中的文件。'}
-      else{'将删除库中的副本，导入前的原文件保留。'}
-    ) -AcceptText '删除壁纸' -Action {
-      Stop-DynamicManagerPreview
-      Start-DynamicManagerWork Delete $id
-    }.GetNewClosure()
-  })
   $controls.OpenButton.Add_Click({Start-DynamicCodexConnectionWork})
-  $controls.RestoreButton.Add_Click({Start-DynamicManagerWork Restore})
+  $controls.RestoreButton.Add_Click({Close-DynamicStudioMenus;Start-DynamicManagerWork Restore})
   $controls.PreviewVideo.Add_MediaEnded({$video=$script:SkinManager.Controls.PreviewVideo
   $video.Position=[timespan]::Zero
   $video.Play()})
@@ -394,8 +358,15 @@ function Show-DynamicSkinManager {
     }
     Start-DynamicManagerStartup
   })
+  $faultHandler=[Windows.Threading.DispatcherUnhandledExceptionEventHandler]{
+    param($sender,$eventArgs)
+    Invoke-DynamicManagerDispatcherFault $eventArgs
+  }
+  $window.Dispatcher.Add_UnhandledException($faultHandler)
   try {
     if($WindowInitializer){& $WindowInitializer $window}
+    $script:SkinManager.Workspace=$window.Resources['MineCodexWorkspace']
+    Initialize-DynamicStudioControls
     Update-DynamicManagerButtons
     $windowLife=@{closed=$false;frame=$null}
     $window.Add_Closed({$windowLife.closed=$true;if($windowLife.frame){$windowLife.frame.Continue=$false}}.GetNewClosure())
@@ -408,6 +379,7 @@ function Show-DynamicSkinManager {
     }
   }
   finally {
+    $window.Dispatcher.Remove_UnhandledException($faultHandler)
     Save-DynamicManagerOpacity
     $script:SkinManager.OpacityTimer.Stop()
     $script:SkinManager.SourceTimer.Stop()
@@ -433,12 +405,21 @@ function Save-DynamicManagerOpacity {
   $pending=$ui.PendingOpacity
   try{
     . (Join-Path $PSScriptRoot 'wallpaper-library.ps1')
-    $saved=Set-DynamicWallpaperPreviewLevel -StateRoot $ui.StateRoot -Id $pending.Id -Level $pending.Value
+    $saved=Set-DynamicWallpaperPreviewLevel -StateRoot $ui.StateRoot -Id $pending.Id -Level $pending.Value -LockTimeoutMilliseconds 0
     foreach($item in $ui.Items){if($item.Id -eq $pending.Id){$item|Add-Member -NotePropertyName PreviewLevel -NotePropertyValue $saved.PreviewLevel -Force}}
     $ui.PendingOpacity=$null
     $ui.Controls.PreviewNotice.Text='已保存'
     $ui.Controls.PreviewNotice.Visibility='Collapsed'
   }catch{
+    if($_.Exception -is [TimeoutException] -and $ui.OpacityTimer){
+      if(!$pending.RetryUntil){$pending.RetryUntil=[datetime]::UtcNow.AddSeconds(20)}
+      if([datetime]::UtcNow -lt $pending.RetryUntil){
+        $ui.Controls.PreviewNotice.Text='正在等后台操作完成，稍后会自动保存背景强度。'
+        $ui.Controls.PreviewNotice.Visibility='Visible'
+        $ui.OpacityTimer.Start()
+        return
+      }
+    }
     $failure=Get-DynamicUserFailure $_.Exception SaveOpacity
     $null=Write-DynamicMessageDiagnostic $ui.StateRoot $failure
     $ui.Controls.PreviewNotice.Text='背景强度未能保存，本次调整暂时保留在窗口中。请再次点击“返回图库”重试保存。'

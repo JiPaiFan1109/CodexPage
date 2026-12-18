@@ -81,3 +81,25 @@ test('saving a recovery copy switches subsequent writes to that copy', async () 
   assert.equal((await send('work.save', { workId: 'copy', revision: 1, work: {} })).payload.revision, 2);
   assert.deepEqual(writes, ['copy']);
 });
+
+test('save and save-as report normalized text, keeping words on either side of a URL', async () => {
+  const { validateWork } = await import('../engine/minecodex/schema.mjs');
+  const work = { v: 1, theme: {}, meta: {}, layers: [
+    { type: 'text', id: 'l1', props: { text: '教程 https://example.test/a?q=3，明天看' } },
+    { type: 'text', id: 'l2', props: { text: '保留 {时间}' } },
+    { type: 'text', id: 'l3', props: { text: 'https://example.test' } },
+    { type: 'text', id: 'l4', props: { text: 'www.example.test。下午再看' } },
+  ] };
+  const store = {
+    load: () => ({ work, revision: 1 }),
+    save: (id, revision, input) => ({ revision: revision + 1, work: validateWork(input).work }),
+    create: input => ({ id: 'copy', revision: 1, work: validateWork(input).work }),
+  };
+  const editor = createEditorSession({ store, workId: 'fixture', getAppearance: () => ({}) });
+  const send = (type, payload) => editor.receive(origin, envelope(type, payload));
+  await send('editor.ready');
+  const expected = [{ id: 'l1', text: '教程，明天看' }, { id: 'l3', text: '写点什么' }, { id: 'l4', text: '。下午再看' }];
+  assert.deepEqual((await send('work.save', { work, workId: 'fixture', revision: 1 })).payload.textChanges, expected);
+  assert.deepEqual((await send('work.saveAsCopy', { work })).payload.textChanges, expected);
+  assert.equal((await send('work.save', { work: validateWork(work).work, workId: 'copy', revision: 1 })).payload.textChanges, undefined);
+});

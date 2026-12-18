@@ -29,7 +29,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
     work.layers.some(layer => layer.visible !== false && layer.react?.error && layer.react.error !== 'none');
   const sendModule = work.layers.find(layer => layer.type === 'sendButton' && layer.visible !== false);
   const sendButton = composerSelector && sendModule ? createSendButtonEffect(doc, sendModule.props, work, options.resolveBitmap) : null;
-  const sceneWork = sendModule ? { ...work, layers: work.layers.filter(layer => layer.type !== 'sendButton') } : work;
+  let sceneWork = sendModule ? { ...work, layers: work.layers.filter(layer => layer.type !== 'sendButton') } : work;
   root.setAttribute('data-minecodex-overlay', '');
   root.style.pointerEvents = 'none';
   // The root owns the lifecycle, while its two planes stack against the native content.
@@ -47,6 +47,9 @@ export function connectRendererHost(work, root, contract, options = {}) {
   const styles = doc.createElement('style');
   styles.textContent = `
     ${overlay} { display: contents; }
+    @container mcTodo (height < 94px) {
+      ${overlay} [data-minecodex-todo] { visibility: hidden; }
+    }
     ${overlay}:has(> [data-minecodex-plane="opening"]) {
       display: block; position: fixed; inset: 0; z-index: 2147483647;
       width: auto; height: auto; max-width: none; max-height: none;
@@ -85,27 +88,34 @@ export function connectRendererHost(work, root, contract, options = {}) {
       background-image: none !important;
     }
   `;
-  // This desktop puts a project switcher inside the greeting. Keep that
-  // button and the native home icon accessible when the work hides the text.
+  // Project switching is part of the native greeting on some builds.
+  // Hide decorative artwork only, never its interactive equivalents.
   const welcome = `${framed}:has(> ${overlay}[data-minecodex-scene="home"]) ${greeting}`;
-  const icon = '[data-testid="home-icon"]';
+  const icon = selectors.get('home-icon') || '[data-testid="home-icon"]';
   if (work.theme?.hideGreeting) {
+    // A text-only work or the direct shell mount has no framed background.
+    // Scope by live home scene and route rather than the hashed greeting class.
+    const parent = `:is([data-app-shell-frame], body, ${shellSelector}):has(> ${overlay}[data-minecodex-scene="home"])`;
+    const route = `:is(${parent} ${homeSelector}, ${parent}:is(${homeSelector}))`;
+    const action = ':is(button, a, input, select, textarea, summary, [role="button"], [role="link"], [aria-haspopup], [onclick], [contenteditable="true"])';
+    const decorative = `${icon}:not(${action}, [tabindex], ${action} *, :has(${action}, [tabindex]))`;
     const controls = `${welcome} div:has(> ${icon} + .heading-xl)`;
+    const project = `${controls}:has(> .heading-xl ${action})`;
     styles.textContent += `
+      ${route} ${decorative}:not(:is(aside, dialog, [role="dialog"], [role="menu"], ${composerSelector}) *) { display: none !important; }
       ${welcome}:has(${icon} + .heading-xl):not(:has(section:not(:empty))) { padding-bottom: 24px !important; }
       ${welcome}:not(:has(section:not(:empty))) div:has(> ${icon} + .heading-xl) {
         translate: 0 clamp(24px, 5vh, 56px);
       }
-      ${controls} {
-        flex-direction: row; width: fit-content; max-width: 56%; gap: 6px; align-items: center;
+      ${project} {
+        flex-direction: row; width: fit-content; max-width: min(56vw, 100%); gap: 6px; align-items: center;
         background: rgb(var(--mc-ink-base) / .58); border-radius: 18px; padding: 5px 11px;
         backdrop-filter: blur(12px);
       }
-      ${controls} > ${icon} { width: 20px; height: 20px; opacity: .88; flex: none; }
-      ${controls} > .heading-xl { font-size: 0; line-height: 0; min-width: 0; }
-      ${controls} > .heading-xl:not(:has(button,a,[role="button"])) { display: none; }
-      ${controls} > .heading-xl :is(button,a,[role="button"]) {
-        font-size: 13px; line-height: 20px; max-width: 100%;
+      ${controls} > .heading-xl:not(${action}) { font-size: 0; line-height: 0; min-width: 0; }
+      ${controls} > .heading-xl:not(${action}):not(:has(${action})) { display: none; }
+      ${controls} > .heading-xl ${action} {
+        font-size: 13px !important; line-height: 20px !important; min-height: 24px; max-width: 100%;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
     `;
@@ -125,6 +135,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
   let hostState = 'idle';
   let unsubscribe;
   let started = false;
+  let failedStart;
   let frame = null;
   let hiddenRefresh = null;
   let disposed = false;
@@ -138,7 +149,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
     const { left, top } = mountedShell.getBoundingClientRect();
     const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) + 10;
     const input = observedComposer?.getBoundingClientRect();
-    const safeBottom = (input?.height && input.top > safeTop ? input.top : view.innerHeight) - 8;
+    const safeBottom = (input?.height ? Math.min(input.top, view.innerHeight) : view.innerHeight) - 8;
     const set = (name, n) => {
       const value = `${Math.round(n * 100) / 100}px`;
       if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
@@ -201,6 +212,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
     const chat = route(chatSelector);
     if (!shell || home === Boolean(chat) || findVisible(doc, settingsSelector)) {
       clear();
+      failedStart = undefined;
       return;
     }
     const parent = shell.closest('[data-app-shell-frame]') ??
@@ -211,28 +223,33 @@ export function connectRendererHost(work, root, contract, options = {}) {
     if (changedScope) resetChat();
     const context = { scene: home ? 'home' : 'chat', hostState,
       time: doc.documentElement.matches(contract.appearanceSignal.dark) ? 'night' : 'day' };
-    if (root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
-    if (active) active.update(context);
-    else {
+    let drawn = true;
+    if (active) {
+      // Continue observing chat signals even after a failed update. A new
+      // host state can make a previously over-budget plan admissible.
+      drawn = active.update(context);
+    } else {
+      if (failedStart?.shell === shell && failedStart.scene === context.scene && failedStart.time === context.time) return;
+      failedStart = undefined;
       if (options.canMount && !options.canMount()) return;
       parent.append(root);
       mountedShell = shell;
-      if (parent !== shell) {
-        if (view.ResizeObserver) {
-          resize = new view.ResizeObserver(measure);
-          resize.observe(shell);
-          resize.observe(parent);
-        }
+      if (view.ResizeObserver) {
+        resize = new view.ResizeObserver(measure);
+        resize.observe(shell);
+        if (parent !== shell) resize.observe(parent);
       }
       try {
         active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion: attachBuddy, playOpening: !started && options.playOpening !== false });
         started = true;
       } catch (error) {
+        failedStart = { shell, ...context };
         clear();
         throw error;
       }
     }
-    if (parent !== shell) observeBounds();
+    if (drawn && root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
+    observeBounds();
     if (changedScope && chat) {
       const scope = { node: chat, key, observe: observeDesktopChat && key && composerSelector ? createChatStateObserver() : null };
       chatScope = scope;
@@ -241,9 +258,9 @@ export function connectRendererHost(work, root, contract, options = {}) {
           if (chatScope !== scope || scope.failed || !chat.isConnected || !visible(chat) || !Object.is(readChatKey(chat), scope.key) ||
               findVisible(doc, settingsSelector) ||
               !['idle', 'thinking', 'done', 'error'].includes(state)) return false;
-          active.update({ hostState: state });
           hostState = state;
-          return true;
+          // An explicit scope event may retry a transient failure. Automatic frames cannot.
+          return active.update({ hostState: state }, { retry: true });
         } catch (error) {
           options.onError?.(error);
           return false;
@@ -263,8 +280,8 @@ export function connectRendererHost(work, root, contract, options = {}) {
     if (chatScope?.observe) {
       const state = chatScope.observe(readChatSignals(shell, chat, composerSelector, visible, detectQuota));
       if (state !== hostState) {
-        active.update({ hostState: state });
         hostState = state;
+        active.update({ hostState: state });
       }
     }
     if (sendButton) {
@@ -312,7 +329,16 @@ export function connectRendererHost(work, root, contract, options = {}) {
     clear();
     throw error;
   }
-  return Object.freeze({ refresh: scheduleRefresh, dispose() {
+  function updateLayers(next) {
+    if (disposed) return false;
+    const nextScene = sendModule ? { ...next, layers: next.layers.filter(layer => layer.type !== 'sendButton') } : next;
+    if (active && !active.replaceWork(nextScene)) return false;
+    sceneWork = nextScene;
+    failedStart = undefined;
+    scheduleRefresh();
+    return true;
+  }
+  return Object.freeze({ refresh: scheduleRefresh, updateLayers, dispose() {
     if (disposed) return;
     disposed = true;
     observer.disconnect();

@@ -1,10 +1,21 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { launchDay } from './launch.mjs';
 import { attachRendererMediaBinding } from './renderer-media-binding.mjs';
 
+const newWorld = () => 'MineCodex_' + randomUUID().replaceAll('-', '');
+
+// Local IDs are content-addressed. Inline data must also match, but is never
+// sent again for a parameter update. Opening-only media may have been released.
+function mediaKeys(work) {
+  const visible = new Set(work.layers.filter(l => l.visible !== false && l.region !== 'launch').map(l => l.props?.asset));
+  return new Set(work.assets.filter(a => visible.has(a.id)).map(a => JSON.stringify([
+    a.id, a.kind, a.builtin, a.data && createHash('sha256').update(a.data).digest('hex'),
+  ])));
+}
+
 // The caller owns and validates the test browser target before supplying a session.
-export async function applyRendererWorkSession(session, { bundle, contract, prepared, playOpening = true, expectedFrame, onExpired, quality }) {
-  const worldName = `MineCodex_${randomUUID().replaceAll('-', '')}`;
+export async function applyRendererWorkSession(session, { bundle, contract, prepared, playOpening = true, expectedFrame, onExpired, quality, worldName = newWorld() }) {
+  const loadedMedia = mediaKeys(prepared.work);
   const expectedUrl = expectedFrame && expectedFrame.url + (expectedFrame.urlFragment ?? '');
   await session.send('Runtime.enable');
   const { frameTree } = await session.send('Page.getFrameTree');
@@ -13,7 +24,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
       frame.url + (frame.urlFragment ?? '') !== expectedUrl)) return null;
   const { executionContextId: contextId } = await session.send('Page.createIsolatedWorld', { frameId: frame.id, worldName });
   const evaluate = async (expression, timeoutMs) => {
-    const result = await session.send('Runtime.evaluate', { contextId, expression, awaitPromise: true, returnByValue: true }, timeoutMs);
+    const result = await session.send('Runtime.evaluate', { contextId, expression, objectGroup: worldName, awaitPromise: true, returnByValue: true }, timeoutMs);
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   };
@@ -87,6 +98,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         session.off('Runtime.executionContextsCleared', contextLost);
         session.off('Disconnected', contextLost);
         await binding.dispose();
+        await session.send('Runtime.releaseObjectGroup', { objectGroup: worldName }).catch(() => {});
         await recording?.catch(() => {});
       }
     })();
@@ -110,11 +122,17 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         delete globalThis.mineCodexRenew;
         delete globalThis.mineCodexQuality;
         delete globalThis.mineCodexAcceptDocument;
+        delete globalThis.mineCodexUpdate;
+        globalThis.MineCodexRenderer = undefined;
       };
       globalThis.mineCodexAcceptDocument = url => {
         if (location.href !== url) return;
         expectedUrl = url;
         entry.refresh();
+      };
+      globalThis.mineCodexUpdate = work => {
+        if (expectedUrl !== null && location.href !== expectedUrl) return false;
+        return entry.update(work);
       };
       globalThis.mineCodexRenew = () => {
         clearTimeout(timer);
@@ -149,6 +167,12 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
     mounted = true;
     return Object.freeze({
       dispose,
+      async updateWork(next) {
+        if (closing || !contextAlive || next.id !== prepared.id) return false;
+        for (const key of mediaKeys(next.work)) if (!loadedMedia.has(key)) return false;
+        const work = { ...next.work, assets: next.work.assets.map(({ data, ...rest }) => rest) };
+        return evaluate(`globalThis.mineCodexUpdate?.(${JSON.stringify(work)}) ?? false`);
+      },
       acceptDocument: url => evaluate(`globalThis.mineCodexAcceptDocument?.(${JSON.stringify(url)})`),
       stats: () => ({ ...binding.stats(), recorded, writeFailed: Boolean(writeFailure) }),
     });
@@ -160,6 +184,9 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
 
 // The owner supplies the document check for its already verified target.
 export async function followRendererWorkSession(session, { bundle, contract, prepare, acceptsDocument, onError, quality }) {
+  // Chromium reuses a named world in this document. The frame navigation
+  // queue disposes the previous bindings before the name is used again.
+  const worldName = newWorld();
   await session.send('Page.enable');
   let active;
   let activeLoader;
@@ -169,7 +196,7 @@ export async function followRendererWorkSession(session, { bundle, contract, pre
   let mainFrameId;
   let queue = Promise.resolve();
   let closing;
-  function connect(readFrame, sameDocument = false) {
+  function connect(readFrame, sameDocument = false, saved = false) {
     const next = ++generation;
     const operation = queue.then(async () => {
       if (stopped || generation !== next) return;
@@ -181,14 +208,20 @@ export async function followRendererWorkSession(session, { bundle, contract, pre
         await active.acceptDocument(url);
         return;
       }
+      let prepared;
+      if (saved && active && accepted && activeLoader === frame.loaderId) {
+        prepared = await prepare();
+        if (stopped || generation !== next) return;
+        if (await active.updateWork(prepared)) return;
+      }
       const previous = active;
       active = undefined;
       await previous?.dispose();
       if (!accepted) return;
-      const prepared = await prepare();
+      prepared ??= await prepare();
       if (stopped || generation !== next) return;
       const current = await applyRendererWorkSession(session, { bundle, contract, prepared, quality, playOpening: !applied,
-        expectedFrame: frame,
+        expectedFrame: frame, worldName,
         onExpired: () => {
           void queue.then(() => {
             if (!stopped && active === current) return connect(readCurrentFrame);
@@ -239,7 +272,7 @@ export async function followRendererWorkSession(session, { bundle, contract, pre
       await connect(() => frameTree.frame);
     }
     else await queue;
-    return Object.freeze({ dispose });
+    return Object.freeze({ dispose, updateWork: () => connect(readCurrentFrame, false, true) });
   } catch (error) {
     await dispose().catch(() => {});
     throw error;

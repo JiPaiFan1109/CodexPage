@@ -34,7 +34,7 @@ try {
   [IO.File]::WriteAllBytes((Join-Path $serve ('blobs/' + (Sha $image))), $image)
   [IO.File]::WriteAllBytes((Join-Path $serve ('blobs/' + (Sha $remoteThumbBytes))), $remoteThumbBytes)
   $remoteId = 'b' * 32
-  $index = @{ schema = 'codexpage-catalog/1'; generatedAt = '2026-11-21T00:00:00Z'; items = @(
+  $index = @{ schema = 'codexpage-catalog/1'; sequence = 2; generatedAt = '2026-11-21T00:00:00Z'; items = @(
       @{ id = $remoteId; kind = 'Image'; extension = 'png'; name = '云端图片'; size = $image.Length; sha256 = (Sha $image); thumbnailSha256 = (Sha $remoteThumbBytes); thumbnailSize = $remoteThumbBytes.Length }
       @{ id = ('c' * 32); kind = 'MineCodexTheme'; name = '主题'; size = 10; sha256 = (Sha $image); thumbnailSha256 = (Sha $remoteThumbBytes); thumbnailSize = $remoteThumbBytes.Length }
     ) } | ConvertTo-Json -Depth 5 -Compress
@@ -71,6 +71,23 @@ try {
   Assert ($entries.Count -eq 2 -and ($entries.Id -contains $remoteId)) 'A signed catalog must add its supported items'
   $remote = @($entries | Where-Object Id -EQ $remoteId)[0]
   Assert ($remote.ThumbnailPath -and (Sha ([IO.File]::ReadAllBytes($remote.ThumbnailPath))) -eq (Sha $remoteThumbBytes)) 'Remote thumbnail must be downloaded and verified'
+  $floor = Join-Path $state 'cloud-catalog/highest.txt'
+  Assert ([IO.File]::ReadAllText($floor) -eq '2') 'Highest signed sequence must be durable'
+  # Simulate restoring a signed cache on another system without its local floor.
+  [IO.File]::WriteAllText($floor,'0')
+  $null = Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install
+  Assert ([IO.File]::ReadAllText($floor) -eq '2') 'A verified local cache advances the remembered floor'
+  $original = $index
+  $index = $index.Replace('"sequence":2', '"sequence":1').Replace('云端图片','旧版')
+  Write-Catalog ([Convert]::ToBase64String($rsa.SignData([Text.Encoding]::UTF8.GetBytes($index), 'SHA256')))
+  $null = Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install -Refresh
+  Assert (([IO.File]::ReadAllText((Join-Path $state 'cloud-catalog/index.json')) | ConvertFrom-Json).sequence -eq 2) 'Signed rollback refused'
+  [IO.File]::WriteAllText((Join-Path $state 'cloud-catalog/index.sig'), 'broken')
+  $entriesAfterDamage = @(Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install -Refresh)
+  Assert ($entriesAfterDamage.Count -eq 1) 'Removing the cache signature cannot reset the floor'
+  $index = $original
+  Write-Catalog $signature
+  $null = Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install -Refresh
   $cached = @(Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install)
   Assert ($cached.Count -eq 2) 'The verified catalog must be usable offline from the cache'
   [IO.File]::WriteAllText((Join-Path $state 'cloud-catalog/index.json'), $index.Replace('云端图片', '改过的名字'))

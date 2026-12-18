@@ -8,6 +8,7 @@ param(
   [string]$MineCodexSdkPackage,
   [string]$MineCodexNodeRuntime,
   [switch]$MineCodexSmoke,
+  [switch]$ManagerLaunch,
   [string]$UpdateReadyToken
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +25,8 @@ if (-not $StateRoot) {
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
 $StateRoot = [IO.Path]::GetFullPath($StateRoot).TrimEnd('\')
 $mineCodexMutex=$null
+$managerGateBusy=$false
+try{
 # Both initializers run while this script is active. Keep their script scope so
 # the dot-sourced workspace functions also resolve when the entry point is invoked with &.
 $mineCodexInitializer=$null
@@ -65,8 +68,16 @@ if($MineCodexSdkPackage -or $MineCodexNodeRuntime -or $MineCodexSmoke){
       $window.WindowStartupLocation='Manual'
       $window.Left=-10000
       $window.Top=-10000
-      $window.Add_ContentRendered({
+      $manager=$script:SkinManager
+      $deadline=[DateTime]::UtcNow.AddMinutes(2)
+      $ready=[Windows.Threading.DispatcherTimer]::new()
+      $ready.Interval=[timespan]::FromMilliseconds(100)
+      $ready.Add_Tick({
+        if((!$manager.StartupStarted -or $manager.Busy) -and [DateTime]::UtcNow -lt $deadline){return}
+        # Stop before dispatching. Closing the editor can raise ContentRendered again.
+        $ready.Stop()
         try{
+          if(!$manager.StartupStarted -or $manager.Busy -or $manager.WorkError){throw 'Works did not load.'}
           $click=[Windows.Controls.Button]::ClickEvent
           $workspace.Entry.RaiseEvent([Windows.RoutedEventArgs]::new($click))
           if($workspace.Panel.Visibility -ne 'Visible'){throw 'Works did not open.'}
@@ -78,6 +89,7 @@ if($MineCodexSdkPackage -or $MineCodexNodeRuntime -or $MineCodexSmoke){
         }catch{$workspace.State.smokeError=$_.Exception.Message}
         finally{$window.Close()}
       }.GetNewClosure())
+      $ready.Start()
       $smokeState.state=$workspace.State
     }
   }
@@ -101,7 +113,11 @@ if (-not $PrepareOnly -and ($InstallRoot -ine [IO.Path]::GetFullPath((Split-Path
 $updateGate=$null
 try{
   if(-not $PrepareOnly){$updateGate=[IO.File]::Open((Join-Path $InstallRoot '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)}
-}catch{throw 'CodexPage 正在更新，请等待安装完成后重新打开。'}
+}catch{
+  $managerGateBusy=($_.Exception.GetBaseException().HResult -band 65535) -in @(32,33)
+  if($managerGateBusy){throw 'CodexPage 正在更新，请等待安装完成后重新打开。'}
+  throw
+}
 try{
 . (Join-Path $PSScriptRoot 'media.ps1')
 Initialize-DynamicMedia -InstallRoot $InstallRoot
@@ -143,3 +159,14 @@ if($MineCodexSmoke){
   'PASS manager entry, Works, save, thumbnail and selected work restoration'
 }
 }finally{if($updateGate){$updateGate.Dispose()}}
+}catch{
+  if(!$ManagerLaunch){throw}
+  $failure=$_
+  try{
+    . (Join-Path $PSScriptRoot 'user-messages.ps1')
+    $stage=if($managerGateBusy){'update-gate'}else{'startup'}
+    Write-DynamicManagerFault $StateRoot $stage $failure
+  }catch{}
+  if($managerGateBusy){exit 23}
+  exit 24
+}

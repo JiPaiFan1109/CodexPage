@@ -57,6 +57,13 @@ try{
   $script:SkinManager=@{Busy=$false;PrepareOnly=$false;Items=@();Connection=@{Reason='waiting-visible'};ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(-1)}
   & $tick
   Assert ($script:requested -eq 'ConnectionProbe') 'Pending idle timer did not request read-only verification'
+  $script:SkinManager.Controls=@{ConfirmationOverlay=@{Visibility='Visible'}}
+  $script:SkinManager.PendingHandoff='queued-stage'
+  $script:requested=$null
+  & $tick
+  Assert ($script:requested -eq 'ConnectionProbe' -and $script:SkinManager.PendingHandoff -eq 'queued-stage') 'Queued handoff blocked the probe that dismisses its prompt'
+  $script:SkinManager.PendingHandoff=$null
+  $script:SkinManager.Controls.ConfirmationOverlay.Visibility='Collapsed'
   foreach($guard in @('busy','preview','not-due','connected')){
     $script:requested=$null
     $script:SkinManager.Busy=$guard -eq 'busy';$script:SkinManager.PrepareOnly=$guard -eq 'preview'

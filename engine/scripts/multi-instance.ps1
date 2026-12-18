@@ -135,9 +135,7 @@ function Get-DreamSkinUpdateRecoveryCandidate {
 # stopped and never produces a prompt.
 # ---------------------------------------------------------------------------
 
-$script:DreamSkinLaunchGuardImmediateSeconds = 4
-$script:DreamSkinLaunchGuardIdleSeconds = 90
-$script:DreamSkinLaunchGuardHiddenSeconds = 20
+$script:DreamSkinLaunchGuardHiddenSeconds = 10
 $script:DreamSkinLaunchGuardWindow = [TimeSpan]::FromMinutes(10)
 $script:DreamSkinLaunchGuardLimit = 3
 
@@ -164,17 +162,36 @@ namespace CodexPage {
       return ids;
     }
 
-    // Cheap wake-up for the monitor: returns true as soon as a process with the
-    // given name appears that was not in the known set. Process enumeration does
-    // not use WMI, so polling a few times per second stays inexpensive.
+    // Full process snapshots are expensive on busy Windows desktops.
+    // After two quiet seconds, check for renewed activity without enumerating
+    // the process table on every tick. No input content is read or stored.
     public static bool WaitForNewProcess(string name, int[] known, int timeoutMilliseconds, int pollMilliseconds) {
       var baseline = new HashSet<int>(known ?? new int[0]);
-      var deadline = DateTime.UtcNow.AddMilliseconds(Math.Max(0, timeoutMilliseconds));
-      while (true) {
-        foreach (var id in Snapshot(name)) if (!baseline.Contains(id)) return true;
-        var remaining = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
-        if (remaining <= 0) return false;
-        Thread.Sleep(Math.Min(Math.Max(pollMilliseconds, 50), remaining));
+      var watch = Stopwatch.StartNew();
+      int tick = Math.Max(pollMilliseconds, 50);
+      bool quiet = false;
+      long next = 0;
+      while (watch.ElapsedMilliseconds < timeoutMilliseconds) {
+        bool idle = (DateTime.UtcNow - LastInputUtc()).TotalSeconds > 2;
+        if ((quiet && !idle) || watch.ElapsedMilliseconds >= next) {
+          foreach (var id in Snapshot(name)) if (!baseline.Contains(id)) return true;
+          next = watch.ElapsedMilliseconds + (idle ? 3L * tick : tick);
+        }
+        quiet = idle;
+        long remaining = Math.Min(next, timeoutMilliseconds) - watch.ElapsedMilliseconds;
+        if (remaining > 0) Thread.Sleep((int)Math.Min(quiet ? Math.Min(tick, 100) : tick, remaining));
+      }
+      return false;
+    }
+
+    public static void WaitForSession(string root, int timeoutMilliseconds) {
+      var state = System.IO.Path.Combine(root, "state.json");
+      var recovery = System.IO.Path.Combine(root, "recovery-intent.json");
+      var watch = Stopwatch.StartNew();
+      while (!System.IO.File.Exists(state) && !System.IO.File.Exists(recovery)) {
+        long remaining = timeoutMilliseconds - watch.ElapsedMilliseconds;
+        if (remaining <= 0) return;
+        Thread.Sleep((int)Math.Min(300, remaining));
       }
     }
 
@@ -189,12 +206,12 @@ namespace CodexPage {
 
     public static bool HasVisibleWindow(int processId) {
       bool found = false;
-      EnumWindows((window, parameter) => {
+      bool complete = EnumWindows((window, parameter) => {
         uint owner; GetWindowThreadProcessId(window, out owner);
         if (owner == (uint)processId && IsWindowVisible(window)) { found = true; return false; }
         return true;
       }, IntPtr.Zero);
-      return found;
+      return found || !complete;
     }
   }
 }
@@ -278,15 +295,19 @@ function Get-DreamSkinLaunchGuardDecision {
   $recent = @($History | Where-Object { $_.ToUniversalTime() -gt $Now.ToUniversalTime().Subtract($script:DreamSkinLaunchGuardWindow) })
   if ($recent.Count -ge $script:DreamSkinLaunchGuardLimit) { return 'throttled' }
   $age = ($Now.ToUniversalTime() - $created).TotalSeconds
-  if ($age -lt 0) { $age = 0 }
-  if ($age -le $script:DreamSkinLaunchGuardImmediateSeconds) { return 'replace' }
-  # Without a visible window the user cannot have worked in this instance yet.
-  if (-not $HasVisibleWindow -and $age -le $script:DreamSkinLaunchGuardHiddenSeconds) { return 'replace' }
-  if ($age -le $script:DreamSkinLaunchGuardIdleSeconds) {
-    $lastInput = ConvertTo-DreamSkinUtcTime $LastInputUtc
-    if ($lastInput -and $lastInput -le $created.AddMilliseconds(500)) { return 'replace' }
-  }
-  return 'in-use'
+  if ($age -lt 0 -or $age -gt $script:DreamSkinLaunchGuardHiddenSeconds -or $HasVisibleWindow) { return 'in-use' }
+  if ([string]::IsNullOrWhiteSpace($Process.CommandLine) -or
+      $Process.CommandLine -match '(?i)--(?:remote-debugging|user-data-dir|profile-directory|type[= ])') { return 'other-profile' }
+  # Only a plain launch and one supported deep link can be replayed
+  # without silently discarding a file, profile or other startup options.
+  $match = [regex]::Match($Process.CommandLine, '^\s*(?:"[^"]+"|\S+)(?:\s+(?<args>.+?))?\s*$')
+  if (!$match.Success) { return 'other-profile' }
+  $tail = $match.Groups['args'].Value.Trim()
+  if ($tail -and ($tail -cnotmatch '^--single-argument\s+(?:"[^"]+"|[^\s"]+)$' -or
+      !(Get-DreamSkinLaunchForwardUrl $tail))) { return 'other-profile' }
+  $lastInput = ConvertTo-DreamSkinUtcTime $LastInputUtc
+  if (!$lastInput -or $lastInput -ge $created) { return 'in-use' }
+  return 'replace'
 }
 
 function Write-DreamSkinLaunchGuardLog {
@@ -309,19 +330,51 @@ function Test-DreamSkinUpdateGateBusy {
   } catch { return $true }
 }
 
+function Get-DreamSkinGuardUtcNow { return [DateTime]::UtcNow }
+
 function Stop-DreamSkinUnconnectedCodex {
   param($Process, [object[]]$Processes)
-  # Re-check identity right before stopping: the process must still be the
-  # same executable started at the same time (no PID reuse).
-  $live = Get-Process -Id ([int]$Process.ProcessId) -ErrorAction SilentlyContinue
-  if (-not $live) { return $true }
+  # Pin each process handle before checking identity so a reused PID cannot
+  # redirect the operation. A child without a verifiable identity is left alone.
+  $mainId=[int]$Process.ProcessId
   $created = ConvertTo-DreamSkinUtcTime $Process.CreationDate
-  try { $liveStarted = $live.StartTime.ToUniversalTime() } catch { return $false }
-  if (-not $created -or [Math]::Abs(($liveStarted - $created).TotalSeconds) -gt 1) { return $false }
-  if (-not (Test-DreamSkinPathEqual $live.Path $Process.ExecutablePath)) { return $false }
-  $children = @($Processes | Where-Object { [int]$_.ParentProcessId -eq [int]$Process.ProcessId -and (Test-DreamSkinPathEqual $_.ExecutablePath $Process.ExecutablePath) })
-  Stop-Process -Id ([int]$Process.ProcessId) -Force -ErrorAction SilentlyContinue
-  foreach ($child in $children) { Stop-Process -Id ([int]$child.ProcessId) -Force -ErrorAction SilentlyContinue }
+  if (!$created) { return $false }
+  $children = @($Processes | Where-Object { [int]$_.ParentProcessId -eq $mainId -and (Test-DreamSkinPathEqual $_.ExecutablePath $Process.ExecutablePath) })
+  $pinned = @()
+  try {
+    foreach ($candidate in @($Process) + $children) {
+      $live = Get-Process -Id ([int]$candidate.ProcessId) -ErrorAction SilentlyContinue
+      if (!$live) {
+        if ($candidate.ProcessId -eq $mainId) { return $false }
+        continue
+      }
+      $pinned += $live
+      $expected = ConvertTo-DreamSkinUtcTime $candidate.CreationDate
+      $null = $live.Handle
+      if (!$expected -or [Math]::Abs(($live.StartTime.ToUniversalTime() - $expected).TotalMilliseconds) -gt 10 -or
+          !(Test-DreamSkinPathEqual $live.Path $candidate.ExecutablePath)) { return $false }
+    }
+    # The app might have shown its first window or received input since
+    # the monitor sampled it. Fail closed on every ambiguous observation.
+    foreach ($live in $pinned) {
+      if (Test-DreamSkinProcessHasVisibleWindow $live.Id) { return $false }
+    }
+    $inputTime = ConvertTo-DreamSkinUtcTime (Get-DreamSkinLastInputUtc)
+    $age = ((Get-DreamSkinGuardUtcNow) - $created).TotalSeconds
+    if (!$inputTime -or $inputTime -ge $created -or $age -lt 0 -or
+        $age -gt $script:DreamSkinLaunchGuardHiddenSeconds -or $pinned[0].HasExited) { return $false }
+    Stop-Process -InputObject $pinned[0] -Force -ErrorAction Stop
+    foreach ($live in $pinned | Select-Object -Skip 1) {
+      # Once the browser exits, a child racing to exit must not cancel
+      # the replacement and leave the user with no window.
+      try { if (!$live.HasExited) { Stop-Process -InputObject $live -Force -ErrorAction SilentlyContinue } } catch { }
+    }
+  } catch { return $false }
+  finally {
+    foreach ($live in $pinned) {
+      if ($live -is [IDisposable]) { $live.Dispose() }
+    }
+  }
   # Wait for the browser process and its children so the connected start that
   # follows does not see a half-closed instance.
   $ids = @([int]$Process.ProcessId) + @($children | ForEach-Object { [int]$_.ProcessId })
@@ -491,9 +544,9 @@ function Invoke-DreamSkinInstanceMonitor {
     while ($MaxCycles -eq 0 -or $cycle -lt $MaxCycles) {
       $cycle++
       $operation = $null
-      $state = $null; $endpoints = @()
+      $state = $null; $endpoints = @(); $knownIds = $null; $waitForSession = $false
       try {
-        try { $operation = Enter-DreamSkinOperationLock } catch { Start-Sleep -Seconds 2; continue }
+        try { $operation = Enter-DreamSkinOperationLock -TimeoutMilliseconds 0 } catch { Start-Sleep -Seconds 2; continue }
         if ($cleanupPending) { Remove-DreamSkinOrphanWatchers $StateRoot; $cleanupPending = $false }
         if ([datetime]::UtcNow -ge $nextHousekeeping) {
           $null = Invoke-DreamSkinStateCleanup $StateRoot
@@ -505,9 +558,16 @@ function Invoke-DreamSkinInstanceMonitor {
           foreach ($key in @($workers.Keys)) { Stop-DreamSkinInstanceWorker $workers[$key] -Remove; $workers.Remove($key) }
           $lastState = $null
           $guard = @{}
+          $waitForSession = ![IO.File]::Exists((Join-Path $StateRoot 'state.json')) -and
+            ![IO.File]::Exists((Join-Path $StateRoot 'recovery-intent.json'))
           $lastVideoAvailable = $null; $videoRetryAt = [datetime]::MinValue
-          $status = [pscustomobject]@{ UpdatedAt = [datetime]::UtcNow.ToString('o'); Enabled = $false; VerifiedConnections = 0; AdditionalWatchers = 0; Ports = @(); ProcessesWithoutConnection = @() }
+          # Publish this flag first, under the same lock as restore/apply,
+          # only after watcher cleanup. The task shim can then avoid keeping
+          # an idle PowerShell process alive on a deliberately restored install.
+          $restored = $waitForSession -and [IO.File]::Exists((Join-Path $StateRoot 'paused'))
+          $status = [pscustomobject]@{ IdleAfterRestore = $restored; UpdatedAt = [datetime]::UtcNow.ToString('o'); Enabled = $false; VerifiedConnections = 0; AdditionalWatchers = 0; Ports = @(); ProcessesWithoutConnection = @() }
           Write-DreamSkinInstanceStatus $status $workers $StateRoot
+          if ($restored) { return }
         } else {
           # All instances follow the same committed theme; a new apply restarts children with new video metadata.
           $revisionPath = Join-Path $StateRoot 'state.json'
@@ -520,7 +580,10 @@ function Invoke-DreamSkinInstanceMonitor {
           $lastState = $revision
           if ([datetime]::UtcNow -ge $installRefresh) { $installs = @(Get-DreamSkinRegisteredCodexInstalls); $installRefresh = [datetime]::UtcNow.AddSeconds(60) }
           foreach ($cacheKey in @($endpointCache.Keys)) { if ($endpointCache[$cacheKey].Until -lt [datetime]::UtcNow) { $endpointCache.Remove($cacheKey) } }
-          $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'")
+          $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction Stop)
+          # Record the same snapshot used by the guard. A launch during
+          # endpoint validation must wake us, not become part of the baseline.
+          $knownIds = [int[]]@($processes | ForEach-Object { $_.ProcessId })
           $unknown = @($processes | Where-Object { $p = $_; $p.ExecutablePath -and @($installs | Where-Object { Test-DreamSkinPathEqual $_.Executable $p.ExecutablePath }).Count -eq 0 })
           if ($unknown.Count -gt 0 -and [datetime]::UtcNow -ge $unknownInstallRetry) {
             # A Codex update installs a new package path; discover it immediately.
@@ -546,6 +609,7 @@ function Invoke-DreamSkinInstanceMonitor {
               $videoAvailable = [bool]$videoAlive
               if (-not $videoAlive -and [datetime]::UtcNow -ge $videoRetryAt) {
                 $videoRetryAt = [datetime]::UtcNow.AddSeconds(15)
+                $recovered = $null
                 try {
                   # Recover the shared video service after logout/reboot without reopening any Codex window.
                   . (Join-Path $PSScriptRoot 'video-windows.ps1')
@@ -559,6 +623,10 @@ function Invoke-DreamSkinInstanceMonitor {
                   $lastState = [IO.File]::ReadAllText((Join-Path $StateRoot 'state.json'))
                   $videoAvailable = $true
                 } catch {
+                  if ($recovered -and $recovered.Process -and -not $recovered.Process.HasExited) {
+                    Stop-Process -InputObject $recovered.Process -Force -ErrorAction SilentlyContinue
+                    [void]$recovered.Process.WaitForExit(5000)
+                  }
                   Write-DreamSkinMonitorError $logDir ('Video unavailable; using image background while retrying: ' + $_.Exception.Message)
                 }
               }
@@ -617,9 +685,18 @@ function Invoke-DreamSkinInstanceMonitor {
       } finally { if ($operation) { Exit-DreamSkinOperationLock $operation } }
       $delay = $PollMilliseconds
       if ($PollMilliseconds -gt 0 -and (-not $state -or $endpoints.Count -eq 0)) { $delay = [Math]::Max($delay, 15000) }
-      # Wake early when a new Codex process appears so the guard can act
-      # before its window is in use.
-      if ($delay -gt 0) { $null = Wait-DreamSkinCodexLaunch -KnownProcessIds @(Get-DreamSkinCodexProcessIds) -TimeoutMilliseconds $delay }
+      if ($delay -gt 0) {
+        if ($waitForSession) {
+          # Restored or disabled: no process scan until a new session exists.
+          try { [CodexPage.LaunchGuardProbe]::WaitForSession($StateRoot, $delay) }
+          catch { Start-Sleep -Milliseconds $delay }
+        } elseif ($null -ne $knownIds -and !$lastError) {
+          $null = Wait-DreamSkinCodexLaunch -KnownProcessIds $knownIds -TimeoutMilliseconds $delay
+        } else {
+          # A failed process query is not an empty inventory. Avoid a retry loop.
+          Start-Sleep -Milliseconds $delay
+        }
+      }
     }
   } finally {
     foreach ($key in @($workers.Keys)) { Stop-DreamSkinInstanceWorker $workers[$key] }

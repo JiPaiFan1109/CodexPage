@@ -24,16 +24,16 @@
 ## 界面与功能
 
 <p align="center">
-  <img src="docs/images/codexpage-library.jpg" width="1100" alt="CodexPage 4.0 主界面，左侧可切换本地壁纸、Wallpaper 和 MineCodex，右侧是壁纸库">
+  <img src="docs/images/library-4.1.png" width="1100" alt="CodexPage 4.1 中的 MineCodex 主题库，左侧是收藏与连接状态，右侧可搜索、预览和下载">
 </p>
 
 - **自动识别 Codex**　自动检测本机安装的 Codex。应用壁纸后，仍可从任务栏或开始菜单启动。
 - **图片与动态壁纸**　支持照片、视频和动图，三款默认视频壁纸可按需下载。
-- **Wallpaper Engine**　在「Wallpaper」中选用本机壁纸，兼容的图片和视频无需复制。
-- **壁纸管理**　按类型筛选，长按拖动排序，右键可预览、应用、重命名或删除。
-- **MineCodex 主题**　提供 [13 套主题](docs/images/minecodex-library.jpg)，支持自定义背景、启动动画、模块和发送按钮。
+- **我的创作**　双击本机作品继续编辑。点心形图标，把常用的主题或壁纸放进「我的收藏」。
+- **全部主题**　按主题、视频或图片筛选，搜索名称、调整排序和卡片密度，右键打开更多操作。
+- **MineCodex 主题**　提供 [13 套主题](docs/images/library-4.1.png)，可自定义背景、启动动画、模块和发送按钮。部分示意封面与下载后的画面不同。
 - **CodexPage 码**　把主题和素材一起发给朋友，对方导入后可直接使用或继续编辑。
-- **恢复原样**　点右上角「…」，选择「恢复原始外观」。
+- **恢复原样**　点右上角「…」，选择「恢复原始外观」。此后用快捷方式打开 Codex 会保留原样。想重新连接时，点击左下角的 Codex 图标。
 
 <details>
 <summary>查看 Codex 动态背景效果</summary>
@@ -49,22 +49,22 @@
 需要 **Windows x64** 和 **Microsoft Store 版 Codex**。应用约占 100 MiB，壁纸和缓存另计。
 
 1. [下载 Windows 安装包](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe)，双击运行。
-2. 打开 CodexPage，点「导入壁纸」选择图片或视频，或直接选用库中的壁纸。
-3. 点「预览壁纸」确认效果，再点「应用壁纸」。如需重启 Codex，请先保存工作。
+2. 在「全部主题」选择壁纸，或点右上角「导入」→「导入图片」或「导入视频」。GIF 和 APNG 也从「导入视频」打开。
+3. 点「专注预览」查看效果，再点「应用到 Codex」。如需重启 Codex，请先保存工作。
 
 **升级**　退出 CodexPage 后安装到原目录，壁纸库和设置会保留。升级后重新应用壁纸。
 
 ### 在 MineCodex 创作主题
 
-1. 打开左侧「MineCodex」，点「新建作品」。也可以点封面箭头下载主题，再双击打开。
+1. 点「新建作品」，或在「全部主题」里选一套主题，点「下载主题」。下载后双击卡片就能编辑。
 2. 在右侧选择背景、启动动画和模块。在左侧预览区拖动时钟、待办和小玩偶，调整位置。
 3. 上拉复杂度滑条，还能更换发送按钮，让小玩偶在任务运行、成功或失败时做出不同反应。
 4. 作品会自动保存。点「预览」查看效果，想自己使用时再点「应用到 Codex」。
 
 ### 用 CodexPage 码分享和再创作
 
-- **分享**　在「我的作品」选好主题，点「生成 CodexPage 码」→「上传并复制 CodexPage 码」，发给朋友。
-- **导入**　在 MineCodex 点「导入 CodexPage 码」，粘贴收到的码，点「导入作品」。
+- **分享**　在「我的创作」右键点击本地作品，选择「分享作品」→「上传并复制 CodexPage 码」。
+- **导入**　点「导入」→「导入 CodexPage 码」，粘贴收到的码，点「导入作品」。
 - **再创作**　双击导入的作品即可编辑副本，不会影响原作。改好后生成新码，就能发回给朋友。
 
 生成码时会上传主题和素材，**拿到码的人都能下载**。分享前请检查是否含有私人信息。待办内容只保存在本机。
@@ -75,6 +75,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-17 | [4.1.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.0) | 合并主题库与创作入口，新增收藏与搜索，修复首次恢复原始外观误报 |
 | 2026-12-15 | [4.0.4](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.4) | 新增自动和三档手动画质，减少静止图层的重复绘制 |
 | 2026-12-15 | [4.0.3](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.3) | 统一显示本机小玩偶，支持精灵图检查与导入，新增拖动、跟随和抛球互动 |
 | 2026-12-14 | [4.0.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.2) | 修复切换首页和对话时偶尔闪出旧壁纸的问题 |
@@ -85,7 +86,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.0.4 发布说明](docs/releases/v4.0.4.md) · [完整更新记录](CHANGELOG.md)
+[4.1.0 发布说明](docs/releases/v4.1.0.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 
@@ -95,7 +96,7 @@
 | --- | --- |
 | 图片 | PNG、JPG/JPEG、WebP、BMP、TIFF、AVIF，单张最大 10 MiB |
 | 视频与动图 | 常见视频、GIF、APNG，单个源文件最大 2 GiB。预览和应用时均静音 |
-| Wallpaper Engine | 支持本地图片和视频。Scene、Web 壁纸仅显示预览图或预览动画 |
+| 旧版外部引用 | 可继续使用原有引用，请保留对应的源文件 |
 
 <details>
 <summary>导入细节与限制</summary>
@@ -103,7 +104,7 @@
 - 图片最长边不超过 16,384 像素，总计不超过 5,000 万像素。BMP、TIFF 和 AVIF 转为 PNG，不支持多页图片。
 - H.264 MP4 在 1920 × 1080、60 fps、128 MiB 以内，且音轨为 AAC 或无音轨时可直接导入。
 - 首次转换时联网下载并校验 FFmpeg。需要转换的视频由 Windows Media Foundation 输出为最高 1080p、30 fps 的静音 MP4。文件过大时请先剪短，应用不会自动裁切。
-- 请保留 Wallpaper Engine 的源文件。磁盘重新接入后可刷新列表，需要转换的素材会额外占用缓存空间。
+- 4.1.0 起移除了 Wallpaper Engine 浏览入口。以前导入的引用和转换缓存会保留。若源文件在移动硬盘上，请重新接入后刷新。
 
 </details>
 
@@ -122,7 +123,7 @@
 
 - 默认安装到 `%LOCALAPPDATA%\CodexPage`，无需管理员权限。壁纸库位于安装目录下的 `wallpaper-library`，换目录安装不会自动迁移。
 - 每天首次打开时自动检查更新，也可在右上角「…」里选择「检查更新」。确认更新后，程序会下载、校验并安装。
-- [发行页](https://github.com/JiPaiFan1109/CodexPage/releases)提供含运行环境的 Windows x64 ZIP 包。完整解压后运行 `Install.cmd`。GitHub 自动生成的源码 ZIP 不含运行环境。
+- [发行页](https://github.com/JiPaiFan1109/CodexPage/releases)提供含运行环境的 Windows x64 ZIP 包。完整解压后运行 `Install.cmd`。GitHub 自动生成的源码 ZIP 不含运行环境和部分历史素材。要构建或运行完整测试，请用 Git 克隆仓库并选择对应标签。
 - 安装包暂未使用 Windows 发布者证书签名，可通过 [SHA-256 校验文件](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe.sha256) 核对下载。
 
 </details>

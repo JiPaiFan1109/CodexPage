@@ -25,9 +25,13 @@ function Invoke-DreamSkinNative {
   [pscustomobject]@{ExitCode=$code;Output=@((@{targets=@(@{result=$r})}|ConvertTo-Json -Depth 8))}
 }
 function Invoke-DynamicEngine {
-  param($StateRoot,[switch]$ConnectionOnly)
+  param($StateRoot,[switch]$ConnectionOnly,[switch]$AutomaticConnection)
   $mode=[IO.File]::ReadAllText((Join-Path $StateRoot 'mode'))
-  if($mode -in @('healthy','preview')){throw 'Healthy/preview startup must never invoke engine'}
+  if($mode -in @('healthy','preview','restored')){throw 'Healthy/preview startup must never invoke engine'}
+  if($mode -eq 'deferred'){
+    if(!$AutomaticConnection -or !$ConnectionOnly){throw 'Missing automatic connection flag'}
+    return $false
+  }
   if($mode -eq 'cancel'){throw [OperationCanceledException]::new('cancelled')}
   if($mode -eq 'failure'){throw '应用失败：cdp-endpoint-unavailable'}
   if($mode -eq 'pending' -and -not $ConnectionOnly){throw 'Connect did not forward connection-only mode'}
@@ -39,14 +43,14 @@ function Invoke-DynamicEngine {
   [IO.File]::WriteAllText((Join-Path $fixture 'skin-manager.ps1'),(". '"+(Join-Path $repo 'scripts/skin-manager.ps1').Replace("'","''")+"'"),[Text.UTF8Encoding]::new($true))
   [IO.File]::WriteAllText((Join-Path $fixture 'wallpaper-library.ps1'),@'
 function Initialize-DynamicDefaultWallpapers {param($StateRoot,$InstallRoot)}
-function Get-DynamicWallpaperStatus {param($StateRoot);[pscustomobject]@{CurrentId=$null;Error=$null}}
+function Get-DynamicWallpaperStatus {param($StateRoot);[pscustomobject]@{CurrentId=$null;Error=$null;Paused=([IO.File]::ReadAllText((Join-Path $StateRoot 'mode')) -eq 'restored')}}
 function Get-DynamicWallpaperItems {param($StateRoot);if([IO.File]::ReadAllText((Join-Path $StateRoot 'mode')) -eq 'library-failure'){throw 'fixture library read denied'};return @([pscustomobject]@{Id='saved-wallpaper'})}
 function Test-DynamicOperationCancelled {param($Exception);while($Exception){if($Exception -is [OperationCanceledException]){return $true};$Exception=$Exception.InnerException};return $false}
 '@)
   $window=New-DynamicSkinManagerWindow
   $controls=@{}
   foreach($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $repo 'scripts/skin-manager.xaml')),'x:Name="([^"]+)"')){$controls[$match.Groups[1].Value]=$window.FindName($match.Groups[1].Value)}
-  foreach($mode in @('library-failure','cancel','failure','success','healthy','preview','pending')){
+  foreach($mode in @('library-failure','restored','deferred','cancel','failure','success','healthy','preview','pending')){
     if($mode -eq 'pending'){Remove-Item -LiteralPath (Join-Path $fixture 'connected')}
     [IO.File]::WriteAllText((Join-Path $fixture 'mode'),$mode)
     $script:SkinManager=@{Window=$window;Controls=$controls;ModuleRoot=$fixture;InstallRoot=$fixture;StateRoot=$fixture;Busy=$false;PrepareOnly=$false;Selected=$null;Status=[pscustomobject]@{Error=$null;CurrentId=$null};Connection=[pscustomobject]@{Available=$true;Connected=$false};Timer=[Windows.Threading.DispatcherTimer]::new()}
@@ -69,7 +73,7 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
       continue
     }
     Assert ($script:SkinManager.Items.Count -eq 1 -and $script:SkinManager.Items[0].Id -eq 'saved-wallpaper') 'Connection began before saved wallpapers were displayed'
-    $expectedOperation=if($mode -eq 'preview'){'Refresh'}else{'Open'}
+    $expectedOperation=if($mode -in @('preview','restored')){'Refresh'}else{'Open'}
     Assert ($script:SkinManager.PendingOperation -eq $expectedOperation -and $script:SkinManager.Busy) 'Startup did not enter connection work'
     Assert (-not $controls.OpenButton.IsEnabled -and $controls.ConnectionLoading.Visibility -eq 'Visible') 'Connecting must disable duplicate clicks and show loading'
     Assert ($controls.ConnectionBadge.Visibility -eq 'Collapsed') 'Startup must not show a red cross while connecting'
@@ -82,7 +86,13 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
     Assert (-not $script:SkinManager.Busy) 'Worker did not release busy state'
     if($mode -ne 'preview'){Assert $controls.OpenButton.IsEnabled 'Worker did not restore click availability'}
     Assert ($controls.ConnectionLoading.Visibility -eq 'Collapsed') 'Spinner remained after connection finished'
-    if($mode -in @('success','healthy','preview')){
+    if($mode -eq 'restored'){
+      Assert (!$script:SkinManager.Connection.Connected -and $controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Restored manager opened a restart prompt'
+      Assert (!(Test-Path -LiteralPath (Join-Path $fixture 'connected'))) 'Manager reconnected after restore without consent'
+      Assert ($script:SkinManager.HasCheckedConnection -and !$script:SkinManager.StartupConnectionPending) 'Restored manager should only detect the host once'
+    }elseif($mode -eq 'deferred'){
+      Assert (!$script:SkinManager.Connection.Connected -and $controls.ConfirmationOverlay.Visibility -eq 'Collapsed' -and $controls.OpenButton.IsEnabled) 'Automatic connection demanded restart or blocked an explicit reconnect'
+    }elseif($mode -in @('success','healthy','preview')){
       Assert ($script:SkinManager.Connection.Connected -and $controls.ConnectionLabel.Text -eq '连接成功') 'Successful worker did not update connection badge'
       Assert ($controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Healthy/preview startup unexpectedly invoked the engine'
     }elseif($mode -eq 'pending'){
@@ -94,9 +104,14 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
       $savedItems=$script:SkinManager.Items
       [IO.File]::WriteAllText((Join-Path $fixture 'mode'),'pending-visible')
       Start-DynamicManagerWork ConnectionProbe
+      $probe=$script:SkinManager.ProbeWorker
+      Assert ($probe -and $script:SkinManager.ProbeAsync -and -not $script:SkinManager.Busy -and -not $script:SkinManager.Worker) 'Read-only probe must have its own worker and leave shared actions available'
+      Start-DynamicManagerWork ConnectionProbe
+      Assert ([object]::ReferenceEquals($probe,$script:SkinManager.ProbeWorker)) 'Duplicate probe replaced a pending check'
       $deadline=[datetime]::UtcNow.AddSeconds(15)
-      while(-not $script:SkinManager.Async.IsCompleted){if([datetime]::UtcNow -gt $deadline){throw 'Pending probe timed out'};Start-Sleep -Milliseconds 30}
-      Complete-DynamicManagerWork
+      while(-not $script:SkinManager.ProbeAsync.IsCompleted){if([datetime]::UtcNow -gt $deadline){throw 'Pending probe timed out'};Start-Sleep -Milliseconds 30}
+      Complete-DynamicConnectionProbe
+      Assert (-not $script:SkinManager.ProbeWorker -and -not $script:SkinManager.ProbeAsync -and -not $script:SkinManager.ProbeRunspace -and -not $script:SkinManager.ProbeTimer.IsEnabled) 'Finished probe did not release resources'
       Assert ($script:SkinManager.Connection.Reason -eq 'connected' -and $controls.ConnectionLabel.Text -eq '连接成功') 'Pending worker did not recover after visible verification'
       Assert ($controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Confirmed rendering must dismiss the waiting prompt'
       Assert ([object]::ReferenceEquals($savedItems,$script:SkinManager.Items)) 'Read-only connection probe replaced gallery items'
@@ -116,6 +131,9 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
   }
   'PASS automatic startup worker: gallery failure, cancellation, failure, verified success, healthy reuse, read-only preview, pending recovery, loading and one-shot protection'
 }finally{
+  if($script:SkinManager.ProbeTimer){$script:SkinManager.ProbeTimer.Stop()}
+  if($script:SkinManager.ProbeWorker){$script:SkinManager.ProbeWorker.Stop();$script:SkinManager.ProbeWorker.Dispose()}
+  if($script:SkinManager.ProbeRunspace){$script:SkinManager.ProbeRunspace.Dispose()}
   if($script:SkinManager.Worker){$script:SkinManager.Worker.Stop();$script:SkinManager.Worker.Dispose()}
   if($script:SkinManager.Runspace){$script:SkinManager.Runspace.Dispose()}
   if($window){$window.Close()}

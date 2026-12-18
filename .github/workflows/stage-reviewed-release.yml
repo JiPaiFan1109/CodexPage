@@ -1,5 +1,16 @@
 name: Stage reviewed release draft
 on:
+  workflow_call:
+    inputs:
+      run_id:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+    secrets:
+      UPDATE_SIGNING_KEY_XML:
+        required: true
   workflow_dispatch:
     inputs:
       run_id:
@@ -13,11 +24,16 @@ permissions:
   contents: write
 jobs:
   stage:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: reviewed-release-draft
+      cancel-in-progress: false
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.tag }}
+          persist-credentials: false
+          ref: refs/tags/${{ inputs.tag }}
       - name: Verify reviewed source and draft
         shell: powershell
         env:
@@ -26,15 +42,19 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference='Stop'
+          if($env:RUN_ID -notmatch '^[0-9]+$' -or $env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$'){throw 'Invalid release inputs'}
           $sha=(git rev-parse HEAD).Trim()
+          $workflow=gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/verify-windows.yml" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or -not $workflow.id -or $workflow.path -cne '.github/workflows/verify-windows.yml'){throw 'Unverified review workflow'}
           $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
-          if($LASTEXITCODE -ne 0 -or $run.name -ne 'Windows UX regression review' -or $run.head_sha -ne $sha -or $run.event -ne 'push' -or $run.head_branch -ne 'main' -or $run.conclusion -ne 'success'){throw 'Reviewed run does not match release source'}
+          if($LASTEXITCODE -ne 0 -or $run.workflow_id -ne $workflow.id -or $run.head_repository.full_name -ine $env:GITHUB_REPOSITORY -or
+             $run.name -ne 'Windows UX regression review' -or $run.head_sha -ne $sha -or $run.event -ne 'push' -or $run.head_branch -ne 'main' -or $run.conclusion -ne 'success'){throw 'Reviewed run does not match release source'}
           $version=[IO.File]::ReadAllText((Join-Path $PWD 'VERSION')).Trim()
           if($env:RELEASE_TAG -cne ('v'+$version)){throw 'Release tag/version mismatch'}
           $release=@((gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json) | Where-Object tag_name -eq $env:RELEASE_TAG) | Select-Object -First 1
           if($LASTEXITCODE -ne 0 -or -not $release.draft){throw 'Only an existing unpublished draft may be staged'}
           if($release.target_commitish -ne $sha){throw 'Draft source mismatch'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-ux-reviewed-application
           run-id: ${{ inputs.run_id }}
@@ -77,12 +97,21 @@ jobs:
           if($LASTEXITCODE -ne 0 -or -not $release.draft){throw 'Refusing to modify public release'}
           $version=[IO.File]::ReadAllText((Join-Path $PWD 'VERSION')).Trim()
           $names=@(.\scripts\get-release-assets.ps1 -OutputDirectory reviewed -Version $version)
+          $sha=(git rev-parse HEAD).Trim()
           foreach($name in $names){
-            gh release upload $env:RELEASE_TAG (Join-Path 'reviewed' $name) --repo $env:GITHUB_REPOSITORY --clobber
+            $draft=gh api "repos/$env:GITHUB_REPOSITORY/releases/$($release.id)" | ConvertFrom-Json
+            if($LASTEXITCODE -ne 0 -or -not $draft.draft -or $draft.tag_name -cne $env:RELEASE_TAG -or $draft.target_commitish -cne $sha){throw 'Draft changed during staging'}
+            $existing=@($draft.assets | Where-Object name -ceq $name)
+            $file=Join-Path 'reviewed' $name
+            if($existing.Count){
+              if($existing.Count -ne 1 -or $existing[0].state -ne 'uploaded' -or $existing[0].digest -cne ('sha256:'+(Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant())){throw 'Existing draft asset differs'}
+              continue
+            }
+            gh release upload $env:RELEASE_TAG $file --repo $env:GITHUB_REPOSITORY
             if($LASTEXITCODE -ne 0){throw "Draft upload failed: $name"}
           }
           $release=@((gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json) | Where-Object tag_name -eq $env:RELEASE_TAG) | Select-Object -First 1
-          if(-not $release.draft -or @($release.assets).Count -ne 10){throw 'Draft inventory/state mismatch'}
+          if($LASTEXITCODE -ne 0 -or -not $release.draft -or $release.target_commitish -cne $sha -or @($release.assets).Count -ne 10){throw 'Draft inventory/state mismatch'}
           foreach($name in $names){
             $file=Join-Path 'reviewed' $name;$asset=$release.assets|Where-Object name -eq $name
             if($asset.state -ne 'uploaded' -or $asset.size -ne (Get-Item $file).Length -or $asset.digest -cne ('sha256:'+(Get-FileHash $file).Hash.ToLowerInvariant())){throw "Draft digest mismatch: $name"}

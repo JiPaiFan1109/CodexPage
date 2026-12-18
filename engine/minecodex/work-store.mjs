@@ -43,8 +43,10 @@ async function readRecord(path) {
       if (!bytesRead) throw new WorkError('io-failed', '无法完整读取作品。');
       offset += bytesRead;
     }
-    const record = JSON.parse(decoder.decode(bytes));
-    if (!Number.isSafeInteger(record.revision) || record.revision < 1 ||
+    let record;
+    try { record = JSON.parse(decoder.decode(bytes)); }
+    catch { throw new WorkError('validation-failed', '作品文件格式无效。'); }
+    if (!record || !Number.isSafeInteger(record.revision) || record.revision < 1 ||
         !Number.isSafeInteger(record.createdAt) || record.createdAt < 0) {
       throw new WorkError('validation-failed', '作品记录无效。');
     }
@@ -132,8 +134,9 @@ export function createWorkStore(stateRoot) {
             const entry = await readRecord(fileFor(root, id));
             const summary = describe ? describe(entry.work) : {};
             results.push({ id, revision: entry.revision, createdAt: entry.createdAt, name: entry.work.meta.name, ...summary });
-          } catch {
-            results.push({ id, error: 'validation-failed' });
+          } catch (error) {
+            const invalid = error instanceof WorkError && ['validation-failed', 'too-large'].includes(error.code);
+            results.push({ id, error: invalid ? 'validation-failed' : 'io-failed' });
           }
         }
         return results.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.id.localeCompare(b.id));

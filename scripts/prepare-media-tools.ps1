@@ -25,19 +25,8 @@ try{
   if(-not $ArchivePath){
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
     $ArchivePath=Join-Path $temp 'runtime.zip'
-    try{Invoke-WebRequest -UseBasicParsing -Uri $pin.url -OutFile $ArchivePath -TimeoutSec 300}
-    catch{
-      # Daily upstream builds expire. Accept only the same LGPL shared release branch
-      # with a GitHub-provided SHA256 digest, never an unchecked executable.
-      $release=Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest' -TimeoutSec 30
-      $asset=@($release.assets|Where-Object {$_.name -match '^ffmpeg-[a-zA-Z0-9.-]+-win64-lgpl-shared-8\.1\.zip$' -and $_.digest -match '^sha256:[a-f0-9]{64}$'})|Select-Object -First 1
-      if(-not $asset -or $asset.size -gt 256MB -or $asset.browser_download_url -notmatch '^https://github\.com/BtbN/FFmpeg-Builds/releases/download/'){throw '上游没有可校验的媒体组件，请稍后重试。'}
-      $pin.url=$asset.browser_download_url;$pin.sha256=$asset.digest.Substring(7)
-      $pin.directory=[IO.Path]::GetFileNameWithoutExtension($asset.name)
-      $pin.version=$release.tag_name;$pin.build=$release.html_url
-      $pin.source='https://github.com/BtbN/FFmpeg-Builds'
-      Invoke-WebRequest -UseBasicParsing -Uri $pin.url -OutFile $ArchivePath -TimeoutSec 300
-    }
+    try { Invoke-WebRequest -UseBasicParsing -Uri $pin.url -OutFile $ArchivePath -TimeoutSec 300 }
+    catch { throw '固定版本的 FFmpeg 下载失败，请稍后重试或联系维护者更新校验清单。' }
   }
   if((Get-Item -LiteralPath $ArchivePath).Length -gt 256MB -or (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ine $pin.sha256){throw 'FFmpeg archive SHA256 mismatch.'}
   Expand-Archive -LiteralPath $ArchivePath -DestinationPath (Join-Path $temp 'unpacked')

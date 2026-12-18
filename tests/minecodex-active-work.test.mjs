@@ -161,3 +161,37 @@ test('a follower that fails to start is retried after the back-off window', { ti
   await controller.disposeAll();
   assert.equal(attempts, 2);
 });
+
+test('saving the same work reuses the live follower and coalesces saves while an update is pending', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'minecodex-edit-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, 'test.json');
+  await writeFile(file, '{}');
+  let stamp = 1, mounts = 0, disposals = 0;
+  const updates = [];
+  const ready = Promise.withResolvers(), first = Promise.withResolvers();
+  const controller = createWorkFollowerController({
+    stateRoot: root, bundlePath: file, contractPath: file,
+    readSelection: async () => ({ id: ID }), readStamp: async () => stamp,
+    follow: async () => {
+      mounts++;
+      ready.resolve();
+      return {
+        async updateWork() { updates.push(stamp); if (updates.length === 1) await first.promise; },
+        async dispose() { disposals++; },
+      };
+    },
+  });
+  const sessions = new Map([['a', { closed: false }]]);
+  await controller.sync(sessions, false);
+  await ready.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  for (stamp = 2; stamp <= 10; stamp++) await controller.sync(sessions, false);
+  first.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  await controller.sync(sessions, false);
+  await controller.disposeAll();
+  assert.deepEqual(updates, [2, 11]);
+  assert.equal(mounts, 1);
+  assert.equal(disposals, 1);
+});

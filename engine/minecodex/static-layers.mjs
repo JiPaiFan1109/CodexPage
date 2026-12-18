@@ -529,6 +529,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
     let nextStopClock = () => {};
     const nextCards = new Map();
     const createdCards = [];
+    const cardMoves = [];
     try {
       function createContainer(plane, zIndex, interactive = false) {
         const container = doc.createElement('div');
@@ -558,11 +559,15 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       const takeCard = layer => {
         const key = `${layer.id}|${JSON.stringify(layer.props)}`;
         let entry = todoCards.get(key);
-        if (entry) todoCards.delete(key);
-        else {
-          entry = createTodoCard(doc, layer.props, widgets ? todo : null, { fonts });
-          createdCards.push(entry);
+        if (entry) {
+          // Do not detach a live input until the entire new scene is ready.
+          const marker = doc.createComment('todo');
+          cardMoves.push({ marker, node: entry.node });
+          nextCards.set(key, entry);
+          return marker;
         }
+        entry = createTodoCard(doc, layer.props, widgets ? todo : null, { fonts });
+        createdCards.push(entry);
         nextCards.set(key, entry);
         return entry.node;
       };
@@ -590,22 +595,24 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
           groups.set(groupKey, group);
           target.append(group);
         }
-        const track = animation?.tracks.get(layer.id);
+        // No motion, parallax or reaction may transform an interactive hit area.
+        const track = target === widgets && layer.type === 'todo' ? null : animation?.tracks.get(layer.id);
         const node = buildLayer(doc, layer, resolveBitmap, budget, painters, track, animation, resolveVideo, takeCard);
         // Leave the native titlebar and composer operable on a short display.
         // Lists and companions can be paired on either side of the wallpaper.
         if (layer === clockAboveList) {
           style(node, { top: 'var(--minecodex-widget-top, ' + layer.y + '%)', height: clockSpace + 'px',
             width: 'max(110px, ' + layer.w + '%)', left: 'min(' + layer.x + '%, calc(100% - 120px))' });
-        } else if (target === widgets && layer.type === 'todo' && !track?.frames) {
-          const width = `min(calc(100% - 20px), max(216px, ${layer.w}%))`;
+        } else if (target === widgets && layer.type === 'todo') {
+          const width = `min(420px, calc(100% - 20px), max(216px, ${layer.w}%))`;
           const space = upperList(layer) && layer.region === clockAboveList?.region ? clockSpace : 0;
           const top = `max(calc(var(--minecodex-widget-top, 0px) + ${space}px), ${layer.y}%)`;
           const paired = layer.y <= 20 && lowerBuddies.some(other => other.region === layer.region &&
             other.x < layer.x + layer.w && other.x + other.w > layer.x);
           const share = paired ? .52 : 1;
+          node.style.container = 'mcTodo / size';
           style(node, { top, width, 'z-index': 1, left: `clamp(10px, ${layer.x}%, calc(100% - ${width} - 10px))`,
-            'max-height': `max(104px, calc((var(--minecodex-widget-bottom, 100%) - ${top}) * ${share}))` });
+            overflow: 'clip', 'max-height': `max(0px, calc((var(--minecodex-widget-bottom, 100%) - ${top}) * ${share}))` });
         } else if (target === widgets && atLowerEdge(layer) && !track?.frames) {
           const bottom = 'var(--minecodex-widget-bottom, 100%)';
           const height = `min(${layer.h}%, calc((${bottom} - var(--minecodex-widget-top, 0px)) * .39))`;
@@ -630,6 +637,12 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       nextVideos = prepareVideoPlayback(doc, budget.videos);
       nextStopClock = scheduleLiveText(doc, view, clockNodes, readTime);
       root.append(...containers);
+      for (const { marker, node } of cardMoves) {
+        if (marker.parentNode.moveBefore && node.isConnected && marker.isConnected) {
+          marker.parentNode.moveBefore(node, marker);
+          marker.remove();
+        } else marker.replaceWith(node);
+      }
       currentEvents?.abort();
       currentEvents = budget.events;
       for (const container of current) container.remove();
@@ -665,12 +678,11 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       nextVideos.sync();
       releaseCanvases(currentCanvases);
       currentCanvases = budget.canvases;
-      for (const entry of todoCards.values()) entry.dispose();
+      for (const [key, entry] of todoCards) if (!nextCards.has(key)) entry.dispose();
       todoCards = nextCards;
     } catch (error) {
       budget.events.abort();
       for (const entry of createdCards) entry.dispose();
-      for (const [key, entry] of nextCards) if (!createdCards.includes(entry)) todoCards.set(key, entry);
       nextStop();
       nextVideos?.stop();
       nextStopClock();
@@ -823,8 +835,11 @@ function animateScene(doc, view, { launch, duration }, actors, onLaunchEnd, { ti
       body.style.opacity = m ? m.opacity : '';
       body.style.filter = m?.blur ? `blur(${m.blur}px)` : '';
       const content = body.firstElementChild;
-      content.style.backgroundSize = m?.flow == null ? '' : '220% 220%';
-      content.style.backgroundPosition = m?.flow == null ? '' : `${m.flow * 100}% ${30 + m.flow * 40}%`;
+      // The dots' repeat size is their spacing. Only shift their origin
+      // during flow, and keep the authored size even under reduced motion.
+      const dots = layer.type === 'shape' && layer.props.kind === 'dots';
+      if (!dots) content.style.backgroundSize = m?.flow == null ? '' : '220% 220%';
+      content.style.backgroundPosition = m?.flow == null ? (dots ? '0 0' : '') : `${m.flow * 100}% ${30 + m.flow * 40}%`;
       actor.settled = !motion.matches && !strength && localTime >= actor.motionEnd;
       paint?.(motion.matches ? 0 : elapsed * speed, pointer.x);
     }

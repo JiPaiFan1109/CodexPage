@@ -46,7 +46,10 @@ async function dispatch(command, emit = () => {}) {
     case 'list':
     case 'works.library': {
       const refs = await readReferences();
-      const rows = await store.list(work => cardForWork(work, refs));
+      const rows = await store.list(work => ({
+        ...cardForWork(work, refs),
+        bytes: work.assets.reduce((sum, asset) => sum + asset.size, 0),
+      }));
       return command.kind === 'list' ? rows : libraryRows(rows, refs.entries ?? []);
     }
     case 'theme.install': {
@@ -55,8 +58,27 @@ async function dispatch(command, emit = () => {}) {
       return { id, name };
     }
     case 'create': return store.create(command.work);
+    // Only the native manager supplies these commands. WebView messages continue
+    // through the editor session's ID-based library interface.
+    case 'duplicate': {
+      const { work } = await store.load(command.id);
+      const copy = { ...work, meta: { ...work.meta, name: work.meta.name.slice(0, 55) + ' 副本' } };
+      const { id } = await store.create(copy);
+      return { id };
+    }
+    case 'create-from-media': {
+      if (!['image', 'video'].includes(command.mediaKind) || typeof command.path !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(command.sha256)) throw adoptionError('请检查原始媒体文件。');
+      const media = await assets.importFile(command.path, [command.mediaKind], command.sha256);
+      const { id } = await store.create({
+        v: 1, meta: { name: command.name }, theme: {}, assets: [media],
+        layers: [{ id: 'bg1', type: 'media', part: 'bg', name: '背景', region: 'full',
+          scenes: ['home', 'chat'], props: { asset: media.id, fit: 'cover' } }],
+      });
+      return { id };
+    }
     case 'adopt': {
-      let work;
+      let work, todoAdjusted;
       let files = 0;
       if (isCloudCode(command.code)) {
         // Cloud codes bring the pictures and videos along; each file is checked before it is kept.
@@ -66,19 +88,21 @@ async function dispatch(command, emit = () => {}) {
         const result = validateWork(downloaded.work);
         if (!result.ok) throw adoptionError('这个 CodexPage 码里的作品无效。');
         work = result.work;
+        todoAdjusted = result.todoAdjusted;
         files = downloaded.files;
       } else {
         // Long MC1 codes made by earlier versions still import; new codes are always cloud codes.
         const result = decodeWork(command.code);
         if (!result.ok) throw adoptionError('CodexPage 码无效。');
         work = result.work;
+        todoAdjusted = result.todoAdjusted;
       }
       // Whoever imports a work may change every part of it.
       work.meta.remixOf = { name: work.meta.name, author: work.meta.author };
       work.meta.license = 'remix';
       for (const layer of work.layers) layer.locked = false;
       const created = await store.create(work);
-      return { ...created, files };
+      return { ...created, files, ...(todoAdjusted && { todoAdjusted }) };
     }
     case 'share-info': {
       const { work } = await store.load(command.id);
@@ -95,15 +119,14 @@ async function dispatch(command, emit = () => {}) {
       const typed = typeof command.key === 'string' && command.key.trim() ? command.key.trim() : '';
       const client = createCloudClient({ urls: config.urls, key: typed || config.key });
       let result;
-      try { result = await uploadWork({ client, work, store: assets, onProgress: emit }); }
+      try { result = await uploadWork({ client, work, store: assets, onProgress: emit,
+        onCreated: entry => rememberCloudShare(root, { ...entry, workId: command.id, name: work.meta.name, at: Date.now() }) }); }
       catch (error) {
         // A saved key that the service refuses is forgotten, so the next share asks for a new one.
         if (error.reason === 'key' && !typed && config.key) await clearCloudKey(root).catch(() => {});
         throw error;
       }
       if (typed) await saveCloudKey(root, typed);
-      await rememberCloudShare(root, { code: result.code, deleteToken: result.deleteToken, workId: command.id,
-        name: work.meta.name, at: Date.now() }).catch(() => {});
       return { code: result.code, bytes: result.bytes, files: result.files };
     }
     case 'rename': return store.renameWork(command.id, command.revision, command.name);

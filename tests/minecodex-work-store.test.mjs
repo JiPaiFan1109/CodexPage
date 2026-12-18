@@ -115,3 +115,17 @@ test('missing or outdated thumbnails are retried without removing a usable cover
   assert.equal(await store.needsThumbnail(id), true);
   assert.equal((await store.load(id)).revision, 1);
 });
+
+test('failed reads are distinct from invalid files in a work listing', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'work-read-failure-'));
+  t.after(() => rm(root, { recursive:true, force:true }));
+  const store = createWorkStore(root);
+  const row = await store.create(work('Valid'));
+  const list = await store.list(() => { throw Object.assign(new Error('busy'), {code:'EBUSY'}); });
+  assert.deepEqual(list, [{id:row.id, error:'io-failed'}]);
+  assert.equal((await store.list())[0].name, 'Valid');
+  for (const bad of ['null', Buffer.from([0xff,0xff]), 'not JSON']) {
+    await writeFile(join(root, 'minecodex','works',row.id+'.json'), bad);
+    assert.deepEqual(await store.list(), [{id:row.id,error:'validation-failed'}]);
+  }
+});

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { SCHEMA_VERSION, migrateWork, validateWork } from '../engine/minecodex/schema.mjs';
 
-const previewPath = new URL('../../previews/minecodex-20261113/index.html', import.meta.url);
+const previewPath = new URL('./fixtures/minecodex-template-source.txt', import.meta.url);
 const templates = JSON.parse(readFileSync(new URL('./fixtures/minecodex-templates.json', import.meta.url), 'utf8'));
 // Works saved before 4.0.0 gain the quick-settings fields with their defaults.
 const current = work => ({ ...work, theme: { ...work.theme, look: '' }, launch: { ...work.launch, style: 'theme' },
@@ -20,10 +20,10 @@ for (const template of templates) {
   });
 }
 
-test('template fixtures match the source preview', { skip: !existsSync(previewPath) && 'Preview is outside the release checkout' }, () => {
+test('template fixtures match the source preview', () => {
   const preview = readFileSync(previewPath, 'utf8');
   const start = preview.indexOf('const TYPES=');
-  const end = preview.indexOf('/* path helpers:', start);
+  const end = preview.length;
   assert.ok(start >= 0 && end > start);
   const original = JSON.parse(runInNewContext(`
     const clone = o => JSON.parse(JSON.stringify(o));

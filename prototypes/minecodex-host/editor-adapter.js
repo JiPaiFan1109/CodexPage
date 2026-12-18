@@ -133,6 +133,21 @@
     }
   }
 
+  let savedTexts = [];
+  function reportSave(payload) {
+    savedTexts = payload.textChanges ?? [];
+    const status = $('#saved');
+    if (!savedTexts.length) {
+      status.textContent = '已自动保存';
+      return;
+    }
+    // Keep the original in the editor so the user can still copy or revise it.
+    const layer = W().layers.find(l => l.id === savedTexts[0].id);
+    status.textContent = `保存时调整了 ${savedTexts.length} 处文字`;
+    const preview = savedTexts[0].text;
+    toast(`网址或不支持的内容无法保存。「${layer?.name ?? '文字'}」实际保存为“${preview.slice(0, 50)}${preview.length > 50 ? '…' : ''}”。`, 6500);
+  }
+
   function flush() {
     clearTimeout(timer);
     saving = saving.then(async () => {
@@ -146,7 +161,7 @@
       }
       revision = reply.payload.revision;
       persisted = generation;
-      if (persisted === change) $('#saved').textContent = '已自动保存';
+      if (persisted === change) reportSave(reply.payload);
       else void request('editor.dirty', { dirty: true });
       // The library thumbnail is captured when leaving the editor: capturing beyond the viewport
       // resizes the page for a moment, which made the whole editor flash after every edit.
@@ -159,16 +174,22 @@
     if (!workId || thumbnailRevision === revision) return;
     const savedRevision = revision;
     const status = $('#saved');
+    const previousStatus = status.textContent;
     const hint = '已保存，正在生成封面…';
     const slow = setTimeout(() => {
       if (persisted === change && revision === savedRevision) status.textContent = hint;
     }, 600);
     try {
-      if (await updateThumbnail(structuredClone(W()), workId, savedRevision)) thumbnailRevision = savedRevision;
+      const work = structuredClone(W());
+      for (const { id, text } of savedTexts) {
+        const layer = work.layers.find(l => l.id === id && l.type === 'text');
+        if (layer) layer.props.text = text;
+      }
+      if (await updateThumbnail(work, workId, savedRevision)) thumbnailRevision = savedRevision;
     } catch { /* The work is safe. A missing or stale image is retried on the next visit. */ }
     finally {
       clearTimeout(slow);
-      if (status.textContent === hint) status.textContent = '已自动保存';
+      if (status.textContent === hint) status.textContent = previousStatus;
     }
   }
 
@@ -196,6 +217,7 @@
             $('#saved').textContent = '已保存副本，当前仍有更新的更改。';
             return;
           }
+          reportSave(copy.payload);
           thumbnailRevision = null;
           await refreshThumbnail();
         } else discard = true;

@@ -38,6 +38,10 @@ test('a shared full-screen image replaces the old video and poster before the wo
   const { dir, data, root } = await fixture(t);
   const loaded = await loadPayload(dir, null, video);
   assert.equal(loaded.video, null);
+  const verified = await loadPayload(dir, null, video, { verifyOnly: true });
+  assert.equal(verified.revision, loaded.revision);
+  assert.equal(verified.video, null);
+  assert.equal(verified.payload, undefined);
   assert.ok(loaded.payload.includes(data));
   assert.ok(!loaded.payload.includes(video.url));
   assert.ok(!loaded.payload.includes((await readFile(join(dir, 'old.png'))).toString('base64')));
@@ -71,9 +75,15 @@ test('selection, edits and damaged media re-evaluate the wallpaper without a res
   current = await refreshWallpaperPayload(dir, current, video);
   assert.equal(current.video, null);
   await rm(join(root, 'minecodex', 'assets'), { recursive: true });
-  assert.ok((await refreshWallpaperPayload(dir, current, video, true)).video);
-  await writeFile(activeWorkPath(root), '{');
-  assert.ok((await loadPayload(dir, null, video)).video);
+  const damaged = await refreshWallpaperPayload(dir, current, video, true);
+  assert.ok(damaged.video);
+  assert.equal(damaged.workWarning, 'backdrop-unavailable');
+  await writeFile(activeWorkPath(root), '{private');
+  const invalid = await loadPayload(dir, null, video);
+  assert.ok(invalid.video);
+  assert.equal(invalid.workWarning, 'selection-unavailable');
+  await rm(activeWorkPath(root));
+  assert.equal((await refreshWallpaperPayload(dir, invalid, video)).workWarning, undefined);
 });
 
 test('decorations and conditional or translucent layers keep the local wallpaper', async t => {
@@ -86,4 +96,19 @@ test('decorations and conditional or translucent layers keep the local wallpaper
     await save(++revision);
     assert.ok((await loadPayload(dir, null, video)).video, JSON.stringify(change));
   }
+});
+
+test('a transient read lock keeps the last good backdrop without exposing file names', async t => {
+  const { dir } = await fixture(t);
+  const original = await loadPayload(dir);
+  const fs = (await import('node:fs/promises')).default;
+  const access = fs.access;
+  const blocked = t.mock.method(fs, 'access', async file => {
+    if (file.endsWith('renderer-bundle.js')) throw Object.assign(new Error('private-name'), {code:'EBUSY'});
+    return access(file);
+  });
+  await assert.rejects(refreshWallpaperPayload(dir, original, null, true), {message:'backdrop-read-busy'});
+  assert.equal(original.usesBackdrop, true);
+  blocked.mock.restore();
+  assert.equal(await refreshWallpaperPayload(dir, original, null, true), original);
 });

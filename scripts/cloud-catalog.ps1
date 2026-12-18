@@ -167,6 +167,9 @@ function Read-DynamicVerifiedCloudIndex {
   if (-not (Test-DynamicCloudSignature $bytes $Signature (Join-Path $InstallRoot 'scripts/update-public-key.xml'))) { return $null }
   $index = $IndexText | ConvertFrom-Json
   if ($index.schema -cne $script:DynamicCloudSchema) { return $null }
+  if ($index.PSObject.Properties['sequence'] -and (
+      ($index.sequence -isnot [int] -and $index.sequence -isnot [long]) -or
+      $index.sequence -lt 1 -or $index.sequence -gt 9007199254740991L)) { return $null }
   return $index
 }
 
@@ -179,19 +182,41 @@ function Get-DynamicCloudEntries {
   $paths = Get-DynamicCloudPaths $StateRoot
   $base = $null; try { $base = Get-DynamicCloudBaseUrl $StateRoot $InstallRoot } catch { }
   $index = $null
+  $candidate = $null
   if ($Refresh -and $base) {
     try {
-      $response = [Text.Encoding]::UTF8.GetString((Invoke-DynamicCloudRequest -Url ($base + '/v1/catalog') -TimeoutSeconds 10 -Limit 2MB)) | ConvertFrom-Json
-      $index = Read-DynamicVerifiedCloudIndex ([string]$response.index) ([string]$response.signature) $InstallRoot
-      if ($index) {
-        Write-DreamSkinUtf8FileAtomically -Path $paths.Index -Content ([string]$response.index)
-        Write-DreamSkinUtf8FileAtomically -Path $paths.Signature -Content ([string]$response.signature)
-      }
+      $response = [Text.Encoding]::UTF8.GetString((Invoke-DynamicCloudRequest -Url ($base + '/v1/catalog') -TimeoutSeconds 10 -Limit 3MB)) | ConvertFrom-Json
+      $candidate = Read-DynamicVerifiedCloudIndex ([string]$response.index) ([string]$response.signature) $InstallRoot
     } catch { }
   }
-  if (-not $index -and (Test-Path -LiteralPath $paths.Index) -and (Test-Path -LiteralPath $paths.Signature)) {
-    $index = Read-DynamicVerifiedCloudIndex ([IO.File]::ReadAllText($paths.Index)) ([IO.File]::ReadAllText($paths.Signature)) $InstallRoot
-  }
+  $guard = $null
+  try {
+    $null = [IO.Directory]::CreateDirectory($paths.Root)
+    $guard = [IO.File]::Open((Join-Path $paths.Root 'index.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $floor = Join-Path $paths.Root 'highest.txt'
+    $highest = 0L
+    if ([IO.File]::Exists($floor)) { $highest = [long]::Parse([IO.File]::ReadAllText($floor)) }
+    if ([IO.File]::Exists($paths.Index) -and [IO.File]::Exists($paths.Signature)) {
+      $cached = $null
+      try {
+        $cached = Read-DynamicVerifiedCloudIndex ([IO.File]::ReadAllText($paths.Index)) ([IO.File]::ReadAllText($paths.Signature)) $InstallRoot
+      } catch { } # An interrupted cache write must not block a fresh signed response.
+      if ($cached -and [long]$cached.sequence -ge $highest) {
+        if ([long]$cached.sequence -gt $highest) {
+          Write-DreamSkinUtf8FileAtomically -Path $floor -Content ([string]$cached.sequence)
+          $highest = [long]$cached.sequence
+        }
+        $index = $cached
+      }
+    }
+    if ($candidate -and ($candidate.sequence -is [int] -or $candidate.sequence -is [long]) -and
+        $candidate.sequence -gt 0 -and ($candidate.sequence -gt $highest -or (-not $index -and $candidate.sequence -eq $highest))) {
+      Write-DreamSkinUtf8FileAtomically -Path $floor -Content ([string]$candidate.sequence)
+      $index = $candidate
+      Write-DreamSkinUtf8FileAtomically -Path $paths.Index -Content ([string]$response.index)
+      Write-DreamSkinUtf8FileAtomically -Path $paths.Signature -Content ([string]$response.signature)
+    }
+  } catch { } finally { if ($guard) { $guard.Dispose() } }
   foreach ($value in @($index.items)) {
     $entry = ConvertTo-DynamicCloudEntry $value
     if (-not $entry -or $entries.Contains($entry.Id)) { continue }

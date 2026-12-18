@@ -34,11 +34,11 @@ try{
  $controls.PreviewButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent));Pump 250
  Assert ($controls.PreviewOverlay.Visibility -eq 'Visible') 'Preview action did not open'
  Assert ($controls.GalleryViewport.Visibility -eq 'Hidden') 'Gallery remains keyboard-accessible behind preview'
- Assert ($controls.PreviewOverlay.ActualWidth -lt 1200 -and $controls.PreviewOverlay.ActualHeight -lt 700) 'Preview still covers app chrome'
- Assert ($window.FindName('ThemeToggle').IsVisible -and $controls.ApplyButton.IsVisible) 'Preview obscures theme/apply controls'
+ Assert ($controls.PreviewOverlay.ActualWidth -le 1210 -and $controls.PreviewOverlay.ActualHeight -le 750) 'Preview still covers app chrome'
+ Assert ($window.FindName('ThemeToggle').IsVisible -and $controls.PreviewApplyButton.IsVisible) 'Preview obscures theme/apply controls'
  Assert ($controls.SelectedName.IsVisible -and $controls.SelectedName.Text -eq $items[13].Name) 'Selected title not visible'
  Assert ($controls.PreviewImage.Source -ne $null -and $controls.PreviewImage.Stretch -eq 'Uniform') 'Media preview missing or cropped'
- Assert ($controls.CurrentWallpaperName.Text -eq $items[0].Name) 'Selection changed current wallpaper summary'
+ Assert ((Get-DynamicCurrentStudioId $script:SkinManager) -eq $items[0].Id) 'Selection changed current wallpaper summary'
  Render 'focus-day-1440';Render 'focus-day-900' 900 525
  $theme=$window.Resources['ManagerThemeController'];$theme.ReduceMotion=$true;$window.FindName('ThemeToggle').IsChecked=$true;Pump
  Assert ($controls.PreviewOverlay.Background.Color -eq $window.Resources['ThemeBrush9'].Color) 'Focus surface not using current night palette'

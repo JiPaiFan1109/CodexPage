@@ -32,7 +32,7 @@ try{
  Assert (-not $theme.IsNight -and -not (Test-Path $state)) 'First launch must be Day without writing settings'
  $window.ShowActivated=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000
  $cards=[Collections.Generic.List[DynamicSkin.WallpaperCard]]::new()
- $samples=@();if($PreviewDirectory){$samples=@(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'CodexDynamicSkin/wallpaper-library/items') -Filter thumbnail.png -Recurse | Select-Object -First 12)}
+ $samples=@();if($PreviewDirectory){$samples=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../engine/assets/default-wallpapers') -Filter thumbnail.png -Recurse)}
  for($i=0;$i -lt 12;$i++){
   $card=[DynamicSkin.WallpaperCard]::new();$card.Id=[string]$i;$card.Name='示例壁纸 '+($i+1);$card.CardWidth=252;$card.CardHeight=122;$card.PlayVisibility='Collapsed';$card.CurrentVisibility='Collapsed'
   if($samples.Count){$card.ThumbnailImage=Read-DynamicManagerBitmap $samples[$i%$samples.Count].FullName}
@@ -40,8 +40,7 @@ try{
  }
  $window.FindName('WallpaperList').ItemsSource=$cards;$window.FindName('WallpaperList').SelectedIndex=1
  $window.FindName('WallpaperList').IsHitTestVisible=$false
- $window.FindName('GalleryTitle').Text='本地壁纸';$window.FindName('GalleryCount').Text='12 张';$window.FindName('FilterThumb').Visibility='Collapsed'
- $window.FindName('EngineNavLabel').Visibility='Visible';$window.FindName('EngineNavIcon').Margin='0,0,12,0'
+ $window.FindName('ThemesLine').Visibility='Visible'
  $window.FindName('ConnectionLabel').Text='隔离验证';$window.FindName('ConnectionDetail').Text='未连接生产';$window.FindName('ApplyButton').IsEnabled=$true
  $window.Show();Pump 100;Render $window 'day-1440';Render $window 'day-900' 900 525
  $selected=$window.FindName('WallpaperList').SelectedItem
@@ -58,9 +57,11 @@ try{
  Write-Output ('Theme natural sample: thumb='+$theme.ThumbX+'; duration='+$theme.LastDuration+'; background='+$window.FindName('DesignSurface').Background.GradientStops[0].Color)
  # Headless/offscreen WPF has no guaranteed render tick. Sample the same native clocks deterministically.
  $theme.Seek(350)
- Settle { $theme.ThumbX -eq 46 -and (ColorHex $window.FindName('DesignSurface').Background.GradientStops[0].Color) -eq '#FF141C28' } 'animation endpoint'
+ Settle { $theme.ThumbX -eq 46 -and (ColorHex $window.FindName('DesignSurface').Background.GradientStops[0].Color) -eq '#FF101B2B' } 'animation endpoint'
  Settle { (Read-DynamicManagerTheme $state) -eq 'Night' } 'debounced preference save'
  Assert ($window.FindName('WallpaperList').SelectedItem -eq $selected) 'Theme lost gallery selection'
+ $primary=$window.FindName('EmptyActionButton')
+ Assert ((ColorHex $primary.Background.Color) -eq '#FF3463DF' -and (ColorHex $primary.Foreground.Color) -eq '#FFFFFFFF') 'Night primary button must keep contrast with white text'
  Assert ((ColorHex $window.Resources['MutedBrush'].Color) -eq '#FFA7B7CC') 'Secondary text did not follow theme'
  Render $window 'night-1440';Render $window 'night-900' 900 525
  foreach($scene in @(@('SettingsPanel','settings'),@('AboutOverlay','about'),@('ConfirmationOverlay','confirmation'),@('UpdateBanner','update'),@('PreviewOverlay','preview'))){

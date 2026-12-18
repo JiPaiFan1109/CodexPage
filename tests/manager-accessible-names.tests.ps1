@@ -2,7 +2,7 @@
 . (Join-Path $PSScriptRoot '../scripts/skin-manager.ps1')
 $w=New-DynamicSkinManagerWindow
 try{
- foreach($entry in @(@('SettingsButton','管理与更新'),@('MinimizeButton','最小化'),@('MaximizeButton','切换窗口大小'),@('CloseWindowButton','关闭窗口'),@('ConfirmCloseButton','关闭确认'),@('LocalNavButton','本地壁纸'),@('EngineNavButton','Wallpaper'),@('OpenButton','检测或连接 Codex'))){
+ foreach($entry in @(@('SettingsButton','管理与更新'),@('MinimizeButton','最小化'),@('MaximizeButton','切换窗口大小'),@('CloseWindowButton','关闭窗口'),@('ConfirmCloseButton','关闭确认'),@('MineNavButton','MineCodex'),@('FavoriteNavButton','我的收藏'),@('DownloadedNavButton','已下载'),@('ThemesTab','全部主题'),@('CreationsTab','我的创作'),@('ImportButton','导入'),@('ImportImageButton','导入图片'),@('ImportVideoButton','导入视频'),@('ImportCodeButton','导入 CodexPage 码'),@('NewWorkButton','新建作品'),@('OpenButton','检测或连接 Codex'))){
   $peer=[Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($w.FindName($entry[0]))
   if($peer.GetName() -cne $entry[1]){throw ('Missing accessible action name: '+$entry[0])}
  }

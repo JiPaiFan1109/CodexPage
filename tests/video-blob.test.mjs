@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { createHash, webcrypto } from 'node:crypto';
+import { maintainSession } from '../engine/scripts/injector.mjs';
 import { installVideoBlob } from '../engine/scripts/video-blob.mjs';
 import { persistVideoCache } from '../engine/scripts/video-cache.mjs';
 
@@ -181,4 +182,119 @@ test('size mismatch fails before renderer transfer', async t => {
   const { bytes, config } = fixture(); mockFetch(t, bytes.subarray(0, 100)); const f = sessionFixture();
   await assert.rejects(installVideoBlob(f.session, config), /size|length/i);
   assert.equal(f.blobs.length, 0);
+});
+
+test('health audit repairs a failed reload video without replaying the wallpaper', async t => {
+  const { bytes, config } = fixture(Buffer.alloc(1000, 9));
+  config.persistentCache = false;
+  const f = sessionFixture();
+  f.state.ensure = () => {};
+  const evaluate = f.session.evaluate;
+  let approved = true;
+  f.session.evaluate = expression => {
+    assert.notEqual(expression, 'do not send payload');
+    return expression.includes('excludedPetSurface') ? {codex:approved} : evaluate(expression);
+  };
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++attempts === 1) throw Error('connection lost');
+    return new Response(bytes);
+  });
+  await assert.rejects(installVideoBlob(f.session, config), /connection lost/);
+  approved = false;
+  assert.equal(await maintainSession(f.session, 'do not send payload', config), false);
+  assert.equal(attempts, 1);
+  approved = true;
+  assert.equal(await maintainSession(f.session, 'do not send payload', config), true);
+  assert.equal(await maintainSession(f.session, 'do not send payload', config), true);
+  assert.equal(attempts, 2);
+  assert.equal(f.attached.length, 1);
+});
+
+test('unknown-length video fills one bounded buffer across uneven chunks and decodes with either renderer API', async t => {
+  const { bytes, config } = fixture(Buffer.alloc(800123, 131));
+  config.persistentCache = false;
+  t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.subarray(0,1));
+      controller.enqueue(bytes.subarray(1,502313));
+      controller.enqueue(bytes.subarray(502313));
+      controller.close();
+    },
+  })));
+  for (const native of [true,false]) {
+    const f = sessionFixture();
+    let decoded = 0;
+    f.context.Uint8Array = class extends Uint8Array {
+      static fromBase64(text) { decoded++; return new Uint8Array(Buffer.from(text,'base64')); }
+    };
+    if (!native) f.context.Uint8Array.fromBase64 = undefined;
+    await installVideoBlob(f.session,config);
+    assert.equal(decoded, native ? Math.ceil(bytes.length / (256 * 1024)) : 0);
+    assert.deepEqual(Buffer.from(await f.blobs[0].arrayBuffer()),bytes);
+  }
+});
+
+test('stream overrun or truncation without content length never reaches the renderer', async t => {
+  let stream;
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(stream); controller.close(); },
+  })));
+  for (const length of [7,9]) {
+    const { config } = fixture(Buffer.alloc(8));
+    stream = Buffer.alloc(length);
+    const f = sessionFixture();
+    await assert.rejects(installVideoBlob(f.session, config), /size/);
+    assert.equal(f.blobs.length,0);
+  }
+});
+
+test('video transfer bounds in-flight bytes and orders a partial tail despite reversed delivery', async t => {
+  const block = 256 * 1024;
+  const {bytes,config} = fixture(Buffer.alloc(4 * block + 177));
+  for (let i=0; i<bytes.length; i+=block) bytes.fill(i/block,i,Math.min(bytes.length,i+block));
+  config.fileSha256 = createHash('sha256').update(bytes).digest('hex');
+  config.persistentCache = false;
+  mockFetch(t,bytes);
+  const f = sessionFixture();
+  const evaluate = f.session.evaluate;
+  const order = [];
+  let active = 0, peak = 0, n = 0;
+  f.session.evaluate = async expression => {
+    if (!expression.includes('const encoded =')) return evaluate(expression);
+    const index = n++;
+    active++;
+    peak = Math.max(peak,active);
+    if (index % 2 === 0) await new Promise(resolve => setImmediate(resolve));
+    order.push(index);
+    try { return await evaluate(expression); } finally { active--; }
+  };
+  await installVideoBlob(f.session,config);
+  assert.equal(peak,2);
+  assert.deepEqual(order,[1,0,3,2,4]);
+  assert.deepEqual(Buffer.from(await f.blobs[0].arrayBuffer()),bytes);
+});
+
+test('a failed half of a video upload cancels the batch and a late half cannot attach', async t => {
+  const {bytes,config} = fixture();
+  config.persistentCache = false;
+  mockFetch(t,bytes);
+  const f = sessionFixture();
+  const evaluate = f.session.evaluate;
+  let complete, calls = 0;
+  f.session.evaluate = async expression => {
+    if (!expression.includes('const encoded =')) return evaluate(expression);
+    calls++;
+    if(calls === 1) throw Error('video transport failed');
+    return new Promise(resolve=>{ complete = async () => {
+      const accepted = await evaluate(expression);
+      resolve(accepted);
+      return accepted;
+    }; });
+  };
+  await assert.rejects(installVideoBlob(f.session,config),/transport failed/);
+  assert.equal(calls,2);
+  assert.equal(f.state.videoUpload,undefined);
+  assert.equal(await complete(),false);
+  assert.equal(f.attached.length,0);
 });

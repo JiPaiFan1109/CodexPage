@@ -33,13 +33,13 @@ function Initialize-DynamicManagerTheme {
     $theme.Add($brush,[Windows.Media.SolidColorBrush]::ColorProperty,$pair.day,$pair.night)
   }
   $background=$Window.FindName('DesignSurface').Background.Clone();$Window.FindName('DesignSurface').Background=$background
-  $nightStops=@('#141C28','#172232','#182433')
+  $nightStops=@('#101B2B','#101B2B','#101B2B')
   for($i=0;$i -lt 3;$i++){$stop=$background.GradientStops[$i];$theme.Add($stop,[Windows.Media.GradientStop]::ColorProperty,$stop.Color.ToString(),$nightStops[$i])}
   foreach($name in @('BrandWordmark','AboutWordmark','ConfirmationWordmark','UpdateDialogWordmark')){
     $brand=$Window.FindName($name)
     if(-not $brand.Source){$brand.Source=$Window.FindName('BrandWordmark').Source}
     $parent=$brand.Parent;$index=$parent.Children.IndexOf($brand)
-    $brandContainer=[Windows.Controls.Grid]::new();$brandContainer.Width=$brand.Width;$brandContainer.Height=$brand.Height;$brandContainer.Margin=$brand.Margin
+    $brandContainer=[Windows.Controls.Grid]::new();$brandContainer.IsHitTestVisible=$false;$brandContainer.Width=$brand.Width;$brandContainer.Height=$brand.Height;$brandContainer.Margin=$brand.Margin
     $brandContainer.HorizontalAlignment=$brand.HorizontalAlignment;$brandContainer.VerticalAlignment=$brand.VerticalAlignment
     [Windows.Controls.Grid]::SetColumn($brandContainer,[Windows.Controls.Grid]::GetColumn($brand));[Windows.Controls.Grid]::SetRow($brandContainer,[Windows.Controls.Grid]::GetRow($brand))
     $parent.Children.Remove($brand);$parent.Children.Insert($index,$brandContainer)

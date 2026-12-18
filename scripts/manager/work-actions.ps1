@@ -1,0 +1,173 @@
+﻿# Host interaction stays on the WPF dispatcher. The packaged host runs the actual
+# file and network operations in a private Node process with a framed reply.
+function Import-DynamicWorkCatalog {
+  param([string]$SelectedId,[switch]$SkipView)
+  $ui=$script:SkinManager
+  if(!$ui.Workspace){return}
+  try{
+    $rows=@(& $ui.Workspace.ListWorks)
+    $ui.WorkItems=@(ConvertTo-DynamicWorkItems $rows $ui.StateRoot $ui.InstallRoot)
+    $ui.ActiveWork=Get-MineCodexActiveWorkId $ui.StateRoot
+    $ui.WorkError=$false
+  }catch{
+    # A transient read error must neither clear the active pointer nor discard a good list.
+    $ui.WorkError=$true
+    $ui.Workspace.State.lastError='暂时无法读取作品，请稍后重试。'
+    Show-DynamicManagerToast $ui.Workspace.State.lastError Error
+  }
+  if(!$SkipView){Update-DynamicManagerList $SelectedId}
+}
+
+function Get-DynamicWorkDialogInput {
+  param([string]$Action,$Item)
+  $ui=$script:SkinManager
+  $name=if($Action -eq 'Rename'){$Item.Name}else{''}
+  $dialog=New-DynamicRenameWindow -Owner $ui.Window -Name $name
+  $dialog.Title=if($Action -eq 'Rename'){'重命名作品'}else{'导入 CodexPage 码'}
+  $dialog.Content.Children[0].Text=$dialog.Title
+  $dialog.Content.Children[1].Content=if($Action -eq 'Rename'){'作品名称'}else{'CodexPage 码'}
+  if($Action -eq 'Adopt'){$dialog.Content.Children[3].Children[1].Content='导入作品';$dialog.Tag.MaxLength=65536}
+  else{$dialog.Tag.MaxLength=60}
+  if($dialog.ShowDialog() -eq $true){return $dialog.Tag.Text.Trim()}
+}
+
+function Invoke-DynamicWorkAction {
+  param([ValidateSet('New','Edit','Adopt','Rename','Delete','Download','Share','Refresh','Copy')][string]$Action,
+        $Item,[string]$InputText)
+  $ui=$script:SkinManager
+  $hostView=$ui.Workspace
+  if($ui.Busy -or $ui.UpdateClosing -or !$hostView -or !(Test-DynamicManagerDraftSaved)){return}
+  if(!$Item){$Item=$ui.Selected}
+  if($Action -eq 'Download' -and (!$Item.IsCloud -or !$Item.PresetKey)){return}
+  if($Action -in 'Edit','Rename','Delete','Share' -and (!$Item.IsAvailable -or !$Item.Work)){return}
+  if($Action -eq 'Copy' -and !$Item.IsAvailable){return}
+  if($Action -eq 'Delete' -and $Item.Work.Id -eq (Get-MineCodexActiveWorkId $ui.StateRoot)){
+    Show-DynamicManagerToast '请先在管理与更新中取消应用这件作品。' Info
+    return
+  }
+  Close-DynamicStudioMenus
+  if($Action -in 'Adopt','Rename' -and !$InputText){
+    $InputText=Get-DynamicWorkDialogInput $Action $Item
+    if(!$InputText){return}
+  }
+  $c=$ui.Controls
+  $card=$c.WallpaperList.SelectedItem
+  $ui.Busy=$true
+  $ui.PendingOperation='Studio'+$Action
+  $c.WorkProgress.Visibility='Visible'
+  $c.StatusText.Visibility='Visible'
+  $c.StatusText.Text=switch($Action){
+    'Adopt'{'正在导入作品…'}
+    'Share'{'正在读取分享信息…'}
+    'Download'{'正在下载主题…'}
+    'Edit'{'正在打开编辑器…'}
+    'Delete'{'正在删除作品…'}
+    'Rename'{'正在保存名称…'}
+    'Refresh'{'正在读取作品…'}
+    default{'正在新建作品…'}
+  }
+  $hostView.State.lastError=$null
+  $focusId=$Item.Id
+  $workId=$Item.Work.Id
+  $failure=$message=$null
+  $reopen=$runtime=$false
+  $refresh=$false
+  try{
+    Update-DynamicManagerButtons
+    $progress={
+      param($report)
+      if([double]$report.total -le 0){return}
+      $pct=[Math]::Min(100,[Math]::Floor(100.0*[double]$report.done/[double]$report.total))
+      $c.StatusText.Text=if($pct -ge 100){'正在校验…'}else{'传输中 '+$pct+'%'}
+      if($Action -eq 'Download'){
+        $card.ProgressText=$c.DownloadLabel.Text=$c.StatusText.Text
+      }
+    }.GetNewClosure()
+    switch($Action){
+      'Download'{
+        $card.DownloadVisibility='Collapsed'
+        $card.ProgressVisibility='Visible'
+        $card.ProgressText=$c.DownloadLabel.Text='准备下载'
+        $result=& $hostView.DownloadTheme $Item.PresetKey $progress
+        $focusId='work:'+$result.Id
+        $message='主题已下载，可直接应用或在「我的创作」中编辑。'
+        $refresh=$true
+      }
+      'Adopt'{
+        $work=& $hostView.AdoptWork $InputText $progress
+        $focusId='work:'+$work.Id
+        Reset-DynamicStudioLocation Creations
+        $refresh=$true
+        $message='已导入到「我的创作」。'
+        if($work.todoAdjusted){$message+=' 已调整待办层以避开输入框，最多保留一张清单，移除关键帧并限制缩放和透明度。'}
+      }
+      'Share'{
+        $choice=Show-MineCodexShareDialog -Owner $ui.Window -Name $Item.Name -Info (& $hostView.ShareInfo $Item.Work)
+        # Leave the switch so cancellation also drains queued notices and handoff.
+        if(!$choice){break}
+        $c.StatusText.Text='正在生成分享码…'
+        $refresh=$true
+        $result=& $hostView.ShareWork $Item.Work $choice $progress
+        Set-MineCodexClipboardText ([string]$result.code)
+        $message='CodexPage 码已复制。对方可从「导入」菜单导入作品。'
+      }
+      'Rename'{
+        $null=& $hostView.RenameWork $Item.Work $InputText
+        $refresh=$true
+        $message='已保存新名称。'
+      }
+      'Delete'{
+        $null=& $hostView.DeleteWork $Item.Work
+        if($ui.Favorites.ContainsKey($Item.Id)){
+          try{$ui.Favorites=Set-DynamicStudioFavorite $ui.StateRoot $Item.Id $false}catch{}
+        }
+        $refresh=$true
+        $focusId=$null
+        $message='已删除作品。'
+      }
+      'Refresh'{$refresh=$true}
+      default{
+        if($Action -ne 'Edit'){
+          $new=if($Action -eq 'Copy'){& $hostView.CopyWork $Item}else{& $hostView.CreateWork}
+          $workId=$new.Id
+          $focusId='work:'+$workId
+          Reset-DynamicStudioLocation Creations
+        }
+        $refresh=$true
+        $reopen=$true
+        $c.StatusText.Text='正在打开编辑器…'
+        $null=& $hostView.OpenEditor $workId
+        $reopen=$false
+      }
+    }
+  }catch{
+    $why=$_.Exception
+    $runtime=[bool]$why.Data['MineCodexRuntime']
+    $failure=if($runtime -or $why.Message -like '编辑器*'){$why.Message}
+      elseif($reopen){'暂时无法打开编辑器，作品已保留，请重试。'}
+      elseif($Action -eq 'Download'){'主题下载失败，请检查网络后重试。'}
+      elseif($Action -in 'Share','Adopt' -and $why.Message -match 'CodexPage|分享码|作品|素材|云端|图片|视频'){$why.Message}
+      elseif($Action -eq 'Copy'){'无法用这项内容新建作品。请检查文件是否可用和格式是否受支持。'}
+      else{'操作未完成，请刷新后重试。'}
+    $hostView.State.lastError=$failure
+  }finally{
+    if($Action -eq 'Download'){
+      $card.ProgressVisibility='Collapsed'
+      $card.ProgressText=''
+      if(!$refresh){$card.DownloadVisibility='Visible';$c.DownloadLabel.Text='下载主题'}
+    }
+    $c.StatusText.Visibility='Collapsed'
+    $c.WorkProgress.Visibility='Collapsed'
+    try{if($refresh){Import-DynamicWorkCatalog $focusId}}
+    finally{$ui.Busy=$false;$ui.PendingOperation=$null;Update-DynamicManagerButtons}
+  }
+  if($failure){
+    if($runtime){
+      Show-DynamicManagerConfirmation -Title '需要 WebView2' -Message $failure -AcceptText '打开官方下载页' -Action {Start-Process 'https://developer.microsoft.com/microsoft-edge/webview2/'}
+    }elseif($reopen){
+      $target=@($ui.WorkItems|Where-Object Id -eq $focusId|Select-Object -First 1)[0]
+      Show-DynamicManagerConfirmation -Title '未能打开作品' -Message $failure -AcceptText '重试' -Action {Invoke-DynamicWorkAction Edit $target}.GetNewClosure()
+    }else{Show-DynamicManagerToast $failure Error}
+  }elseif($message -and !$ui.WorkError){Show-DynamicManagerToast $message Success}
+  Invoke-DynamicManagerPending
+}

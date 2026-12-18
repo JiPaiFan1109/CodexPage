@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../scripts/skin-manager.ps1')
 $window=New-DynamicSkinManagerWindow
 try{
-  $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.Opacity=0;$window.Show()
+  $window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.Opacity=0;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000;$window.Show()
   $surface=$window.Content
   $surface.Measure([Windows.Size]::new(1440,840));$surface.Arrange([Windows.Rect]::new(0,0,1440,840));$surface.UpdateLayout()
   $drawing=[Windows.Media.DrawingVisual]::new();$dc=$drawing.RenderOpen()
@@ -30,7 +30,7 @@ try{
   }
   $dc.Close()
   $output=[Windows.Media.Imaging.RenderTargetBitmap]::new(600,390,96,96,[Windows.Media.PixelFormats]::Pbgra32);$output.Render($drawing)
-  $outputPath=Join-Path $PSScriptRoot '../previews/button-states.png'
+  $outputPath=Join-Path ([IO.Path]::GetTempPath()) ('studio-buttons-'+[guid]::NewGuid().ToString('N')+'.png')
   [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($outputPath))|Out-Null
   $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($output));$stream=[IO.File]::Create($outputPath);try{$encoder.Save($stream)}finally{$stream.Dispose()}
   'PASS: normal, hover, pressed, disabled button visuals'

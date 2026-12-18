@@ -115,3 +115,21 @@ test('local channel validates preferences, throttles status writes, ignores stal
   await channel.report({ ...report, level: 'fine', reason: 'stable' });
   assert.equal(JSON.parse(await readFile(status)).at, now);
 });
+
+test('a stable workload cannot oscillate every minute after failed promotions or small resizes', () => {
+  const { quality, run, view } = rig();
+  const changes = [];
+  for (let tick = 0; tick < 6000; tick++) {
+    const before = quality.level;
+    run(100, before === 'fine' ? 33.34 : 16.67);
+    if (quality.level !== before) changes.push(quality.level);
+  }
+  assert.deepEqual(changes, ['balanced', 'fine', 'balanced', 'fine', 'balanced']);
+  for (let i = 0; i < 30; i++) {
+    view.innerWidth += i % 2 ? -1 : 1;
+    run(250);
+    assert.equal(quality.level, 'balanced');
+  }
+  run(1000000);
+  assert.equal(quality.level, 'fine', 'real headroom must eventually allow recovery');
+});

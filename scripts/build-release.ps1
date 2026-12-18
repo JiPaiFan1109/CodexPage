@@ -33,21 +33,21 @@ try {
   Assert-DynamicSkinNode $NodeRuntimePath (Join-Path $PSScriptRoot 'node-runtime.json')
   $nodeLicense = Join-Path (Split-Path $NodeRuntimePath -Parent) 'LICENSE'
   if (-not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) { throw 'Node LICENSE missing.' }
-  # Bundle the manager artwork and the Codex connection icon for clean installations.
+  # Use the installed Codex icon when available. Ship only current guide screenshots.
   $files = @(
     'VERSION','LICENSE','THIRD_PARTY_NOTICES.md','README.md','README.en.md','CHANGELOG.md','SECURITY.md','docs/earth-background.md','docs/images/wechat-donation.jpg','Install.cmd',
-    'docs/images/focus-preview-day.png','docs/images/focus-preview-night.png','docs/images/app-icon.png','docs/images/skin-manager.png','docs/images/skin-manager-v2.0.0.png','docs/windows-application.md','docs/windows-application-validation.md','docs/pre-release-audit.md',
+    'docs/images/app-icon.png','docs/windows-application.md','docs/windows-application-validation.md','docs/pre-release-audit.md',
     # ZIP readers get both guides and the screenshots. Inno only installs runtime files.
-    'docs/images/codexpage-wordmark-night.png','docs/images/sea-letter.jpg','docs/images/sea-letter-en.jpg','docs/images/codexpage-library.jpg',
-    'docs/images/minecodex-editor.jpg','docs/images/minecodex-library.jpg','docs/images/minecodex-states.jpg','docs/images/minecodex-states-en.jpg',
+    'docs/images/codexpage-wordmark-night.png','docs/images/library-4.1.png','docs/images/import-4.1.png','docs/images/creations-4.1.png',
     'docs/media/codexpage-4.en.vtt','docs/media/codexpage-4.zh-CN.vtt',"docs/releases/v$version.md","docs/releases/v$version.en.md",
     'docs/minecodex/quick-start.md','docs/minecodex/quick-start.en.md',
     'scripts/install.ps1','scripts/manage-background.ps1','scripts/media.ps1','scripts/media-tools.ps1','scripts/ffmpeg-runtime.json','scripts/prepare-media-tools.ps1','scripts/node-runtime.json',
-    'scripts/wallpaper-library.ps1','scripts/cloud-catalog.ps1','scripts/manager-cloud.ps1','scripts/cloud-service.json','scripts/wallpaper-preview.ps1','scripts/wallpaper-engine.ps1','scripts/skin-manager.ps1','scripts/skin-manager.xaml',
+    'scripts/wallpaper-library.ps1','scripts/cloud-catalog.ps1','scripts/manager-cloud.ps1','scripts/cloud-service.json','scripts/wallpaper-preview.ps1','scripts/skin-manager.ps1','scripts/skin-manager.xaml',
     'scripts/manager-theme.ps1','scripts/manager-theme.cs','scripts/manager-theme-palette.json','scripts/manager-thumbnails.cs',
+    'scripts/manager/application.ps1','scripts/manager/studio.ps1','scripts/manager/work-actions.ps1','scripts/manager/studio-controls.ps1',
     'scripts/manager/connection.ps1','scripts/manager/dialogs.ps1','scripts/manager/gallery.ps1','scripts/manager/quality.ps1',
     'scripts/manager/preview.ps1','scripts/manager/window.ps1','scripts/manager/work.ps1',
-    'scripts/manager-launcher.cs','scripts/uninstall-app.ps1','appearance/skin-manager.ico','appearance/chatgpt-app-light.ico','appearance/wallpaper-engine.png','appearance/apply-wallpaper.png','appearance/confirmation-icon.png','appearance/codexpage-wordmark.png',
+    'scripts/manager-launcher.cs','scripts/uninstall-app.ps1','appearance/skin-manager.ico','appearance/confirmation-icon.png','appearance/codexpage-wordmark.png',
     'scripts/check-upgrade.ps1',
     'scripts/user-messages.ps1','scripts/user-messages.json','scripts/app-update.ps1','scripts/update-ui.ps1','scripts/finish-update.ps1','scripts/update-progress.ps1','scripts/update-progress.xaml','scripts/update-public-key.xml',
     'engine/VERSION',
@@ -66,7 +66,7 @@ try {
     'engine/minecodex/runtime-media.mjs','engine/minecodex/runtime-work-store.mjs','engine/minecodex/schema.mjs','engine/minecodex/share-code.mjs',
     'engine/minecodex/static-layers.mjs','engine/minecodex/timeline.mjs','engine/minecodex/work-file.mjs','engine/minecodex/work-follower.mjs',
     'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-view.cjs','engine/minecodex/todo-store.mjs',
-    'engine/minecodex/state-file.mjs','engine/minecodex/quality-state.mjs','engine/minecodex/animation-quality.mjs','engine/minecodex/cloud-share.mjs','engine/minecodex/cloud.json',
+    'engine/minecodex/state-file.mjs','engine/minecodex/quality-state.mjs','engine/minecodex/animation-quality.mjs','engine/minecodex/cloud-share.mjs',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
     'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs','engine/minecodex/companion-library.mjs','engine/minecodex/buddy-sheet.cjs'
   )
@@ -111,13 +111,10 @@ try {
   # Stage only validated, distributable theme packages with their filtered catalog.
   # The optional shared client upload key belongs in the package only.
   # Public source and forks have no maintainer credentials. This is not an admin token.
-  if($clientKey){
-    $cloudFile=Join-Path $stage 'engine/minecodex/cloud.json'
-    $cloud=Get-Content -LiteralPath $cloudFile -Encoding UTF8 -Raw|ConvertFrom-Json
-    $cloud|Add-Member -NotePropertyName key -NotePropertyValue $clientKey -Force
-    [IO.File]::WriteAllText($cloudFile,($cloud|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
-    $clientKey=$null
-  }
+  . (Join-Path $PSScriptRoot 'release-client-config.ps1')
+  try{
+    Write-DynamicReleaseClientConfig -Source (Join-Path $repo 'engine/minecodex/cloud.json') -Destination (Join-Path $stage 'engine/minecodex/cloud.json') -ClientKey $clientKey
+  }finally{$clientKey=$null}
   & (Join-Path $runtime 'node.exe') (Join-Path $PSScriptRoot 'release-themes.mjs') stage (Join-Path $repo 'engine/minecodex') (Join-Path $stage 'engine/minecodex')
   if ($LASTEXITCODE -ne 0) { throw 'MineCodex theme release validation failed.' }
   # MineCodex works: renderer bundle, WebView2 editor host and its SDK (TASK-113).
@@ -137,7 +134,7 @@ try {
   & tar.exe -xzf $esbuildArchive -C $esbuildRoot $mineCodexPin.esbuild.entry
   if($LASTEXITCODE -ne 0){throw 'esbuild package could not be extracted.'}
   $bundle=Join-Path $stage 'engine/minecodex/renderer-bundle.js'
-  & (Join-Path $repo 'tools/isolated-host/build-minecodex-renderer.ps1') -EsbuildPath (Join-Path $esbuildRoot $mineCodexPin.esbuild.entry) -OutputPath $bundle | Out-Null
+  & (Join-Path $repo 'tools/isolated-host/build-minecodex-renderer.ps1') -EsbuildPath (Join-Path $esbuildRoot $mineCodexPin.esbuild.entry) -OutputPath $bundle -VerifyCheckedIn | Out-Null
   if(-not (Test-Path -LiteralPath $bundle -PathType Leaf)){throw 'MineCodex renderer bundle was not produced.'}
   $sdkArchive=& $pinnedInput $WebView2SdkPackage $mineCodexPin.webview2 'WebView2 SDK'
   $sdkTarget=Join-Path $stage 'engine/runtime/webview2'
@@ -156,9 +153,6 @@ try {
   foreach($name in 'workspace-view.ps1','run-probe.ps1','editor-adapter.js','editor.html','buddy-library.js','buddy-art.js','buddy-play.js','buddy-controls.js','live-buddy.js','community-launch-assets.js','line-md-license.txt','svg-loaders-license.txt'){
     Copy-Item -LiteralPath (Join-Path $repo ('prototypes/minecodex-host/'+$name)) -Destination (Join-Path $hostTarget $name)
   }
-  $posterTarget=Join-Path $hostTarget 'theme-art/pillars'
-  [void][IO.Directory]::CreateDirectory($posterTarget)
-  Copy-Item -LiteralPath (Join-Path $repo 'prototypes/minecodex-host/theme-art/pillars/opening-preview.webp') -Destination $posterTarget
   $null=New-DynamicSkinQuickLauncher -StageRoot $stage
   $null=New-DynamicSkinManagerLauncher -StageRoot $stage
   # Inventory matches the EXE [Files] selection, excluding the extracted preflight helper.

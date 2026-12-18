@@ -17,7 +17,7 @@ async function scratch(t) {
   return dir;
 }
 
-test('stage only previews and detect changed contents, unexpected full themes and manifest drift', async t => {
+test('recompute all 13 downloaded work hashes, stage only previews and detect changed contents, unexpected full themes and manifest drift', async t => {
   const out = await scratch(t);
   const expected = (await readCatalog()).filter(row => row.distribution === 'download');
   await run('stage', source, out);
@@ -36,9 +36,23 @@ test('stage only previews and detect changed contents, unexpected full themes an
   }
   assert.doesNotMatch(JSON.stringify(openingTimings), /data:|"asset"|"name"|"text"|"props"/);
   const folder = join(out, 'previews');
-  assert.deepEqual((await readdir(folder)).sort(), expected.map(row => row.key + '.jpg').sort());
+  const files = await readdir(folder);
+  const jpg = ['fortune.jpg', 'gallery-paddock.jpg', 'term.jpg'];
+  assert.deepEqual(files.filter(file => file.endsWith('.jpg')).sort(), jpg);
+  assert.equal(files.length, 13);
+  const art = new Set();
+  for (const { key } of expected.filter(row => !jpg.includes(row.key + '.jpg'))) {
+    const raw = await readFile(join(source, 'previews', key + '.jpg'));
+    const cover = await readFile(join(folder, key + '.png'));
+    assert.equal(cover.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(cover.readUInt32BE(16), 672);
+    assert.equal(cover.readUInt32BE(20), 394);
+    assert.ok(cover.length < 256 * 1024 && !cover.includes(raw));
+    art.add(cover.toString('base64'));
+  }
+  assert.equal(art.size, 10, 'Every illustrated cover should be distinct');
   assert.ok(!(await readdir(out)).includes('themes'));
-  const file = join(folder, expected[0].key + '.jpg');
+  const file = join(folder, 'bit.png');
   const original = await readFile(file);
   await writeFile(file, Buffer.concat([original, Buffer.from(' ')]));
   await assert.rejects(run('verify', source, out), /differs from source/);

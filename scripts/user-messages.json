@@ -1,5 +1,40 @@
 ﻿[
   {
+    "Code": "R01",
+    "Pattern": "^恢复未完成：restore-busy",
+    "Message": "其他壁纸操作或更新尚未结束。请等它结束后再恢复。"
+  },
+  {
+    "Code": "R02",
+    "Pattern": "^恢复未完成：restore-inspection-failed",
+    "Message": "暂时无法确认 Codex 的运行状态。请先保存内容，如有多个版本的窗口，请关闭后再恢复。"
+  },
+  {
+    "Code": "R03",
+    "Pattern": "^恢复未完成：restore-close-failed",
+    "Message": "未能确认 Codex 已完全关闭。请先保存内容并等任务结束，再手动关闭 Codex 后恢复。"
+  },
+  {
+    "Code": "R04",
+    "Pattern": "^恢复未完成：restore-cleanup-failed",
+    "Message": "壁纸后台或外观设置未能清理完。请稍后再恢复，若仍失败，请在“关于软件”中联系作者。"
+  },
+  {
+    "Code": "R05",
+    "Pattern": "^恢复未完成：restore-session-uncertain",
+    "Message": "原壁纸会话已关闭，暂时无法确认新窗口的状态。请查看 Codex 的外观，避免重复重启。"
+  },
+  {
+    "Code": "R06",
+    "Pattern": "^恢复未完成：restore-relaunch-failed",
+    "Message": "原始外观已恢复。若 Codex 没有自动重新打开，请手动打开。"
+  },
+  {
+    "Code": "R07",
+    "Pattern": "^恢复未完成：",
+    "Message": "暂时无法确认恢复结果。请先检查 Codex 的外观，若仍显示壁纸，请再试一次。"
+  },
+  {
     "Code": "C07-characters",
     "Pattern": "壁纸名称不能含控制字符|壁纸名称含无效字符",
     "Message": "名称中有无法识别的字符或换行。请删除这些字符，或重新输入名称后保存。"
@@ -116,7 +151,7 @@
   },
   {
     "Code": "B09",
-    "Pattern": "应用操作失败|^应用失败：|^恢复未完成：",
+    "Pattern": "应用操作失败|^应用失败：",
     "Message": "壁纸操作未完成。请确认 Codex 已打开，再重试；若仍失败，请在“关于软件”中联系作者。"
   },
   {

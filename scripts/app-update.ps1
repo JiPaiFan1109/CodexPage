@@ -45,7 +45,7 @@ function Test-DynamicUpdateDue {
 
 function Read-DynamicSignedUpdate {
   param([string]$ManifestPath,[string]$SignaturePath,[string]$PublicKeyPath,[string]$Version)
-  if((Get-Item $ManifestPath).Length -gt 64KB -or (Get-Item $SignaturePath).Length -gt 4KB){throw '更新清单过大。'}
+  if((Get-Item -LiteralPath $ManifestPath).Length -gt 64KB -or (Get-Item -LiteralPath $SignaturePath).Length -gt 4KB){throw '更新清单过大。'}
   $bytes=[IO.File]::ReadAllBytes($ManifestPath)
   $rsa=New-Object Security.Cryptography.RSACryptoServiceProvider
   $rsa.PersistKeyInCsp=$false
@@ -94,10 +94,23 @@ function Write-DynamicUpdateFailure {
   try{
     $logs=Join-Path $StateRoot 'logs';[IO.Directory]::CreateDirectory($logs)|Out-Null
     $logPath=Join-Path $logs 'update-error.log'
-    if((Test-Path $logPath) -and (Get-Item $logPath).Length -gt 1MB){Move-Item -LiteralPath $logPath -Destination ($logPath+'.previous') -Force}
+    if((Test-Path -LiteralPath $logPath) -and (Get-Item -LiteralPath $logPath).Length -gt 1MB){Move-Item -LiteralPath $logPath -Destination ($logPath+'.previous') -Force}
     $line=[datetime]::UtcNow.ToString('o')+' '+$Stage+' HTTP='+(Get-DynamicUpdateHttpStatus $Exception)+' Type='+$Exception.GetType().Name+[Environment]::NewLine
     [IO.File]::AppendAllText((Join-Path $logs 'update-error.log'),$line,[Text.UTF8Encoding]::new($false))
   }catch{}
+}
+
+function Assert-DynamicUpdateProgress {
+  param([long]$Bytes,[long]$Limit,[hashtable]$Checkpoint,[double]$Seconds)
+  if($Bytes -gt $Limit){throw '更新下载超过大小限制。'}
+  # Renew on sustained progress, in addition to the request's read timeout.
+  # A slow but healthy connection may take more than ten minutes in total.
+  if($Bytes - $Checkpoint.Bytes -ge 256KB){
+    $Checkpoint.Bytes=$Bytes
+    $Checkpoint.Seconds=$Seconds
+  }elseif($Seconds - $Checkpoint.Seconds -gt 120 -and $Bytes -lt $Limit){
+    throw '更新下载长时间没有进展，请检查网络后重试。'
+  }
 }
 
 function Receive-DynamicUpdateFile {
@@ -113,9 +126,11 @@ function Receive-DynamicUpdateFile {
     if($response.ResponseUri.Scheme -ne 'https' -or $response.ContentLength -gt $Limit){throw '更新下载地址或大小无效。'}
     $inputStream=$response.GetResponseStream();$outputStream=[IO.File]::Create($Path)
     $buffer=New-Object byte[] 65536;$total=0L;$watch=[Diagnostics.Stopwatch]::StartNew();$lastReport=-1
+    $checkpoint=@{Bytes=0L;Seconds=0.0}
     while(($count=$inputStream.Read($buffer,0,$buffer.Length)) -gt 0){
       Assert-DynamicUpdateNotCancelled
-      $total+=$count;if($total -gt $Limit -or $watch.Elapsed.TotalMinutes -gt 10){throw '更新下载超过大小或时间限制。'}
+      $total+=$count
+      Assert-DynamicUpdateProgress $total $Limit $checkpoint $watch.Elapsed.TotalSeconds
       $outputStream.Write($buffer,0,$count)
       if($Report){
         $percent=[int][Math]::Min(100,[Math]::Floor(100.0*$total/$Limit))
@@ -213,7 +228,10 @@ function Save-DynamicAppUpdate {
   $temp=Join-Path ([IO.Path]::GetTempPath()) ('skin-update-'+[guid]::NewGuid().ToString('N'))
   New-Item $temp -ItemType Directory|Out-Null
   $script:DynamicUpdateCancellation=$Cancellation
+  $stageLease=$null
   try{
+    $stageLease=[IO.File]::Open((Join-Path $temp '.lease'),'CreateNew','ReadWrite','None')
+    [IO.File]::WriteAllText((Join-Path $temp 'owner.json'),(@{InstallRoot=[IO.Path]::GetFullPath($InstallRoot);CreatedUtc=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json))
     Assert-DynamicUpdateNotCancelled
     # Re-fetch and verify the signed release at the download boundary, never trust UI state.
     $base='https://github.com/JiPaiFan1109/CodexPage/releases/download/v'+$Manifest.version
@@ -227,7 +245,7 @@ function Save-DynamicAppUpdate {
     $cacheGuard=[IO.File]::Open((Join-Path $cache '.lease'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     try{
       $validCache=$false
-      if(Test-Path $cached){try{Assert-DynamicUpdateFile $cached $verified;$validCache=$true}catch{Remove-Item -LiteralPath $cached -Force}}
+      if(Test-Path -LiteralPath $cached){try{Assert-DynamicUpdateFile $cached $verified;$validCache=$true}catch{Remove-Item -LiteralPath $cached -Force}}
       if($validCache){Copy-Item -LiteralPath $cached -Destination $setup}
       else{Receive-DynamicUpdateFile $verified.url $setup $verified.size $Report;Assert-DynamicUpdateFile $setup $verified;Copy-Item -LiteralPath $setup -Destination $cached}
       Get-ChildItem -LiteralPath $cache -Filter '*.exe' -File | Where-Object {$_.Name -match '^[a-f0-9]{64}\.exe$' -and $_.FullName -ne $cached} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 1 | Remove-Item -Force
@@ -240,10 +258,9 @@ function Save-DynamicAppUpdate {
     $wordmark=Join-Path $InstallRoot 'appearance/codexpage-wordmark.png'
     if(Test-Path -LiteralPath $wordmark){Copy-Item -LiteralPath $wordmark -Destination $temp}
     Assert-DynamicUpdateNotCancelled
-    [IO.File]::WriteAllText((Join-Path $temp 'owner.json'),(@{InstallRoot=[IO.Path]::GetFullPath($InstallRoot);CreatedUtc=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json))
     return $temp
-  }catch{Write-DynamicUpdateFailure $InstallRoot 'download' $_.Exception;Remove-Item -LiteralPath $temp -Recurse -Force;throw}
-  finally{$script:DynamicUpdateCancellation=$null}
+  }catch{if($stageLease){$stageLease.Dispose()};Write-DynamicUpdateFailure $InstallRoot 'download' $_.Exception;Remove-Item -LiteralPath $temp -Recurse -Force;throw}
+  finally{if($stageLease){$stageLease.Dispose()};$script:DynamicUpdateCancellation=$null}
 }
 
 function Assert-DynamicUpdateNotCancelled {
@@ -289,7 +306,7 @@ function Assert-DynamicInstalledUpdate {
   param([string]$Root,[string]$Version)
   if([IO.File]::ReadAllText((Join-Path $Root 'VERSION')).Trim() -cne $Version){throw '安装后的版本校验失败，请修复安装。'}
   $path=Join-Path $Root 'installed-files.json'
-  if(-not(Test-Path $path) -or (Get-Item $path).Length -gt 1MB){throw '缺少有效的安装文件清单，请修复安装。'}
+  if(-not(Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -gt 1MB){throw '缺少有效的安装文件清单，请修复安装。'}
   $manifest=[IO.File]::ReadAllText($path)|ConvertFrom-Json
   if($manifest.version -cne $Version -or $manifest.schema -ne 1){throw '安装文件清单版本不一致。'}
   $seen=@{}
@@ -307,8 +324,8 @@ function Save-DynamicUpdateResult {
   $path=Join-Path $Root 'update-result.json';$temp=$path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
   try{
     [IO.File]::WriteAllText($temp,($Result|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
-    if(Test-Path $path){[IO.File]::Replace($temp,$path,[NullString]::Value)}else{[IO.File]::Move($temp,$path)}
-  }finally{if(Test-Path $temp){Remove-Item -LiteralPath $temp -Force}}
+    if(Test-Path -LiteralPath $path){[IO.File]::Replace($temp,$path,[NullString]::Value)}else{[IO.File]::Move($temp,$path)}
+  }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}}
 }
 
 function Remove-DynamicStaleUpdateStages {
@@ -319,12 +336,23 @@ function Remove-DynamicStaleUpdateStages {
     $lease=$null
     try{
       $owner=Join-Path $folder.FullName 'owner.json'
-      if(-not(Test-Path $owner) -or (Get-Item $owner).Length -gt 16KB){continue}
-      if(([IO.File]::ReadAllText($owner)|ConvertFrom-Json).InstallRoot -ine [IO.Path]::GetFullPath($InstallRoot)){continue}
-      if(@(Get-ChildItem -LiteralPath $folder.FullName -Recurse -Force | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){continue}
+      $items=@(Get-ChildItem -LiteralPath $folder.FullName -Force)
+      if(@($items | Where-Object {$_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}).Count){continue}
+      if(Test-Path -LiteralPath $owner){
+        if((Get-Item -LiteralPath $owner).Length -gt 16KB){continue}
+        if(([IO.File]::ReadAllText($owner)|ConvertFrom-Json).InstallRoot -ine [IO.Path]::GetFullPath($InstallRoot)){continue}
+      }else{
+        # Older interrupted downloads have no owner. Require a recognizable flat inventory.
+        $known=@('update.json','update.sig','setup.exe','.lease','user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','update-public-key.xml','codexpage-wordmark.png')
+        if($items.Count -and ($items.Name -notcontains 'update.json' -or @($items|Where-Object {$_.Name -notin $known}).Count)){continue}
+        foreach($item in $items){
+          $probe=[IO.File]::Open($item.FullName,'Open','Read','None')
+          $probe.Dispose()
+        }
+      }
       $lease=[IO.File]::Open((Join-Path $folder.FullName '.lease'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
       # Only files beside the active lease: no recursive deletion through unchecked paths.
-      Get-ChildItem -LiteralPath $folder.FullName -File | Where-Object Name -ne '.lease' | Remove-Item -Force
+      foreach($item in $items){if($item.Name -ne '.lease'){Remove-Item -LiteralPath $item.FullName -Force}}
       $lease.Dispose();$lease=$null
       Remove-Item -LiteralPath (Join-Path $folder.FullName '.lease') -Force
       if(-not @(Get-ChildItem -LiteralPath $folder.FullName -Force).Count){Remove-Item -LiteralPath $folder.FullName}

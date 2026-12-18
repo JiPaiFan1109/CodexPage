@@ -1,0 +1,129 @@
+// Extracted from local previews/minecodex-20261113/index.html for fixture parity only.
+const TYPES={
+  gradient:{name:'渐变背景',icon:'grad',props:{kind:'linear',c1:'#0b1a33',c2:'#1d3b66',c3:'#3a2d5c',angle:160,flow:0}},
+  media:{name:'图片或视频',icon:'image',props:{asset:null,fit:'cover',bright:1,sat:1,hue:0,blur:0,radius:0,mask:'none',rate:1}},
+  shape:{name:'装饰',icon:'shape',props:{kind:'blob',color:'#4fb3ff',color2:'#1b4f86',blur:30,thick:2}},
+  particles:{name:'粒子',icon:'spark',props:{kind:'star',count:80,speed:1,size:1,wind:0,color:'#ffffff'}},
+  text:{name:'文字',icon:'type',props:{text:'写点什么',font:'sans',size:32,weight:600,color:'#ffffff',spacing:0,glow:0,align:'left',typing:false}},
+  clock:{name:'时钟',icon:'clock',props:{style:'digital',color:'#ffffff',size:22,font:'mono',date:true}},
+  effect:{name:'效果',icon:'fx',props:{kind:'vignette',amount:.5,color:'#000000'}},
+  sprite:{name:'伙伴',icon:'pet',props:{asset:null,cols:8,rows:9,frames:6,fps:8,rowIdle:0,rowThinking:7,rowDone:3,rowError:5,face:true,pixel:false}},
+};
+function L(type,o={}){
+  const base={id:uid(),type,name:TYPES[type].name,visible:true,locked:false,region:'full',scenes:['home','chat'],time:'all',x:0,y:0,w:100,h:100,opacity:1,rotate:0,scale:1,kblur:0,blend:'normal',start:0,end:4,kfEase:'smooth',
+    props:clone(TYPES[type].props),motion:{enter:'fade',ed:.8,delay:0,loop:'none',speed:1,parallax:0},react:{thinking:'none',done:'none',error:'none'}};
+  const r={...base,...o};
+  r.props={...base.props,...(o.props||{})};r.motion={...base.motion,...(o.motion||{})};r.react={...base.react,...(o.react||{})};
+  return r;
+}
+const LAUNCH=(o)=>({scenes:['launch'],region:'launch',...o});
+function baseWork(name){return{v:1,meta:{name,author:'',desc:'',tags:[],license:'remix',nick:'你',remixOf:null},
+  theme:{ink:'dark',accent:'#7fb2ff',panel:'#0e1a2e',panelA:.5,sideA:.35,blur:18,radius:14,font:'sans',bubble:'glass',input:'glow',hideGreeting:false},
+  launch:{duration:4.5,skip:true,when:'always'},layers:[],params:[],assets:[],palette:[],loopLen:8}}
+
+function tplNight(){
+  const w=baseWork('雾港夜航');w.meta.desc='雨夜港口，灯晕随你思考时变亮';w.meta.tags=['夜景','雨','安静'];
+  w.theme={...w.theme,accent:'#7fb2ff',panel:'#0d1830',panelA:.46,sideA:.3,blur:20,bubble:'glass',input:'glow',hideGreeting:true};
+  w.layers=[
+    L('gradient',{name:'夜空',time:'night',props:{kind:'linear',c1:'#060d1f',c2:'#12305c',c3:'#3a2a5e',angle:170,flow:.35},motion:{loop:'flow',speed:.6}}),
+    L('gradient',{name:'晨雾',time:'day',props:{kind:'linear',c1:'#7fa8d8',c2:'#c9dbef',c3:'#efdccb',angle:175,flow:.3},motion:{loop:'flow',speed:.5}}),
+    L('shape',{name:'港口灯晕',x:52,y:-18,w:62,h:80,opacity:.6,kf:{x:[{t:0,v:52},{t:4,v:44},{t:8,v:52}]},props:{kind:'blob',color:'@accent',blur:38},motion:{loop:'breathe',speed:.5,parallax:.35},react:{thinking:'glow',done:'bounce'}}),
+    L('shape',{name:'远山',x:-5,y:46,w:110,h:30,opacity:.9,props:{kind:'hills',color:'#0e2244',color2:'#173564'},motion:{parallax:.2}}),
+    L('shape',{name:'海面',x:-5,y:64,w:110,h:40,opacity:.92,props:{kind:'wave',color:'#123c6e',color2:'#081b38'},motion:{loop:'drift',speed:.4,parallax:.12}}),
+    L('particles',{name:'细雨',opacity:.55,props:{kind:'rain',count:140,speed:1,size:1,wind:.25,color:'#a9c8ff'},react:{thinking:'speed',done:'none'}}),
+    L('shape',{name:'月牙',region:'front',time:'night',x:88,y:12,w:7,h:11,props:{kind:'moon',color:'#ffe7ad',blur:0},motion:{loop:'float',speed:.6,parallax:.9},react:{thinking:'glow',done:'bounce',error:'shake'}}),
+    L('text',{name:'欢迎语',region:'main',scenes:['home'],x:7,y:20,w:86,h:26,props:{text:'{问候}，{称呼}\n今晚想造点什么',font:'serif',size:36,weight:600,color:'#eaf2ff',spacing:3,glow:.5,align:'left'},motion:{enter:'rise',ed:1.1}}),
+    L('clock',{name:'时钟',region:'main',scenes:['home'],x:66,y:3,w:30,h:12,props:{style:'digital',color:'#cfe0ff',size:20,font:'mono',date:true},react:{thinking:'pulse'}}),
+    L('effect',{name:'暗角',props:{kind:'vignette',amount:.6,color:'#000814'}}),
+    L('effect',{name:'胶片颗粒',region:'front',props:{kind:'grain',amount:.12}}),
+    L('gradient',LAUNCH({name:'启动底色',start:0,end:4.5,props:{kind:'radial',c1:'#16305c',c2:'#070d1d',c3:'#000000',angle:0,flow:0},motion:{enter:'fade',ed:.6}})),
+    L('particles',LAUNCH({name:'星尘',start:0,end:4.5,props:{kind:'star',count:110,speed:.6,size:1.1,wind:0,color:'#cfe0ff'},motion:{enter:'fade',ed:1}})),
+    L('shape',LAUNCH({name:'光环',x:35,y:23,w:30,h:48,start:.3,end:3.6,kf:{scale:[{t:.3,v:.6},{t:1.6,v:1},{t:3.6,v:1.3}],opacity:[{t:2.6,v:1},{t:3.6,v:0}]},props:{kind:'ring',color:'@accent',thick:1.5,blur:0},motion:{enter:'zoom',ed:1.2,loop:'spin',speed:.3}})),
+    L('text',LAUNCH({name:'片名',x:10,y:38,w:80,h:16,start:.9,end:3.9,kf:{scale:[{t:.9,v:.94},{t:3.9,v:1.05}]},props:{text:'雾 港 夜 航',font:'serif',size:52,weight:600,color:'#f1f6ff',spacing:14,glow:.8,align:'center'},motion:{enter:'blur',ed:1.2}})),
+    L('text',LAUNCH({name:'副标题',x:10,y:56,w:80,h:8,start:1.6,end:3.9,props:{text:'a MineCodex work',font:'mono',size:15,weight:400,color:'#9fbbe8',spacing:6,glow:0,align:'center',typing:true},motion:{enter:'fade',ed:.6}})),
+  ];
+  w.params=[{key:'theme.accent',label:'主题色'},{key:'meta.nick',label:'你的称呼'},{key:pk(w,'细雨','props.count'),label:'雨量'}];
+  return w;
+}
+function tplSakura(){
+  const w=baseWork('樱庭午后');w.meta.desc='白天落樱，夜里换成萤火';w.meta.tags=['樱花','明亮','日夜不同'];
+  w.theme={...w.theme,ink:'light',accent:'#e0608f',panel:'#ffffff',panelA:.62,sideA:.5,blur:16,radius:18,font:'round',bubble:'soft',input:'card',hideGreeting:true};
+  w.layers=[
+    L('gradient',{name:'午后天空',time:'day',props:{kind:'linear',c1:'#ffe3ec',c2:'#fdf1f5',c3:'#e9e4ff',angle:160,flow:.3},motion:{loop:'flow',speed:.4}}),
+    L('gradient',{name:'夜庭',time:'night',props:{kind:'radial',c1:'#3d2a55',c2:'#1d1733',c3:'#0d0b1a',angle:0,flow:0}}),
+    L('shape',{name:'暖光',x:-15,y:-25,w:60,h:80,opacity:.7,props:{kind:'blob',color:'#ffb3c9',blur:40},motion:{loop:'breathe',speed:.4,parallax:.3}}),
+    L('shape',{name:'光束',x:30,y:-10,w:70,h:120,opacity:.35,props:{kind:'beam',color:'#fff4d6'},time:'day',motion:{loop:'pulse',speed:.4,parallax:.15}}),
+    L('shape',{name:'樱枝',region:'front',x:72,y:-4,w:30,h:34,props:{kind:'branch',color:'#7a4a3a',color2:'@pk'},motion:{loop:'sway',speed:.35,parallax:.7},react:{done:'bounce'}}),
+    L('particles',{name:'落樱',time:'day',props:{kind:'petal',count:46,speed:.8,size:1.2,wind:.4,color:'@pk'},react:{thinking:'speed'}}),
+    L('particles',{name:'萤火',time:'night',props:{kind:'firefly',count:36,speed:.6,size:1,wind:0,color:'#ffe58a'},react:{thinking:'speed'}}),
+    L('text',{name:'欢迎语',region:'main',scenes:['home'],x:8,y:22,w:84,h:22,props:{text:'{问候}呀 {称呼}\n今天也慢慢来',font:'kai',size:38,weight:500,color:'#8a3f5c',spacing:2,glow:0,align:'center'},motion:{enter:'rise',ed:1}}),
+    L('sprite',{name:'团子',region:'main',x:85,y:63,w:9,h:15,props:{asset:'aslime',fps:7},motion:{parallax:.15}}),
+    L('effect',{name:'柔光',props:{kind:'leak',amount:.35,color:'#ffd1dc'}}),
+    L('gradient',LAUNCH({name:'启动底色',start:0,end:4,props:{kind:'linear',c1:'#fff0f5',c2:'#ffe1ec',c3:'#f3e8ff',angle:180,flow:0},motion:{enter:'fade'}})),
+    L('particles',LAUNCH({name:'花雨',start:0,end:4,props:{kind:'petal',count:80,speed:1.4,size:1.4,wind:.6,color:'@pk'}})),
+    L('text',LAUNCH({name:'片名',x:10,y:40,w:80,h:16,start:.6,end:3.6,props:{text:'樱庭午后',font:'kai',size:56,weight:500,color:'#a24d70',spacing:10,glow:0,align:'center'},motion:{enter:'rise',ed:1.1}})),
+  ];
+  w.launch.duration=4;
+  w.palette=[{id:'pk',name:'樱粉',v:'#f59bbb'}];ensureSlime(w);
+  w.params=[{key:'theme.accent',label:'主题色'},{key:'meta.nick',label:'你的称呼'},{key:'palette.#pk.v',label:'花瓣颜色'}];
+  return w;
+}
+function tplTerm(){
+  const w=baseWork('绿洲终端');w.meta.desc='老式显示器的扫描线和网格地平线';w.meta.tags=['复古','终端','赛博'];
+  w.theme={...w.theme,ink:'dark',accent:'#3cff9e',panel:'#03140d',panelA:.62,sideA:.55,blur:6,radius:4,font:'mono',bubble:'line',input:'line',hideGreeting:true};
+  w.layers=[
+    L('gradient',{name:'深夜',props:{kind:'linear',c1:'#010805',c2:'#03180f',c3:'#0a2d1d',angle:180,flow:0}}),
+    L('shape',{name:'地平线网格',x:-20,y:52,w:140,h:60,opacity:.75,props:{kind:'grid',color:'#3cff9e'},motion:{loop:'flow',speed:.8,parallax:.2},react:{thinking:'speed',error:'tint'}}),
+    L('shape',{name:'落日',x:38,y:24,w:24,h:38,opacity:.85,kf:{y:[{t:0,v:24},{t:4,v:29},{t:8,v:24}]},props:{kind:'sun',color:'#3cff9e',color2:'#0a8f57'},motion:{loop:'breathe',speed:.3,parallax:.4},react:{thinking:'glow',done:'bounce',error:'tint'}}),
+    L('particles',{name:'数据尘',props:{kind:'star',count:70,speed:1,size:.9,wind:0,color:'#7dffc2'}}),
+    L('text',{name:'提示符',region:'main',scenes:['home'],x:7,y:20,w:86,h:20,props:{text:'> codex --mine\n  {问候}, {称呼}. ready',font:'mono',size:26,weight:500,color:'#7dffc2',spacing:1,glow:.7,align:'left',typing:true},motion:{enter:'fade',ed:.4}}),
+    L('effect',{name:'扫描线',region:'front',props:{kind:'scan',amount:.22,color:'#000000'}}),
+    L('effect',{name:'暗角',props:{kind:'vignette',amount:.7,color:'#000000'}}),
+    L('gradient',LAUNCH({name:'黑屏',start:0,end:3.5,props:{kind:'linear',c1:'#000000',c2:'#010805',c3:'#02120a',angle:180}})),
+    L('text',LAUNCH({name:'开机自检',x:8,y:30,w:84,h:40,start:.2,end:3.3,props:{text:'BIOS OK\nLOADING MINECODEX ...\n> welcome back',font:'mono',size:24,weight:500,color:'#3cff9e',spacing:2,glow:.8,align:'left',typing:true},motion:{enter:'none'}})),
+    L('effect',LAUNCH({name:'扫描线',start:0,end:3.5,props:{kind:'scan',amount:.3}})),
+  ];
+  w.launch.duration=3.5;
+  w.params=[{key:'theme.accent',label:'荧光色'},{key:'meta.nick',label:'你的称呼'}];
+  return w;
+}
+function pk(w,name,path){const l=w.layers.find(x=>x.name===name);return `layers.#${l.id}.${path}`}
+function colOf(w,v){if(typeof v!=='string')return '#888888';if(v[0]==='@'){const id=v.slice(1);if(id==='accent')return w.theme.accent;const p=(w.palette||[]).find(x=>x.id===id);return p?p.v:'#888888'}return v}
+function palAll(w){return [{id:'accent',name:'强调色',v:w.theme.accent},...(w.palette||[])]}
+const COLK=['c1','c2','c3','color','color2'];
+function rprops(l,w){const p={...l.props};for(const k of COLK)if(k in p)p[k]=colOf(w,p[k]);return p}
+/* keyframes */
+const KFP=['x','y','w','h','opacity','rotate','scale','kblur'];
+const EASE={smooth:x=>x*x*(3-2*x),linear:x=>x,back:x=>{const c=1.70158;return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)},step:()=>0};
+function hasKfP(l,k){return !!(l.kf&&l.kf[k]&&l.kf[k].length)}
+function hasKf(l){return !!(l.kf&&Object.values(l.kf).some(a=>a&&a.length))}
+function kfEval(l,k,t){const a=l.kf?.[k];if(!a||!a.length)return l[k]??(k==='scale'?1:0);if(t<=a[0].t)return a[0].v;const z=a[a.length-1];if(t>=z.t)return z.v;for(let i=0;i<a.length-1;i++){const p=a[i],q=a[i+1];if(t>=p.t&&t<=q.t){const f=(EASE[l.kfEase]||EASE.smooth)((t-p.t)/((q.t-p.t)||1));return p.v+(q.v-p.v)*f}}return z.v}
+function kfSet(l,k,t,v){t=Math.round(t*100)/100;l.kf=l.kf||{};const a=l.kf[k]=l.kf[k]||[];const e=a.find(x=>Math.abs(x.t-t)<.05);if(e)e.v=v;else{a.push({t,v});a.sort((p,q)=>p.t-q.t)}}
+/* built-in demo sprite sheet: 8x9 grid in Petdex row order (0 idle, 3 waving, 4 jumping, 5 failed, 7 running) */
+let SLIME=null;
+function slimeSheet(){if(SLIME)return SLIME;const fw=64,fh=70,cols=8,rows=9,c=document.createElement('canvas');c.width=fw*cols;c.height=fh*rows;const x=c.getContext('2d');
+ for(let r=0;r<rows;r++)for(let f=0;f<cols;f++){
+  const ph=f/6*Math.PI*2;let sq=1,jy=0,mood='idle';
+  if(r===7){mood='think';sq=1+Math.sin(ph*2)*.05}
+  else if(r===3||r===4){mood='happy';jy=-Math.abs(Math.sin(ph))*14;sq=1+Math.sin(ph)*.06}
+  else if(r===5){mood='fail';sq=.7+Math.sin(ph)*.02}
+  else sq=1+Math.sin(ph)*.04;
+  x.save();x.translate(f*fw+fw/2,r*fh+fh-8);
+  x.fillStyle='rgba(60,20,40,.16)';x.beginPath();x.ellipse(0,2,Math.max(8,20+jy*.4),4,0,0,6.28);x.fill();
+  x.translate(0,jy);
+  const rx=23*(2-sq),ry=21*sq;
+  const g=x.createRadialGradient(-7,-ry*1.5,2,0,-ry*.8,rx*1.3);g.addColorStop(0,'#ffffff');g.addColorStop(.4,'#ffd9e8');g.addColorStop(1,'#f193b8');
+  x.fillStyle=g;x.beginPath();x.moveTo(-rx,0);x.bezierCurveTo(-rx,-ry*2.05,rx,-ry*2.05,rx,0);x.quadraticCurveTo(0,4,-rx,0);x.fill();
+  x.strokeStyle='#b85a82';x.lineWidth=1.2;x.stroke();
+  const ey=-ry*.8;x.fillStyle='#4a2236';x.strokeStyle='#4a2236';x.lineWidth=2;x.lineCap='round';
+  if(mood==='happy'){for(const s of[-1,1]){x.beginPath();x.arc(s*8,ey+2,3.5,Math.PI*1.1,Math.PI*1.9);x.stroke()}}
+  else if(mood==='fail'){for(const s of[-1,1]){x.beginPath();x.moveTo(s*8-3,ey-3);x.lineTo(s*8+3,ey+3);x.moveTo(s*8+3,ey-3);x.lineTo(s*8-3,ey+3);x.stroke()}}
+  else if(mood==='think'){for(const s of[-1,1]){x.beginPath();x.arc(s*8+2,ey-1.5,2.4,0,6.28);x.fill()}for(let i=0;i<f%4;i++){x.beginPath();x.arc(10+i*6,-ry*2.05-6,1.8,0,6.28);x.fill()}}
+  else if(f===4){for(const s of[-1,1]){x.beginPath();x.moveTo(s*8-3,ey);x.lineTo(s*8+3,ey);x.stroke()}}
+  else for(const s of[-1,1]){x.beginPath();x.arc(s*8,ey,2.6,0,6.28);x.fill()}
+  x.fillStyle='rgba(255,120,160,.45)';for(const s of[-1,1]){x.beginPath();x.ellipse(s*14,ey+5,3.6,2.2,0,0,6.28);x.fill()}
+  x.strokeStyle='#4a2236';x.lineWidth=1.6;x.beginPath();if(mood==='fail')x.arc(0,ey+9,3,Math.PI*1.15,Math.PI*1.85);else x.arc(0,ey+4,mood==='happy'?3.4:2.4,Math.PI*.15,Math.PI*.85);x.stroke();
+  x.restore()}
+ return SLIME=c.toDataURL('image/png')}
+function ensureSlime(w){if(!w.assets.find(a=>a.id==='aslime'))w.assets.push({id:'aslime',name:'团子示例精灵图',kind:'image',anim:false,builtin:'slime',size:0,w:512,h:630});return 'aslime'}
+const TEMPLATES=[['雾港夜航',tplNight],['樱庭午后',tplSakura],['绿洲终端',tplTerm]];

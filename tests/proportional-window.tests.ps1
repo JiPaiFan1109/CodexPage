@@ -16,7 +16,7 @@ foreach($corner in @('TopLeft','TopRight','BottomLeft','BottomRight')){
 $w=New-DynamicSkinManagerWindow
 try{
  $c=@{};foreach($m in [regex]::Matches([IO.File]::ReadAllText("$repo/scripts/skin-manager.xaml"),'x:Name="([^"]+)"')){$c[$m.Groups[1].Value]=$w.FindName($m.Groups[1].Value)}
- foreach($removed in @('OpenCodexButton','AllFilter','DetectButton','SaveCurrentButton','LibrarySummary')){Assert ($null -eq $w.FindName($removed)) 'Removed management entry is still present'}
+ foreach($removed in @('OpenCodexButton','EngineNavButton','DetectButton','SaveCurrentButton','LibrarySummary')){Assert ($null -eq $w.FindName($removed)) 'Removed management entry is still present'}
  foreach($corner in @('TopLeft','TopRight','BottomLeft','BottomRight')){Assert ($c[('Resize'+$corner)] -is [Windows.Controls.Primitives.Thumb]) 'Missing usable corner handle'}
  foreach($corner in @('TopLeft','TopRight','BottomLeft','BottomRight')){
   $w.Left=200;$w.Top=150;$w.Width=1200;$w.Height=700
@@ -27,12 +27,11 @@ try{
   Assert ($w.Width -eq 1320 -and $w.Height -eq 770) 'Corner drag event did not resize the actual window'
  }
  $script:SkinManager=@{Window=$w;Controls=$c;Items=@();Source='Local';Filter='Image';Busy=$false;Selected=$null;Status=[pscustomobject]@{CurrentId=$null;HasExternalCurrent=$false;Error=$null};Connection=[pscustomobject]@{Available=$false};PrepareOnly=$true}
- Update-DynamicManagerFilterSlider -Animate:$false
- Set-DynamicManagerSource WallpaperEngine
- Assert ($script:SkinManager.Filter -eq 'Image' -and $c.FilterThumbTransform.X -eq 0 -and -not $c.FilterThumbTransform.HasAnimatedProperties) 'Source navigation changed or animated media filter'
- Set-DynamicManagerSource Local
- Assert ($script:SkinManager.Filter -eq 'Image') 'Returning to local changed media filter'
- $c.PreviewOverlay.Visibility='Visible'
+ Set-DynamicStudioLocation Creations
+ Assert ($script:SkinManager.Filter -eq 'All' -and $c.GalleryHeading.Visibility -eq 'Visible') 'Media filter leaked into the works view'
+ Set-DynamicStudioLocation Themes
+ Assert ($c.GalleryFilterPanel.Visibility -eq 'Visible') 'Returning to themes lost filters'
+ $c.HeroActions.Visibility='Visible'
  $v=$w.Content
  $v.Measure([Windows.Size]::new(1440,840));$v.Arrange([Windows.Rect]::new(0,0,1440,840));$v.UpdateLayout()
  $first=$c.ApplyButton.TransformToAncestor($v).TransformBounds([Windows.Rect]::new(0,0,$c.ApplyButton.ActualWidth,$c.ApplyButton.ActualHeight))
@@ -40,7 +39,7 @@ try{
  $small=$c.ApplyButton.TransformToAncestor($v).TransformBounds([Windows.Rect]::new(0,0,$c.ApplyButton.ActualWidth,$c.ApplyButton.ActualHeight))
  Assert ([math]::Abs($small.Width/$first.Width-.625) -lt .01 -and [math]::Abs($small.Height/$first.Height-.625) -lt .01) 'Approved proportional scaling changed'
  Assert ($small.Left -ge 0 -and $small.Top -ge 0 -and $small.Right -le 900 -and $small.Bottom -le 525) 'Apply button clips at minimum window size'
- Assert (($c.ApplyButton.Content.Children | Where-Object {$_ -is [Windows.Controls.TextBlock]}).Text -eq '应用壁纸') 'Apply action has no visible action label'
- Assert ($null -ne $c.EngineNavImage.Source -and $null -ne $c.ApplyIcon.Source) 'Provided icon assets failed to load'
+ Assert (($c.ApplyButton.Content.Children | Where-Object {$_ -is [Windows.Controls.TextBlock]}).Text -eq '应用到 Codex') 'Apply action has no visible action label'
+ Assert ($null -ne $c.MineIcon.Source -and $null -ne $c.CodexIcon.Source) 'Provided icon assets failed to load'
  'PASS independent source filter, anchored resize corners, minimum size, proportional actions and retained icon assets'
 }finally{$w.Close();$script:SkinManager=$null}

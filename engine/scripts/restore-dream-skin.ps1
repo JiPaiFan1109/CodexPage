@@ -16,14 +16,35 @@ $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 . (Join-Path $PSScriptRoot 'localization-windows.ps1')
 . (Join-Path $PSScriptRoot 'video-windows.ps1')
 
-$operationLock = Enter-DreamSkinOperationLock
+function Test-DreamSkinNativeReopen {
+  param($Codex,[int]$Port)
+  # Package activation can throw even though Windows is still creating the app.
+  # Only accept one identifiable, ordinary main process from the registered package.
+  for($check=0;$check -lt 4;$check++){
+    if($check){Start-Sleep -Milliseconds 200}
+    $live=@(Get-DreamSkinCodexProcesses -Codex $Codex)
+    if(-not $live.Count){continue}
+    $main=@(Get-DreamSkinCodexMainProcesses -Processes $live)
+    if($main.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace($main[0].CommandLine) -and
+      $main[0].CommandLine -notmatch '(?i)--(?:type|remote-debugging-[\w-]+)(?:[=\s"]|$)' -and
+      -not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)){return $true}
+    throw 'A Codex process appeared during activation but an ordinary session could not be verified.'
+  }
+  return $false
+}
+
+$StateRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$operationLock = $null
+$restoreCategory = 'restore-busy'
+$appearance = 'retained'
 try {
+  $operationLock = Enter-DreamSkinOperationLock
+  $restoreCategory = 'restore-inspection-failed'
   if ($RestoreBaseTheme -and $RecoverConfigBackup) {
     throw 'Choose either -RestoreBaseTheme or -RecoverConfigBackup, not both.'
   }
   Assert-DreamSkinPort -Port $Port
 
-  $StateRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
   $language = Resolve-DreamSkinLanguage -StateRoot $StateRoot
   $themePaths = Get-DreamSkinThemePaths -StateRoot $StateRoot
   Ensure-DreamSkinManagedDirectory -Path $themePaths.Root -Root $themePaths.Root
@@ -38,12 +59,12 @@ try {
   $currentCodex = $null
   try { $currentCodex = Get-DreamSkinCodexInstall } catch { Write-Warning $_.Exception.Message }
   $savedPathCandidate = Get-DreamSkinCodexStatePathCandidate -State $state
-  $savedCodex = Get-DreamSkinCodexInstallFromState -State $state
+  $savedCodex = Get-DreamSkinCodexInstallFromState -State $state -PreferredInstall $currentCodex
   $candidateMatchesCurrent = [bool]($null -ne $savedPathCandidate -and $null -ne $currentCodex -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.PackageRoot -Right $currentCodex.PackageRoot) -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.Executable -Right $currentCodex.Executable))
   if ($null -ne $savedPathCandidate -and $null -eq $savedCodex -and -not $candidateMatchesCurrent) {
-    $unverifiedSavedRunning = (Get-DreamSkinCodexProcesses -Codex $savedPathCandidate).Count -gt 0
+    $unverifiedSavedRunning = @(Get-DreamSkinCodexProcesses -Codex $savedPathCandidate).Count -gt 0
     $unverifiedSavedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedPathCandidate
     if ($unverifiedSavedRunning -or $unverifiedSavedOwnsPort) {
       throw 'The saved Codex path is still active but no longer matches a registered OpenAI.Codex package. Close it manually; state and configuration were preserved.'
@@ -51,8 +72,8 @@ try {
   }
   $savedIsDifferent = [bool]($null -ne $savedCodex -and $null -ne $currentCodex -and
     -not (Test-DreamSkinPathEqual -Left $savedCodex.Executable -Right $currentCodex.Executable))
-  $currentRunning = $null -ne $currentCodex -and (Get-DreamSkinCodexProcesses -Codex $currentCodex).Count -gt 0
-  $savedRunning = $null -ne $savedCodex -and (Get-DreamSkinCodexProcesses -Codex $savedCodex).Count -gt 0
+  $currentRunning = $null -ne $currentCodex -and @(Get-DreamSkinCodexProcesses -Codex $currentCodex).Count -gt 0
+  $savedRunning = $null -ne $savedCodex -and @(Get-DreamSkinCodexProcesses -Codex $savedCodex).Count -gt 0
   $savedOwnsPort = $null -ne $savedCodex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedCodex)
   if ($savedIsDifferent -and $currentRunning -and ($savedRunning -or $savedOwnsPort)) {
     throw 'Multiple Codex package versions are active. Close them manually before restore; state and configuration were preserved.'
@@ -68,7 +89,7 @@ try {
     }
   }
   $relaunchCodex = if ($null -ne $currentCodex) { $currentCodex } else { $codex }
-  $codexRunning = $null -ne $codex -and (Get-DreamSkinCodexProcesses -Codex $codex).Count -gt 0
+  $codexRunning = $null -ne $codex -and @(Get-DreamSkinCodexProcesses -Codex $codex).Count -gt 0
   $portOwnedByCodex = $null -ne $codex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $codex)
   if ($portOwnedByCodex -and -not $codexRunning) {
     throw 'A Codex-owned listener exists without a manageable Codex process; state was preserved.'
@@ -106,15 +127,17 @@ try {
     $null = Read-DreamSkinUtf8File -Path $config
   }
 
-  $restoreError = $null
   try {
     if ($shouldCloseCodex) {
+      $restoreCategory = 'restore-close-failed'
       Stop-DreamSkinCodex -Codex $codex -AllowForce:$forceAuthorized
       if ($portOwnedByCodex -and -not (Wait-DreamSkinPortAvailable -Port $Port -TimeoutSeconds 5)) {
         throw "Port $Port is still listening after Codex closed; state was preserved for inspection."
       }
     }
 
+    $restoreCategory = 'restore-cleanup-failed'
+    $appearance = 'blocked'
     $recordedInjectorStopped = Stop-DreamSkinRecordedInjector -State $state
     if (-not $recordedInjectorStopped) {
       $staleStatePath = Archive-DreamSkinStateFile -Path $StatePath
@@ -137,32 +160,71 @@ try {
       Write-Host "Archived the completed pre-install backup at $archivePath"
     }
 
-    Clear-DreamSkinRecoveryIntent -StateRoot $StateRoot
-    Remove-Item -LiteralPath $StatePath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath (Join-Path $StateRoot 'paused') -Force -ErrorAction SilentlyContinue
-
-
-    if ($shouldCloseCodex -and -not $NoRelaunch) {
-      if ($null -eq $relaunchCodex -or -not (Test-Path -LiteralPath $relaunchCodex.Executable)) {
-        throw 'Codex cannot be reopened because its current executable is unavailable.'
+    # A manager or interactive shortcut restore must keep retained themes
+    # inactive even when Windows cannot reopen the app. Commit under the lock.
+    if ($ResultToken -or $PromptRestart) {
+      $null = Set-DreamSkinPaused -StateRoot $StateRoot -Paused $true
+    } else {
+      Remove-Item -LiteralPath (Join-Path $StateRoot 'paused') -Force -ErrorAction SilentlyContinue
+    }
+    for($attempt=0;;$attempt++){
+      try{
+        Clear-DreamSkinRecoveryIntent -StateRoot $StateRoot
+        if(Test-Path -LiteralPath $StatePath){
+          Assert-DreamSkinNoReparseComponents -Path $StatePath
+          Remove-Item -LiteralPath $StatePath -Force -ErrorAction Stop
+        }
+        break
+      }catch{
+        if($attempt -ge 2){throw}
+        Start-Sleep -Milliseconds 150
       }
-      $null = Start-DreamSkinCodex -Codex $relaunchCodex
     }
   } catch {
+    # Best-effort return of the user's window cannot undo a real cleanup error.
     $restoreError = $_
-    if ($shouldCloseCodex -and -not $NoRelaunch -and $null -ne $relaunchCodex -and
-      (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0 -and (Test-Path -LiteralPath $relaunchCodex.Executable)) {
-      try { $null = Start-DreamSkinCodex -Codex $relaunchCodex } catch {
-        Write-Warning 'Restore failed and Codex could not be reopened automatically.'
-      }
+    if ($shouldCloseCodex -and -not $NoRelaunch -and $null -ne $relaunchCodex) {
+      try {
+        if (@(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0 -and
+          (-not $savedIsDifferent -or @(Get-DreamSkinCodexProcesses -Codex $relaunchCodex).Count -eq 0) -and
+          (Test-Path -LiteralPath $relaunchCodex.Executable -PathType Leaf)) {
+          $null = Start-DreamSkinCodex -Codex $relaunchCodex
+        }
+      } catch { Write-Warning 'Restore failed and Codex could not be reopened automatically.' }
     }
     throw $restoreError
+  }
+
+  $appearance = 'restored'
+  if ($shouldCloseCodex -and -not $NoRelaunch) {
+    $restoreCategory = 'restore-relaunch-failed'
+    if ($null -eq $relaunchCodex -or -not (Test-Path -LiteralPath $relaunchCodex.Executable -PathType Leaf)) {
+      throw 'Codex cannot be reopened because its current executable is unavailable.'
+    }
+    # Retry only native activation. Never replay the prompt, close or cleanup.
+    for($attempt=1;$attempt -le 2;$attempt++){
+      try {
+        $null = Start-DreamSkinCodex -Codex $relaunchCodex
+        break
+      } catch {
+        $activationError = $_
+        $restoreCategory = 'restore-session-uncertain'
+        if(Test-DreamSkinNativeReopen -Codex $relaunchCodex -Port $Port){break}
+        $restoreCategory = 'restore-relaunch-failed'
+        if($attempt -eq 2){throw $activationError}
+      }
+    }
   }
 
   Write-Host 'Dream Skin restore actions completed; any saved CDP session was closed.'
   if ($ResultToken) {
     Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome success -Category none -AppearanceRecovery restored
   }
+} catch {
+  if ($ResultToken) {
+    Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category $restoreCategory -AppearanceRecovery $appearance
+  }
+  throw
 } finally {
-  Exit-DreamSkinOperationLock -Mutex $operationLock
+  if ($null -ne $operationLock) { Exit-DreamSkinOperationLock -Mutex $operationLock }
 }

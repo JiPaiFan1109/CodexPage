@@ -476,6 +476,7 @@ var MineCodexRenderer = (() => {
     return (value) => {
       if (typeof value !== "string") return fallback;
       let clean = value.slice(0, limit).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, "").toWellFormed();
+      if (interpolate && /\b(?:https?|ftp):|\bwww\./iu.test(clean)) clean = clean.replace(/\b(?:(?:https?|ftp):\/\/|www\.)[^\s<>{}，。！？；、（）【】“”]+/giu, "").replace(/[ \t]+(?=[，。！？；、])/g, "").trim();
       if (activeText.test(clean) || /[{}]/.test(clean) && !interpolate) return fallback;
       if (interpolate) {
         const token = /\{([^{}]*)\}/g;
@@ -826,12 +827,17 @@ var MineCodexRenderer = (() => {
   function normalizeLayers(value, context) {
     const layers = /* @__PURE__ */ new Map();
     let hasSendButton = false;
+    let hasTodo = false;
     for (const item of boundedArray(value, MAX_LAYERS)) {
       const source = record(item);
       const type = own(source, "type");
       const layerId = id(own(source, "id"));
       if (!layerId || layers.has(layerId) || typeof type !== "string" || !Object.hasOwn(layerTypes, type)) continue;
       if (type === "sendButton" && hasSendButton) continue;
+      if (type === "todo" && hasTodo) {
+        context.repairs.todo = true;
+        continue;
+      }
       const [defaultName, rules] = layerTypes[type];
       const layer = {
         id: layerId,
@@ -853,7 +859,14 @@ var MineCodexRenderer = (() => {
         if (layer.props.icon === "image" && !layer.props.asset) layer.props.icon = "arrow";
         hasSendButton = true;
       }
-      const tracks = keyframes(own(source, "kf"));
+      if (type === "todo") {
+        hasTodo = true;
+        if (layer.opacity < 0.65 || layer.scale > 1 || layer.rotate || layer.kblur || own(source, "kf")) context.repairs.todo = true;
+        layer.opacity = Math.max(0.65, layer.opacity);
+        layer.scale = Math.min(1, layer.scale);
+        layer.rotate = layer.kblur = 0;
+      }
+      const tracks = type === "todo" ? {} : keyframes(own(source, "kf"));
       if (Object.keys(tracks).length) layer.kf = tracks;
       layers.set(layerId, layer);
     }
@@ -883,7 +896,7 @@ var MineCodexRenderer = (() => {
     }
     return [...params.values()];
   }
-  function migrateWork(input) {
+  function migrateWork(input, repairs = {}) {
     const root = record(input);
     if (!root) throw new TypeError("Work must be a JSON object");
     const version = own(root, "v");
@@ -896,7 +909,7 @@ var MineCodexRenderer = (() => {
     if (Array.isArray(own(root, "assets")) && root.assets.length > MAX_ASSETS) throw new RangeError("Work exceeds 64 assets");
     const palette = normalizePalette(own(root, "palette"));
     const { assets, inlineSources } = normalizeAssets(own(root, "assets"));
-    const layers = normalizeLayers(rawLayers, { assets, palette: /* @__PURE__ */ new Set(["accent", ...palette.keys()]) });
+    const layers = normalizeLayers(rawLayers, { assets, repairs, palette: /* @__PURE__ */ new Set(["accent", ...palette.keys()]) });
     attachReferencedMedia(assets, inlineSources, layers);
     const rawMeta = own(root, "meta");
     const meta = fields(rawMeta, metaRules);
@@ -916,7 +929,9 @@ var MineCodexRenderer = (() => {
   }
   function validateWork(input) {
     try {
-      return { ok: true, work: migrateWork(input), errors: [] };
+      const repairs = {};
+      const work = migrateWork(input, repairs);
+      return { ok: true, work, errors: [], ...repairs.todo && { todoAdjusted: true } };
     } catch (error) {
       return { ok: false, work: null, errors: [error.message] };
     }
@@ -2088,6 +2103,7 @@ var MineCodexRenderer = (() => {
       };
       const nextCards = /* @__PURE__ */ new Map();
       const createdCards = [];
+      const cardMoves = [];
       try {
         let createContainer = function(plane, zIndex, interactive = false) {
           const container = doc.createElement("div");
@@ -2119,11 +2135,14 @@ var MineCodexRenderer = (() => {
         const takeCard = (layer) => {
           const key = `${layer.id}|${JSON.stringify(layer.props)}`;
           let entry = todoCards.get(key);
-          if (entry) todoCards.delete(key);
-          else {
-            entry = createTodoCard(doc, layer.props, widgets ? todo : null, { fonts: fonts2 });
-            createdCards.push(entry);
+          if (entry) {
+            const marker = doc.createComment("todo");
+            cardMoves.push({ marker, node: entry.node });
+            nextCards.set(key, entry);
+            return marker;
           }
+          entry = createTodoCard(doc, layer.props, widgets ? todo : null, { fonts: fonts2 });
+          createdCards.push(entry);
           nextCards.set(key, entry);
           return entry.node;
         };
@@ -2146,7 +2165,7 @@ var MineCodexRenderer = (() => {
             groups.set(groupKey, group);
             target.append(group);
           }
-          const track = animation?.tracks.get(layer.id);
+          const track = target === widgets && layer.type === "todo" ? null : animation?.tracks.get(layer.id);
           const node = buildLayer(doc, layer, resolveBitmap, budget, painters, track, animation, resolveVideo, takeCard);
           if (layer === clockAboveList) {
             style(node, {
@@ -2155,18 +2174,20 @@ var MineCodexRenderer = (() => {
               width: "max(110px, " + layer.w + "%)",
               left: "min(" + layer.x + "%, calc(100% - 120px))"
             });
-          } else if (target === widgets && layer.type === "todo" && !track?.frames) {
-            const width = `min(calc(100% - 20px), max(216px, ${layer.w}%))`;
+          } else if (target === widgets && layer.type === "todo") {
+            const width = `min(420px, calc(100% - 20px), max(216px, ${layer.w}%))`;
             const space = upperList(layer) && layer.region === clockAboveList?.region ? clockSpace : 0;
             const top = `max(calc(var(--minecodex-widget-top, 0px) + ${space}px), ${layer.y}%)`;
             const paired = layer.y <= 20 && lowerBuddies.some((other) => other.region === layer.region && other.x < layer.x + layer.w && other.x + other.w > layer.x);
             const share = paired ? 0.52 : 1;
+            node.style.container = "mcTodo / size";
             style(node, {
               top,
               width,
               "z-index": 1,
               left: `clamp(10px, ${layer.x}%, calc(100% - ${width} - 10px))`,
-              "max-height": `max(104px, calc((var(--minecodex-widget-bottom, 100%) - ${top}) * ${share}))`
+              overflow: "clip",
+              "max-height": `max(0px, calc((var(--minecodex-widget-bottom, 100%) - ${top}) * ${share}))`
             });
           } else if (target === widgets && atLowerEdge(layer) && !track?.frames) {
             const bottom = "var(--minecodex-widget-bottom, 100%)";
@@ -2193,6 +2214,12 @@ var MineCodexRenderer = (() => {
         nextVideos = prepareVideoPlayback(doc, budget.videos);
         nextStopClock = scheduleLiveText(doc, view, clockNodes, readTime);
         root.append(...containers);
+        for (const { marker, node } of cardMoves) {
+          if (marker.parentNode.moveBefore && node.isConnected && marker.isConnected) {
+            marker.parentNode.moveBefore(node, marker);
+            marker.remove();
+          } else marker.replaceWith(node);
+        }
         currentEvents?.abort();
         currentEvents = budget.events;
         for (const container of current) container.remove();
@@ -2226,12 +2253,11 @@ var MineCodexRenderer = (() => {
         nextVideos.sync();
         releaseCanvases(currentCanvases);
         currentCanvases = budget.canvases;
-        for (const entry of todoCards.values()) entry.dispose();
+        for (const [key, entry] of todoCards) if (!nextCards.has(key)) entry.dispose();
         todoCards = nextCards;
       } catch (error) {
         budget.events.abort();
         for (const entry of createdCards) entry.dispose();
-        for (const [key, entry] of nextCards) if (!createdCards.includes(entry)) todoCards.set(key, entry);
         nextStop();
         nextVideos?.stop();
         nextStopClock();
@@ -2376,8 +2402,9 @@ var MineCodexRenderer = (() => {
         body.style.opacity = m ? m.opacity : "";
         body.style.filter = m?.blur ? `blur(${m.blur}px)` : "";
         const content = body.firstElementChild;
-        content.style.backgroundSize = m?.flow == null ? "" : "220% 220%";
-        content.style.backgroundPosition = m?.flow == null ? "" : `${m.flow * 100}% ${30 + m.flow * 40}%`;
+        const dots = layer.type === "shape" && layer.props.kind === "dots";
+        if (!dots) content.style.backgroundSize = m?.flow == null ? "" : "220% 220%";
+        content.style.backgroundPosition = m?.flow == null ? dots ? "0 0" : "" : `${m.flow * 100}% ${30 + m.flow * 40}%`;
         actor.settled = !motion.matches && !strength && localTime >= actor.motionEnd;
         paint?.(motion.matches ? 0 : elapsed * speed, pointer.x);
       }
@@ -2541,13 +2568,16 @@ var MineCodexRenderer = (() => {
   function startSceneSession(input, root, options = {}) {
     const result = validateWork(input);
     if (!result.ok) throw new TypeError(result.errors[0]);
-    const work = result.work;
+    let work = result.work;
     const { resolveBitmap, resolveVideo, lastDay, markPlayed, onHandoff, now = () => /* @__PURE__ */ new Date(), todoStore } = options;
     let context = { scene: "home", time: "day", hostState: "idle" };
+    let failed;
+    const same = (a, b) => a && a.scene === b.scene && a.time === b.time && a.hostState === b.hostState;
     let active;
     let launch;
     let disposed = false;
     let starting = true;
+    let handedOff = false;
     function render(next, transition) {
       const plan = planAnimatedLayers(work, { ...next, now: now() });
       if (active) active.update(plan, transition);
@@ -2561,19 +2591,42 @@ var MineCodexRenderer = (() => {
       });
     }
     function validated(changes) {
-      const next = { ...context };
+      const next = { ...failed ?? context };
       for (const key of ["scene", "time", "hostState"]) {
         if (Object.hasOwn(changes, key)) next[key] = changes[key];
       }
       if (!["home", "chat"].includes(next.scene) || !["day", "night"].includes(next.time) || !["idle", "thinking", "done", "error"].includes(next.hostState)) throw new RangeError("Invalid MineCodex host context");
       return next;
     }
-    function update(changes) {
+    function update(changes, { retry = false } = {}) {
       if (disposed) return;
       const next = validated(changes);
-      if (next.scene === context.scene && next.time === context.time && next.hostState === context.hostState) return;
-      if (active) render(next, { carry: next.scene === context.scene, restartReaction: next.hostState !== context.hostState });
-      context = next;
+      if (!retry && same(failed, next)) return false;
+      failed = void 0;
+      if (same(context, next)) return true;
+      try {
+        if (active || handedOff) render(next, { carry: next.scene === context.scene, restartReaction: next.hostState !== context.hostState });
+        context = next;
+        return true;
+      } catch (error) {
+        failed = next;
+        throw error;
+      }
+    }
+    function replaceWork(nextWork) {
+      if (disposed) return false;
+      const previous = work;
+      const next = failed ?? context;
+      work = nextWork;
+      try {
+        if (active || handedOff) render(next, { carry: next.scene === context.scene });
+        context = next;
+        failed = void 0;
+        return true;
+      } catch (error) {
+        work = previous;
+        throw error;
+      }
     }
     function dispose() {
       if (disposed) return;
@@ -2596,10 +2649,12 @@ var MineCodexRenderer = (() => {
         resolveVideo,
         handoff(outcome) {
           if (disposed) return;
+          handedOff = true;
           try {
             render(context);
           } catch (error) {
             if (starting) throw error;
+            failed = context;
             options.onError?.(error);
           }
           options.releaseOpening?.();
@@ -2611,7 +2666,7 @@ var MineCodexRenderer = (() => {
       throw error;
     }
     starting = false;
-    return Object.freeze({ update, dispose });
+    return Object.freeze({ update, replaceWork, dispose });
   }
 
   // engine/minecodex/chat-state.mjs
@@ -5856,7 +5911,7 @@ var MineCodexRenderer = (() => {
     const detectQuota = hasBuddy || work.theme?.look === "gallery-messi" || work.layers.some((layer) => layer.visible !== false && layer.react?.error && layer.react.error !== "none");
     const sendModule = work.layers.find((layer) => layer.type === "sendButton" && layer.visible !== false);
     const sendButton = composerSelector && sendModule ? createSendButtonEffect(doc, sendModule.props, work, options.resolveBitmap) : null;
-    const sceneWork = sendModule ? { ...work, layers: work.layers.filter((layer) => layer.type !== "sendButton") } : work;
+    let sceneWork = sendModule ? { ...work, layers: work.layers.filter((layer) => layer.type !== "sendButton") } : work;
     root.setAttribute("data-minecodex-overlay", "");
     root.style.pointerEvents = "none";
     const overlay = "[data-minecodex-overlay]";
@@ -5871,6 +5926,9 @@ var MineCodexRenderer = (() => {
     const styles = doc.createElement("style");
     styles.textContent = `
     ${overlay} { display: contents; }
+    @container mcTodo (height < 94px) {
+      ${overlay} [data-minecodex-todo] { visibility: hidden; }
+    }
     ${overlay}:has(> [data-minecodex-plane="opening"]) {
       display: block; position: fixed; inset: 0; z-index: 2147483647;
       width: auto; height: auto; max-width: none; max-height: none;
@@ -5910,24 +5968,29 @@ var MineCodexRenderer = (() => {
     }
   `;
     const welcome = `${framed}:has(> ${overlay}[data-minecodex-scene="home"]) ${greeting}`;
-    const icon = '[data-testid="home-icon"]';
+    const icon = selectors.get("home-icon") || '[data-testid="home-icon"]';
     if (work.theme?.hideGreeting) {
+      const parent = `:is([data-app-shell-frame], body, ${shellSelector}):has(> ${overlay}[data-minecodex-scene="home"])`;
+      const route = `:is(${parent} ${homeSelector}, ${parent}:is(${homeSelector}))`;
+      const action = ':is(button, a, input, select, textarea, summary, [role="button"], [role="link"], [aria-haspopup], [onclick], [contenteditable="true"])';
+      const decorative = `${icon}:not(${action}, [tabindex], ${action} *, :has(${action}, [tabindex]))`;
       const controls = `${welcome} div:has(> ${icon} + .heading-xl)`;
+      const project = `${controls}:has(> .heading-xl ${action})`;
       styles.textContent += `
+      ${route} ${decorative}:not(:is(aside, dialog, [role="dialog"], [role="menu"], ${composerSelector}) *) { display: none !important; }
       ${welcome}:has(${icon} + .heading-xl):not(:has(section:not(:empty))) { padding-bottom: 24px !important; }
       ${welcome}:not(:has(section:not(:empty))) div:has(> ${icon} + .heading-xl) {
         translate: 0 clamp(24px, 5vh, 56px);
       }
-      ${controls} {
-        flex-direction: row; width: fit-content; max-width: 56%; gap: 6px; align-items: center;
+      ${project} {
+        flex-direction: row; width: fit-content; max-width: min(56vw, 100%); gap: 6px; align-items: center;
         background: rgb(var(--mc-ink-base) / .58); border-radius: 18px; padding: 5px 11px;
         backdrop-filter: blur(12px);
       }
-      ${controls} > ${icon} { width: 20px; height: 20px; opacity: .88; flex: none; }
-      ${controls} > .heading-xl { font-size: 0; line-height: 0; min-width: 0; }
-      ${controls} > .heading-xl:not(:has(button,a,[role="button"])) { display: none; }
-      ${controls} > .heading-xl :is(button,a,[role="button"]) {
-        font-size: 13px; line-height: 20px; max-width: 100%;
+      ${controls} > .heading-xl:not(${action}) { font-size: 0; line-height: 0; min-width: 0; }
+      ${controls} > .heading-xl:not(${action}):not(:has(${action})) { display: none; }
+      ${controls} > .heading-xl ${action} {
+        font-size: 13px !important; line-height: 20px !important; min-height: 24px; max-width: 100%;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
     `;
@@ -5947,6 +6010,7 @@ var MineCodexRenderer = (() => {
     let hostState = "idle";
     let unsubscribe;
     let started = false;
+    let failedStart;
     let frame = null;
     let hiddenRefresh = null;
     let disposed = false;
@@ -5959,7 +6023,7 @@ var MineCodexRenderer = (() => {
       const { left, top } = mountedShell.getBoundingClientRect();
       const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) + 10;
       const input = observedComposer?.getBoundingClientRect();
-      const safeBottom = (input?.height && input.top > safeTop ? input.top : view.innerHeight) - 8;
+      const safeBottom = (input?.height ? Math.min(input.top, view.innerHeight) : view.innerHeight) - 8;
       const set = (name, n) => {
         const value = `${Math.round(n * 100) / 100}px`;
         if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
@@ -6021,6 +6085,7 @@ var MineCodexRenderer = (() => {
       const chat = route(chatSelector);
       if (!shell || home === Boolean(chat) || findVisible(doc, settingsSelector)) {
         clear();
+        failedStart = void 0;
         return;
       }
       const parent = shell.closest("[data-app-shell-frame]") ?? (doc.querySelector(sideSelector) && !shell.querySelector(sideSelector) ? doc.body : shell);
@@ -6033,37 +6098,39 @@ var MineCodexRenderer = (() => {
         hostState,
         time: doc.documentElement.matches(contract.appearanceSignal.dark) ? "night" : "day"
       };
-      if (root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
-      if (active) active.update(context);
-      else {
+      let drawn = true;
+      if (active) {
+        drawn = active.update(context);
+      } else {
+        if (failedStart?.shell === shell && failedStart.scene === context.scene && failedStart.time === context.time) return;
+        failedStart = void 0;
         if (options.canMount && !options.canMount()) return;
         parent.append(root);
         mountedShell = shell;
-        if (parent !== shell) {
-          if (view.ResizeObserver) {
-            resize = new view.ResizeObserver(measure);
-            resize.observe(shell);
-            resize.observe(parent);
-          }
+        if (view.ResizeObserver) {
+          resize = new view.ResizeObserver(measure);
+          resize.observe(shell);
+          if (parent !== shell) resize.observe(parent);
         }
         try {
           active = startSceneSession(sceneWork, root, { ...options, context, mountCompanion: attachBuddy, playOpening: !started && options.playOpening !== false });
           started = true;
         } catch (error) {
+          failedStart = { shell, ...context };
           clear();
           throw error;
         }
       }
-      if (parent !== shell) observeBounds();
+      if (drawn && root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
+      observeBounds();
       if (changedScope && chat) {
         const scope = { node: chat, key, observe: observeDesktopChat && key && composerSelector ? createChatStateObserver() : null };
         chatScope = scope;
         const update = (state) => {
           try {
             if (chatScope !== scope || scope.failed || !chat.isConnected || !visible(chat) || !Object.is(readChatKey(chat), scope.key) || findVisible(doc, settingsSelector) || !["idle", "thinking", "done", "error"].includes(state)) return false;
-            active.update({ hostState: state });
             hostState = state;
-            return true;
+            return active.update({ hostState: state }, { retry: true });
           } catch (error) {
             options.onError?.(error);
             return false;
@@ -6083,8 +6150,8 @@ var MineCodexRenderer = (() => {
       if (chatScope?.observe) {
         const state = chatScope.observe(readChatSignals(shell, chat, composerSelector, visible, detectQuota));
         if (state !== hostState) {
-          active.update({ hostState: state });
           hostState = state;
+          active.update({ hostState: state });
         }
       }
       if (sendButton) {
@@ -6150,7 +6217,16 @@ var MineCodexRenderer = (() => {
       clear();
       throw error;
     }
-    return Object.freeze({ refresh: scheduleRefresh, dispose() {
+    function updateLayers(next) {
+      if (disposed) return false;
+      const nextScene = sendModule ? { ...next, layers: next.layers.filter((layer) => layer.type !== "sendButton") } : next;
+      if (active && !active.replaceWork(nextScene)) return false;
+      sceneWork = nextScene;
+      failedStart = void 0;
+      scheduleRefresh();
+      return true;
+    }
+    return Object.freeze({ refresh: scheduleRefresh, updateLayers, dispose() {
       if (disposed) return;
       disposed = true;
       observer.disconnect();
@@ -6257,6 +6333,8 @@ var MineCodexRenderer = (() => {
     let mode, revision, level, reason, display, settleUntil;
     let previous, elapsed, missed, total, slow, fast, cooldown, trial;
     let period = 1e3 / 60;
+    const backoff = { up: 0, down: 0 };
+    const attempts = { up: 0, down: 0 };
     const intervals = [];
     function clearSamples() {
       elapsed = missed = total = 0;
@@ -6272,6 +6350,7 @@ var MineCodexRenderer = (() => {
       reason = mode !== "auto" ? "manual" : choices.length === 1 ? "static" : "sampling";
       trial = null;
       cooldown = 0;
+      backoff.up = backoff.down = attempts.up = attempts.down = 0;
       period = 1e3 / 60;
       interrupt();
     }
@@ -6289,12 +6368,20 @@ var MineCodexRenderer = (() => {
         if (trial.samples.length < 2) return;
         const after = (trial.samples[0] + loss) / 2;
         const improved = trial.down ? after < trial.before - 0.04 : after < threshold / 2;
-        if (!improved) level = trial.original;
+        const direction = trial.down ? "down" : "up";
+        if (!improved) {
+          level = trial.original;
+          backoff[direction] = [60, 180, 360][Math.min(2, attempts[direction]++)];
+        } else {
+          attempts[direction] = backoff[direction] = 0;
+        }
         reason = improved ? trial.down ? "relief" : "stable" : "retained";
         trial = null;
         cooldown = improved ? 3 : 12;
         return;
       }
+      if (backoff.up > 0) backoff.up--;
+      if (backoff.down > 0) backoff.down--;
       if (cooldown > 0) {
         cooldown--;
         return;
@@ -6303,7 +6390,7 @@ var MineCodexRenderer = (() => {
       fast = loss < 0.025 ? fast + 1 : 0;
       const down = slow >= 3;
       const index = choices.indexOf(level);
-      if (down && index > 0 || fast >= 6 && index < choices.length - 1) {
+      if (down && !backoff.down && index > 0 || !backoff.up && fast >= 6 && index < choices.length - 1) {
         trial = { original: level, down, before: loss, samples: [] };
         level = choices[index + (down ? -1 : 1)];
         reason = down ? "testing" : "recovering";
@@ -6314,8 +6401,16 @@ var MineCodexRenderer = (() => {
       if (mode !== "auto" || choices.length === 1) return;
       const w = view.innerWidth, h = view.innerHeight, scale = view.devicePixelRatio || 1;
       if (!display || w !== display.w || h !== display.h || scale !== display.scale) {
+        if (!display || display.scale !== scale) restart();
+        else {
+          if (trial) {
+            level = trial.original;
+            trial = null;
+            reason = "retained";
+          }
+          interrupt();
+        }
         display = { w, h, scale };
-        restart();
         settleUntil = now + 1200;
       }
       if (now < settleUntil) return;
@@ -6364,6 +6459,17 @@ var MineCodexRenderer = (() => {
     const bytes = Uint8Array.from(encoded, (character) => character.charCodeAt(0));
     return new view.Blob([bytes], { type });
   }
+  function hostKey(work) {
+    const visible = work.layers.filter((l) => l.visible);
+    return JSON.stringify([
+      work.theme,
+      visible.find((l) => l.type === "sendButton"),
+      visible.some((l) => l.type === "todo"),
+      visible.some((l) => l.type === "sprite" && l.props.live && l.region !== "launch"),
+      visible.some((l) => l.type === "particles" && l.props.speed && l.region !== "launch"),
+      visible.some((l) => l.react.error !== "none")
+    ]);
+  }
   async function openRendererWork(input, root, contract, options = {}) {
     const result = validateWork(input);
     if (!result.ok) throw new TypeError(result.errors[0]);
@@ -6399,7 +6505,32 @@ var MineCodexRenderer = (() => {
       openingOnly.clear();
     }
     try {
-      let dispose = function() {
+      let attach = function(next, target, opening, animation) {
+        if (next.layers.some((l) => l.type === "todo" && l.visible) && typeof options.saveTodo === "function") {
+          todoStore ??= createTodoStore({ state: options.todo, save: options.saveTodo, load: options.loadTodo });
+        }
+        return connectRendererHost(next, target, contract, {
+          ...options,
+          quality: animation,
+          todoStore,
+          releaseOpening,
+          playOpening: opening,
+          resolveBitmap: (id2) => bitmaps.get(id2) ?? options.resolveBitmap?.(id2),
+          resolveVideo: (id2) => videos.get(id2) ?? options.resolveVideo?.(id2)
+        });
+      }, update = function(input2) {
+        const { ok, work: next } = validateWork(input2);
+        if (!ok || signal?.aborted || options.canMount && !options.canMount()) return false;
+        const key = hostKey(next);
+        if (signature === key) return host.updateLayers(next);
+        const animation = createAnimationQuality(view, next, quality.status());
+        const replacement = attach(next, root.ownerDocument.createElement("div"), false, animation);
+        host.dispose();
+        host = replacement;
+        quality = animation;
+        signature = key;
+        return true;
+      }, dispose = function() {
         signal?.removeEventListener("abort", dispose);
         try {
           host.dispose();
@@ -6447,23 +6578,18 @@ var MineCodexRenderer = (() => {
         release();
         return null;
       }
-      const hasTodo = work.layers.some((layer) => layer.type === "todo" && layer.visible);
-      const todoStore = hasTodo && typeof options.saveTodo === "function" ? createTodoStore({ state: options.todo, save: options.saveTodo, load: options.loadTodo }) : void 0;
-      const quality = createAnimationQuality(view, work, options.quality);
-      const host = connectRendererHost(work, root, contract, {
-        ...options,
-        quality,
-        todoStore,
-        releaseOpening,
-        resolveBitmap: (id2) => bitmaps.get(id2) ?? options.resolveBitmap?.(id2),
-        resolveVideo: (id2) => videos.get(id2) ?? options.resolveVideo?.(id2)
-      });
+      let todoStore;
+      let signature = hostKey(work);
+      let quality = createAnimationQuality(view, work, options.quality);
+      let host = attach(work, root, options.playOpening, quality);
       signal?.addEventListener("abort", dispose, { once: true });
       if (signal?.aborted) {
         dispose();
         signal.throwIfAborted();
       }
-      return Object.freeze({ refresh: host.refresh, dispose, quality });
+      return Object.freeze({ refresh: () => host.refresh(), update, dispose, get quality() {
+        return quality;
+      } });
     } catch (error) {
       release();
       throw error;
@@ -6534,6 +6660,9 @@ var MineCodexRenderer = (() => {
         } finally {
           if (pending === controller) pending = void 0;
         }
+      },
+      update(work) {
+        return active?.update(work) ?? false;
       },
       refresh() {
         active?.refresh();

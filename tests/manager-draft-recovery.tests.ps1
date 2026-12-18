@@ -17,12 +17,38 @@ try{
     $entry=@{schema='codex-dynamic-skin-wallpaper/1';id=$id;name='fixture';kind='Image';mediaFile='wallpaper.png';thumbnailFile='thumbnail.png';size=(Get-Item (Join-Path $dir 'wallpaper.png')).Length;sha256=(Get-FileHash (Join-Path $dir 'wallpaper.png')).Hash.ToLowerInvariant();importedAtUtc='2026-11-01T00:00:00Z';previewLevel=50}
     [IO.File]::WriteAllText((Join-Path $dir 'item.json'),($entry|ConvertTo-Json))
   }
-  $script:SkinManager=@{Window=$window;Controls=$controls;StateRoot=$root;Items=@(Get-DynamicWallpaperItems $root);Source='Local';Filter='All';Busy=$false;PrepareOnly=$true;Status=@{CurrentId=$null};Connection=@{Available=$true}}
+  $script:SkinManager=@{Window=$window;Controls=$controls;StateRoot=$root;Items=@(Get-DynamicWallpaperItems $root);Source='Mine';Filter='All';Busy=$false;PrepareOnly=$true;Status=@{CurrentId=$null};Connection=@{Available=$true}}
   $ui=$script:SkinManager
   Update-DynamicManagerList -SelectedId $ids[0]
   $controls.WallpaperList.Add_SelectionChanged({Update-DynamicManagerSelection})
   $controls.PreviewOverlay.Visibility='Visible'
   $path=Join-Path $root ('wallpaper-library/items/'+$ids[0]+'/item.json')
+  # Hold the real cross-thread library mutex during a UI save.
+  $ui.OpacityTimer=[Windows.Threading.DispatcherTimer]::new()
+  $ui.OpacityTimer.Interval=[timespan]::FromMilliseconds(300)
+  $ready=[Threading.ManualResetEventSlim]::new()
+  $release=[Threading.ManualResetEventSlim]::new()
+  $other=[PowerShell]::Create()
+  try{
+    $null=$other.AddScript({
+      param($repo,$root,$ready,$release)
+      . (Join-Path $repo 'scripts/wallpaper-library.ps1')
+      Invoke-DynamicWallpaperLock $root { $ready.Set(); $null=$release.Wait(6000) }
+    }).AddArgument($repo).AddArgument($root).AddArgument($ready).AddArgument($release)
+    $async=$other.BeginInvoke()
+    Assert ($ready.Wait(4000)) 'Background library worker did not start'
+    $ui.PendingOpacity=@{Id=$ids[0];Value=73}
+    $watch=[diagnostics.stopwatch]::StartNew()
+    Save-DynamicManagerOpacity
+    Assert ($watch.ElapsedMilliseconds -lt 1200 -and $ui.PendingOpacity.Value -eq 73 -and $ui.OpacityTimer.IsEnabled) 'UI blocked on the worker lock or lost the draft'
+    Assert ($controls.PreviewNotice.Text -match '自动保存') 'Lock contention should be visible'
+  }finally{
+    $ui.OpacityTimer.Stop();$release.Set()
+    if($async){$null=$other.EndInvoke($async)}
+    $other.Dispose();$ready.Dispose();$release.Dispose()
+  }
+  Save-DynamicManagerOpacity
+  Assert (!$ui.PendingOpacity -and (Get-DynamicWallpaperItem $root $ids[0]).PreviewLevel -eq 73) 'Retry after unlocking failed'
   # Real sharing violation; do not fake the save function.
   $lock=[IO.File]::Open($path,'Open','Read','None')
   try{
@@ -32,11 +58,11 @@ try{
     Assert ($ui.Selected.Id -eq $ids[0] -and $controls.WallpaperList.SelectedItem.Id -eq $ids[0]) 'Save failure silently changes the selection'
     Assert ($ui.PendingOpacity.Value -eq 82 -and $controls.WallpaperOpacitySlider.Value -eq 82) 'Save failure loses the draft value'
     Switch-DynamicManagerFilter Video
-    Set-DynamicManagerSource WallpaperEngine
+    Set-DynamicStudioLocation Creations
     Update-DynamicManagerList
     Start-DynamicManagerWork Delete $ids[0]
     Close-DynamicCodexPreview
-    Assert ($ui.Filter -eq 'All' -and $ui.Source -eq 'Local' -and -not $ui.Worker -and $controls.PreviewOverlay.Visibility -eq 'Visible') 'Navigation or mutation bypasses pending save'
+    Assert ($ui.Filter -eq 'All' -and $ui.Source -eq 'Mine' -and $ui.Section -eq 'Themes' -and -not $ui.Worker -and $controls.PreviewOverlay.Visibility -eq 'Visible') 'Navigation or mutation bypasses pending save'
     Assert ($controls.PreviewNotice.Visibility -eq 'Visible' -and $controls.PreviewNotice.Text -match '未能保存') 'Save error is hidden'
     Register-DynamicManagerClosingGuard $window
     $window.Close()
