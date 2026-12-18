@@ -7,7 +7,7 @@ $root=Join-Path $temp ('cp-restore-'+[guid]::NewGuid().ToString('N'))
 $oldLocal=$env:LOCALAPPDATA
 try{
   $env:LOCALAPPDATA=$root
-  foreach($mode in @('retry','late','single','closed','cancel','blocked','cleanup','locked','busy','inspection','ambiguous','reopen')){
+  foreach($mode in @('retry','late','single','closed','cancel','blocked','cleanup','locked','busy','inspection','ambiguous','multiple','reopen')){
     $state=Join-Path $root $mode
     $script:DynamicInstallRoot=$state
     $scripts=Join-Path $state 'engine/scripts'
@@ -43,9 +43,12 @@ function Get-DreamSkinCodexProcesses {
   if(-not $script:closed){
     $main
     if($script:mode -ne 'single'){[pscustomobject]@{ProcessId=42;ParentProcessId=41;CommandLine='fake.txt --type=renderer'}}
-  }elseif($script:launches -gt 0 -and $script:mode -in @('late','ambiguous')){
+  }elseif($script:launches -gt 0 -and $script:mode -in @('late','ambiguous','multiple')){
     $script:polls++
-    if($script:mode -eq 'ambiguous'){$main.CommandLine+=' --remote-debugging-port=9345';$main}
+    if($script:mode -eq 'multiple'){
+      $main
+      [pscustomobject]@{ProcessId=44;ParentProcessId=1;ExecutablePath=$Codex.Executable;CommandLine='fake.txt --user-data-dir=x'}
+    }elseif($script:mode -eq 'ambiguous'){$main.CommandLine+=' --remote-debugging-port=9345';$main}
     elseif($script:polls -gt 1){$main}
   }
 }
@@ -53,14 +56,14 @@ function Test-DreamSkinCodexPortOwner {param($Port,$Codex);return (-not $script:
 function Test-DreamSkinPortAvailable {param($Port);return $script:closed}
 function Wait-DreamSkinPortAvailable {param($Port,$TimeoutSeconds);return $script:closed}
 function Confirm-DreamSkinRestart {param($Message,$Purpose);Record 'Q';return $script:mode -ne 'cancel'}
-function Stop-DreamSkinCodex {param($Codex,[switch]$AllowForce);Record 'C';if(-not $AllowForce -or $script:mode -eq 'blocked'){throw 'not closed'};$script:closed=$true}
+function Stop-DreamSkinCodex {param($Codex,$ExpectedProcesses,[switch]$AllowForce);Record 'C';if(!$ExpectedProcesses -or -not $AllowForce -or $script:mode -eq 'blocked'){throw 'not closed'};$script:closed=$true}
 function Stop-DreamSkinRecordedInjector {param($State);Record 'I';if($script:mode -eq 'cleanup'){throw 'helper unavailable'};return $true}
 function Stop-DreamSkinRecordedVideo {param($State);Record 'V';return $true}
 function Start-DreamSkinCodex {
   param($Codex,$Arguments)
   if($Arguments -or -not $script:closed -or $Codex.PackageRoot -ne $script:fixture){throw 'unexpected launch'}
   Record 'R';$script:launches++
-  if($script:mode -in @('late','ambiguous','reopen') -or ($script:mode -eq 'retry' -and $script:launches -eq 1)){throw 'simulated activation failure'}
+  if($script:mode -in @('late','ambiguous','multiple','reopen') -or ($script:mode -eq 'retry' -and $script:launches -eq 1)){throw 'simulated activation failure'}
   return 88
 }
 '@,[Text.UTF8Encoding]::new($true))
@@ -72,18 +75,19 @@ function Start-DreamSkinCodex {
     }catch{$failure=Get-DynamicUserFailure $_ Restore}finally{if($lock){$lock.Dispose()}}
     $trace=Join-Path $state 'events'
     $events=if(Test-Path -LiteralPath $trace){[IO.File]::ReadAllText($trace)}else{''}
-    $want=@{retry='QCIVRR';late='QCIVR';single='QCIVR';closed='IV';cancel='Q';blocked='QC';cleanup='QCIR';locked='QCIVR';busy='';inspection='';ambiguous='QCIVR';reopen='QCIVRR'}
+    $want=@{retry='QCIVRR';late='QCIVR';single='QCIVR';closed='IV';cancel='Q';blocked='QC';cleanup='QCIR';locked='QCIVR';busy='';inspection='';ambiguous='QCIVR';multiple='QCIVR';reopen='QCIVRR'}
     if($events -cne $want[$mode]){throw "$mode wrong sequence $events (expected $($want[$mode])) $($failure.Code)"}
-    $codes=@{busy='R01';inspection='R02';blocked='R03';cleanup='R04';locked='R04';ambiguous='R05'}
+    $codes=@{busy='R01';inspection='R02';blocked='R03';cleanup='R04';locked='R04'}
     if($codes.ContainsKey($mode)){
       if(-not $failure -or $failure.Code -ne $codes[$mode] -or $failure.Message -match '确认 Codex 已打开'){throw "$mode wrong diagnostic $($failure.Code)"}
-      if($mode -ne 'ambiguous' -and -not (Test-Path -LiteralPath $session)){throw "$mode lost recovery state"}
+      if(-not (Test-Path -LiteralPath $session)){throw "$mode lost recovery state"}
     }elseif($mode -eq 'cancel'){
       if($failure -or $restored -ne $false -or -not (Test-Path -LiteralPath $session) -or (Test-DreamSkinPaused $state)){throw 'Cancel must retain the original session'}
     }else{
       if($failure -or $restored -ne $true){throw "$mode rejected a completed restore $($failure.Code) $($failure.Message)"}
       if((Test-Path -LiteralPath $session) -or -not (Test-DreamSkinPaused $state)){throw "$mode inactive state missing"}
       if([bool]$summary.ReopenFailed -ne ($mode -eq 'reopen')){throw "$mode wrong reopen warning"}
+      if([bool]$summary.SessionUncertain -ne ($mode -in @('ambiguous','multiple'))){throw "$mode wrong session warning"}
       $null=Restore-DynamicWallpaperAppearance $state {throw 'Repeat click would restart a restored session'}
     }
     "PASS $mode $events"

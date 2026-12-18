@@ -848,13 +848,15 @@ function Start-DreamSkinCodexForDebugging {
     [Parameter(Mandatory = $true)][object]$Codex,
     [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Arguments,
     [Parameter(Mandatory = $true)][int]$Port,
-    [AllowEmptyCollection()][int[]]$PreserveProcessIds
+    [AllowEmptyCollection()][int[]]$PreserveProcessIds,
+    [switch]$InteractiveRetry
   )
   $preservedProcessIds = if ($PSBoundParameters.ContainsKey('PreserveProcessIds')) {
     @($PreserveProcessIds)
   } else {
     @(Get-DreamSkinCodexProcesses -Codex $Codex | ForEach-Object { [int]$_.ProcessId })
   }
+  $activationStarted = [datetime]::UtcNow
   $packageProcessId = Start-DreamSkinCodex -Codex $Codex -Arguments $Arguments
   $packageStatus = Wait-DreamSkinCodexDebugArgumentStatus -Codex $Codex -Port $Port
   if ($packageStatus -notin @('protocol-redirected','not-forwarded')) {
@@ -867,11 +869,42 @@ function Start-DreamSkinCodexForDebugging {
   }
 
   try {
-    Stop-DreamSkinCodex -Codex $Codex -PreserveProcessIds $preservedProcessIds -AllowForce
+    # Store activation may have opened a usable native window. Never let a
+    # failed argument probe close other instances or silently discard input.
+    $targets = @(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $preservedProcessIds)
+    if ($targets.Count) {
+      $main = @(Get-DreamSkinCodexMainProcesses -Processes $targets)
+      if ($main.Count -ne 1 -or [int]$main[0].ProcessId -ne $packageProcessId -or
+          $main[0].CreationDate -isnot [datetime] -or
+          $main[0].CreationDate.ToUniversalTime() -lt $activationStarted.AddMilliseconds(-1) -or
+          !(Test-DreamSkinPathEqual $main[0].ExecutablePath $Codex.Executable)) {
+        throw 'The activation process changed. Preserve all windows.'
+      }
+      $created = $main[0].CreationDate.ToUniversalTime()
+      $visible = @($targets | Where-Object { Test-DreamSkinProcessHasVisibleWindow $_.ProcessId }).Count -gt 0
+      $lastInput = Get-DreamSkinLastInputUtc
+      # The launch guard rechecks handles, creation times, input and visibility
+      # immediately before acting. An uncertain result never authorizes a retry.
+      if (!$visible -and $lastInput -and $lastInput -lt $created -and
+          (Stop-DreamSkinUnconnectedCodex -Process $main[0] -Processes $targets)) {
+        if (@(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $preservedProcessIds).Count) {
+          throw 'A different Codex window appeared before the retry.'
+        }
+      } else {
+        if (!$InteractiveRetry) {
+          throw (New-DreamSkinStartException -Category 'restart-required' -Message 'The existing window needs a manual restart.')
+        }
+        if (!(Confirm-DreamSkinRestart -Message 'Codex 启动时未能连接壁纸。请先保存工作并等待任务结束，确认后将重启 Codex 并重试。取消会保留当前窗口。')) {
+          throw (New-DreamSkinStartException -Category 'cancelled' -Message 'The user kept the active window.')
+        }
+        Stop-DreamSkinCodex -Codex $Codex -PreserveProcessIds $preservedProcessIds -ExpectedProcesses $targets
+      }
+    }
   } catch {
-    throw (New-DreamSkinStartException -Category 'cdp-launch-failed' `
-      -Message 'Codex package activation did not retain the CDP arguments, and its process could not be closed safely.' `
-      -InnerException $_.Exception)
+    $category = Get-DreamSkinStartFailureCategory -Exception $_.Exception -FallbackCategory 'cdp-launch-failed'
+    $failure = New-DreamSkinStartException -Category $category -Message 'Store activation did not forward the connection arguments. No further close will be attempted.' -InnerException $_.Exception
+    $failure.Data['DreamSkinKeepWindow'] = $true
+    throw $failure
   }
 
   try {
@@ -890,16 +923,11 @@ function Start-DreamSkinCodexForDebugging {
 
   $directStatus = Wait-DreamSkinCodexDebugArgumentStatus -Codex $Codex -Port $Port
   if ($directStatus -in @('protocol-redirected', 'not-forwarded')) {
-    try {
-      Stop-DreamSkinCodex -Codex $Codex -PreserveProcessIds $preservedProcessIds -AllowForce
-    } catch {
-      throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' `
-        -Message 'Direct Codex launch did not retain the CDP arguments and could not be closed safely.' `
-        -InnerException $_.Exception)
-    }
-    throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' `
-      -Message "Codex $($Codex.Version) did not retain the CDP argument during package activation or validated direct launch. Dream Skin cannot run without modifying the protected app package." `
-      -InnerException $null)
+    # There is no further strategy to try and no debugging flag to remove.
+    # A native window may already be in use. Do not close and reopen it.
+    $failure = New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' -Message 'Codex did not retain the connection arguments. The native window has been preserved.'
+    $failure.Data['DreamSkinKeepWindow'] = $true
+    throw $failure
   }
 
   return [pscustomobject]@{
@@ -1427,35 +1455,63 @@ function Stop-DreamSkinCodex {
   param(
     [Parameter(Mandatory = $true)][object]$Codex,
     [AllowEmptyCollection()][int[]]$PreserveProcessIds = @(),
+    [AllowEmptyCollection()][object[]]$ExpectedProcesses,
     [switch]$AllowForce
   )
   $processes = @(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds)
-  if ($processes.Count -eq 0) { return }
-  foreach ($item in $processes) {
-    try { [void](Get-Process -Id $item.ProcessId -ErrorAction Stop).CloseMainWindow() } catch {}
-  }
-
-  $deadline = (Get-Date).AddSeconds(15)
-  while (@(Get-DreamSkinCodexProcessesExcept -Codex $Codex `
-      -PreserveProcessIds $PreserveProcessIds).Count -gt 0 -and (Get-Date) -lt $deadline) {
-    Start-Sleep -Milliseconds 250
-  }
-  $remaining = @(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds)
-  if ($remaining.Count -eq 0) { return }
-  if (-not $AllowForce) {
-    throw 'Codex did not close within 15 seconds. Close it manually or explicitly authorize a forced restart.'
-  }
-  foreach ($item in $remaining) {
-    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$item.ProcessId)" -ErrorAction Stop
-    $currentPath = if ($current) { Get-DreamSkinProcessExecutablePath -ProcessInfo $current } else { $null }
-    if ($currentPath -and (Test-DreamSkinPathEqual -Left $currentPath -Right $Codex.Executable)) {
-      Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue
+  if (!$processes.Count) { return }
+  if (!$PSBoundParameters.ContainsKey('ExpectedProcesses')) { $ExpectedProcesses = $processes }
+  # Approval belongs to this snapshot, never to every later ChatGPT.exe.
+  $expected = @{}
+  foreach ($item in $ExpectedProcesses) { $expected[[int]$item.ProcessId] = $item.CreationDate }
+  $pinned = @{}
+  $changed = 'Codex changed during restart. The new window was preserved. Close it manually or try again.'
+  try {
+    foreach ($item in $processes) {
+      $processId = [int]$item.ProcessId
+      if ($item.CreationDate -isnot [datetime] -or $expected[$processId] -ne $item.CreationDate) {
+        # A renderer may have appeared while the user was reading the prompt.
+        # It was never approved. Let its original browser close it normally.
+        if (!$expected.ContainsKey($processId) -and $expected.ContainsKey([int]$item.ParentProcessId) -and
+            "$($item.CommandLine)" -match '(?:^|\s)--type=[\w-]+(?:\s|$)') { continue }
+        throw $changed
+      }
+      $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
+      if (!$live) { continue }
+      $pinned[$processId] = $live
+      $null = $live.Handle
+      if ([Math]::Abs(($live.StartTime.ToUniversalTime() - $item.CreationDate.ToUniversalTime()).TotalMilliseconds) -gt 1 -or
+          !(Test-DreamSkinPathEqual -Left $live.Path -Right $Codex.Executable)) { throw $changed }
     }
-  }
-  Start-Sleep -Milliseconds 500
-  if (@(Get-DreamSkinCodexProcessesExcept -Codex $Codex `
-      -PreserveProcessIds $PreserveProcessIds).Count -gt 0) {
-    throw 'Codex could not be stopped safely.'
+    foreach ($live in $pinned.Values) {
+      if (!$live.HasExited) { [void]$live.CloseMainWindow() }
+    }
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+      $remaining = @(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds)
+      if (!$remaining.Count) { return }
+      if ((Get-Date) -ge $deadline) { break }
+      Start-Sleep -Milliseconds 250
+    } while ($true)
+    if (!$AllowForce) {
+      throw 'Codex did not close within 15 seconds. Close it manually or explicitly authorize a forced restart.'
+    }
+    # Recheck the entire set before forcing any process. Use the same live
+    # handles even if a PID changes ownership after this last query.
+    foreach ($item in $remaining) {
+      $processId = [int]$item.ProcessId
+      if (!$pinned.ContainsKey($processId) -or $expected[$processId] -ne $item.CreationDate) { throw $changed }
+    }
+    foreach ($item in $remaining) {
+      $live = $pinned[[int]$item.ProcessId]
+      if (!$live.HasExited) { Stop-Process -InputObject $live -Force -ErrorAction SilentlyContinue }
+    }
+    Start-Sleep -Milliseconds 500
+    if (@(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $PreserveProcessIds).Count) {
+      throw 'Codex could not be stopped safely.'
+    }
+  } finally {
+    foreach ($live in $pinned.Values) { $live.Dispose() }
   }
 }
 

@@ -172,6 +172,7 @@ function Start-DynamicManagerWork {
         $restored=Restore-DynamicWallpaperAppearance $StateRoot {Invoke-DynamicEngine -StateRoot $StateRoot -Restore -RestoreStatus $restoreStatus}
         $message='已恢复原始外观，壁纸库已保留。'
         if($restoreStatus.ReopenFailed){$message='原始外观已恢复，壁纸库已保留。若 Codex 没有自动重新打开，请手动打开。'}
+        if($restoreStatus.SessionUncertain){$message='原始外观已恢复，壁纸库已保留。请检查 Codex 窗口，无需再次恢复。'}
         if($restored -eq $false){$message='已取消恢复。'
         $cancelled=$true}
       }

@@ -5,12 +5,16 @@ $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefiniti
 . ([scriptblock]::Create($fn.Extent.Text))
 function Get-DreamSkinCodexProcessesExcept { @{ProcessId=1;CreationDate=1} }
 function Confirm-DreamSkinRestart { $script:prompts++;return $script:consent }
-function Stop-DreamSkinCodex {param($Codex,$PreserveProcessIds,[switch]$AllowForce) if($AllowForce){throw 'force'};$script:closed++}
+function Stop-DreamSkinCodex {param($Codex,$PreserveProcessIds,$ExpectedProcesses,[switch]$AllowForce) if(!$ExpectedProcesses -or $AllowForce){throw 'force'};$script:closed++}
 $prompts=0;$closed=0;$consent=$false
 try{Request-DreamSkinRollbackClose}catch{}
 $consent=$true;$LaunchGuard=$true
 try{Request-DreamSkinRollbackClose}catch{}
 if($closed -or $prompts -ne 1){throw 'Guard or cancellation closed the app'}
 $LaunchGuard=$false
+$AutomaticConnection=$true
+try{Request-DreamSkinRollbackClose}catch{}
+if($closed -or $prompts -ne 1){throw 'Automatic connection interrupted the session'}
+$AutomaticConnection=$false
 Request-DreamSkinRollbackClose
 if($closed -ne 1 -or $prompts -ne 2){throw 'Confirmation required'}

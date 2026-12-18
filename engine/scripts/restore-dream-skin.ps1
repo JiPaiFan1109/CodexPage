@@ -89,7 +89,8 @@ try {
     }
   }
   $relaunchCodex = if ($null -ne $currentCodex) { $currentCodex } else { $codex }
-  $codexRunning = $null -ne $codex -and @(Get-DreamSkinCodexProcesses -Codex $codex).Count -gt 0
+  $restoreProcesses = @(if ($null -ne $codex) { Get-DreamSkinCodexProcesses -Codex $codex })
+  $codexRunning = $restoreProcesses.Count -gt 0
   $portOwnedByCodex = $null -ne $codex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $codex)
   if ($portOwnedByCodex -and -not $codexRunning) {
     throw 'A Codex-owned listener exists without a manageable Codex process; state was preserved.'
@@ -130,7 +131,7 @@ try {
   try {
     if ($shouldCloseCodex) {
       $restoreCategory = 'restore-close-failed'
-      Stop-DreamSkinCodex -Codex $codex -AllowForce:$forceAuthorized
+      Stop-DreamSkinCodex -Codex $codex -ExpectedProcesses $restoreProcesses -AllowForce:$forceAuthorized
       if ($portOwnedByCodex -and -not (Wait-DreamSkinPortAvailable -Port $Port -TimeoutSeconds 5)) {
         throw "Port $Port is still listening after Codex closed; state was preserved for inspection."
       }

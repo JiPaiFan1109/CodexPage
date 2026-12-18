@@ -40,6 +40,30 @@ try {
     throw 'The owned hidden program was not identified and replaced correctly'
   }
   'PASS verified a real hidden Windows process handle, WMI birth time, stale identity refusal and owned exit'
+  $script:fixture.Dispose()
+  $script:fixture = $null
+  $script:fixture = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+  $null = $script:fixture.Handle
+  $script:tick = [datetime]::UtcNow
+  function Get-Date { $script:tick = $script:tick.AddSeconds(16); return $script:tick }
+  function Get-DreamSkinCodexProcesses {
+    param($Codex)
+    if ($Codex.Executable -ine $exe) { throw 'Unexpected target' }
+    $row = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId=" + $script:fixture.Id) -ErrorAction Stop
+    if ($row) {
+      if ($row.ExecutablePath -ine $exe -or $row.ParentProcessId -ne $PID) { throw 'Unexpected process identity' }
+      return $row
+    }
+  }
+  $target = [pscustomobject]@{Executable=$exe}
+  $approved = @(Get-DreamSkinCodexProcesses $target)
+  if ($approved.Count -ne 1) { throw 'Missing test process' }
+  $mismatch = $false
+  try { Stop-DreamSkinCodex -Codex $target -ExpectedProcesses @($stale) -AllowForce } catch { $mismatch = $true }
+  if (!$mismatch -or $script:fixture.HasExited -or $script:stops -ne 1) { throw 'Restart targeted a different process' }
+  Stop-DreamSkinCodex -Codex $target -ExpectedProcesses $approved -AllowForce
+  if (!$script:fixture.WaitForExit(3000) -or $script:stops -ne 2) { throw 'Approved session was not stopped by handle' }
+  'PASS confirmed restart checked the original snapshot against a real pinned Windows handle'
 }finally{
   if ($script:fixture) {
     if (!$script:fixture.HasExited) { $script:fixture.Kill(); $null=$script:fixture.WaitForExit(3000) }

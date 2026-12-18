@@ -34,7 +34,7 @@ function Request-DreamSkinRollbackClose {
   param([int[]]$Preserve = @())
   $targets = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
   if (-not $targets.Count) { return }
-  if ($LaunchGuard -or -not (Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。取消后请手动退出 Codex。')) {
+  if ($LaunchGuard -or $AutomaticConnection -or -not (Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。取消后请手动退出 Codex。')) {
     throw 'Rollback restart declined.'
   }
   $remaining = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
@@ -43,7 +43,7 @@ function Request-DreamSkinRollbackClose {
       throw 'Codex session changed during confirmation.'
     }
   }
-  Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $Preserve
+  Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $Preserve -ExpectedProcesses $targets
 }
 
 function Invoke-DreamSkinStartupAppearanceRecovery {
@@ -269,14 +269,15 @@ try {
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.PackageRoot -Right $currentCodex.PackageRoot) -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.Executable -Right $currentCodex.Executable))
   if ($null -ne $savedPathCandidate -and $null -eq $savedCodex -and -not $candidateMatchesCurrent) {
-    $unverifiedSavedRunning = (Get-DreamSkinCodexProcesses -Codex $savedPathCandidate).Count -gt 0
+    $unverifiedSavedRunning = @(Get-DreamSkinCodexProcesses -Codex $savedPathCandidate).Count -gt 0
     $unverifiedSavedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedPathCandidate
     if ($unverifiedSavedRunning -or $unverifiedSavedOwnsPort) {
       throw 'The saved Codex path is still active but no longer matches a registered OpenAI.Codex package. Close it manually; state was preserved.'
     }
   }
 
-  $currentProcesses = Get-DreamSkinCodexProcesses -Codex $currentCodex
+  # CIM returns a scalar with a null .Count for one process in PowerShell 5.1.
+  $currentProcesses = @(Get-DreamSkinCodexProcesses -Codex $currentCodex)
   $currentInstances = Get-DreamSkinCodexInstanceStatus `
     -Processes $currentProcesses -Port $Port -ProfilePath $ProfilePath
   $attachExisting=$false
@@ -306,7 +307,7 @@ try {
     exit 0
   }
   if ($coexistenceAction -ceq 'restart') {
-    Stop-DreamSkinCodex -Codex $currentCodex -AllowForce
+    Stop-DreamSkinCodex -Codex $currentCodex -ExpectedProcesses @($currentProcesses) -AllowForce
     $currentProcesses = @()
     $closedExistingCodex = $true
   }
@@ -328,7 +329,7 @@ try {
   $savedIsDifferent = [bool]($null -ne $savedCodex -and
     -not (Test-DreamSkinPathEqual -Left $savedCodex.Executable -Right $currentCodex.Executable))
   if ($savedIsDifferent) {
-    $savedProcesses = Get-DreamSkinCodexProcesses -Codex $savedCodex
+    $savedProcesses = @(Get-DreamSkinCodexProcesses -Codex $savedCodex)
     $savedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedCodex
     if ($currentProcesses.Count -gt 0 -and ($savedProcesses.Count -gt 0 -or $savedOwnsPort)) {
       throw 'Multiple registered Codex package versions are active. Close them manually before starting Dream Skin.'
@@ -370,11 +371,11 @@ try {
     } while($null -eq $cdpIdentity -and [datetime]::UtcNow -lt $endpointDeadline)
   }
   $debugReady = $null -ne $cdpIdentity
-  $codexProcesses = if (Test-DreamSkinPathEqual -Left $codexToStop.Executable -Right $currentCodex.Executable) {
+  $codexProcesses = @(if (Test-DreamSkinPathEqual -Left $codexToStop.Executable -Right $currentCodex.Executable) {
     $currentProcesses
   } else {
     Get-DreamSkinCodexProcesses -Codex $codexToStop
-  }
+  })
   if($attachExisting -and -not $debugReady){throw '现有 Codex 连接暂时不可用，已保留窗口；请稍后重试。'}
   if (-not $debugReady -and $codexProcesses.Count -gt 0) {
     Write-Host ('Restart check: ' + ([pscustomobject]@{
@@ -402,7 +403,7 @@ try {
     if (-not $restartAuthorized) {
       throw 'Codex is open without a verified Dream Skin CDP endpoint. Close it first or explicitly use -RestartExisting.'
     }
-    Stop-DreamSkinCodex -Codex $codexToStop -AllowForce
+    Stop-DreamSkinCodex -Codex $codexToStop -ExpectedProcesses @($codexProcesses) -AllowForce
     $closedExistingCodex = $true
     $codex = $currentCodex
   }
@@ -454,7 +455,7 @@ try {
       )
       $startFailureCategory = 'cdp-launch-failed'
       $debugLaunch = Start-DreamSkinCodexForDebugging -Codex $codex -Arguments $arguments `
-        -Port $Port -PreserveProcessIds $debugLaunchBaselineProcessIds
+        -Port $Port -PreserveProcessIds $debugLaunchBaselineProcessIds -InteractiveRetry:(!$LaunchGuard -and !$AutomaticConnection)
       $launchedWithCdp = $true
       if ($debugLaunch.Strategy -eq 'direct-store-executable') {
         Write-Warning 'Codex package activation did not preserve the CDP arguments; using the validated Store executable fallback for this session.'
@@ -487,14 +488,14 @@ try {
     }
   } catch {
     $launchError = $_
-    if ($debugLaunchAttempted) {
+    if ($debugLaunchAttempted -and !$launchError.Exception.Data['DreamSkinKeepWindow']) {
       try {
         Request-DreamSkinRollbackClose -Preserve $debugLaunchBaselineProcessIds
       } catch {
         Write-Warning 'Launch rollback could not fully close the failed CDP session.'
       }
     }
-    $failedLaunchClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+    $failedLaunchClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
     if ($null -ne $appearanceTransaction) {
       if ($failedLaunchClosed) {
         $appearanceRecovery = Invoke-DreamSkinStartupAppearanceRecovery `
@@ -548,7 +549,7 @@ try {
       $stateRollbackClosed = $false
       try {
         Request-DreamSkinRollbackClose
-        $stateRollbackClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+        $stateRollbackClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
       } catch {
         $stateRollbackClosed = $false
       }
@@ -651,7 +652,7 @@ try {
               if ($null -ne $foregroundIdentity -and
                 "$($foregroundIdentity.BrowserId)" -ceq "$($cdpIdentity.BrowserId)") {
                 Request-DreamSkinRollbackClose
-                $foregroundClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+                $foregroundClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
               }
             }
           }
@@ -861,7 +862,7 @@ try {
       $rendererRollbackClosed = $false
       try {
         Request-DreamSkinRollbackClose
-        $rendererRollbackClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+        $rendererRollbackClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
       } catch {
         $rendererRollbackClosed = $false
       }
@@ -891,7 +892,7 @@ try {
           if ($null -ne $renderedIdentity -and
             "$($renderedIdentity.BrowserId)" -ceq "$($cdpIdentity.BrowserId)") {
             Request-DreamSkinRollbackClose
-            $renderedRollbackClosed = (Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+            $renderedRollbackClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
           }
         }
       } catch {

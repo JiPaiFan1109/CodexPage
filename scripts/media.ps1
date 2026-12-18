@@ -329,11 +329,14 @@ function Invoke-DynamicEngine {
       $result.category -in @('restart-required','superseded') -and $result.appearanceRecovery -eq 'retained') {return $false}
   if ($Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled' -and $process.ExitCode -eq 0) { return $false }
   if ($Restore -and $null -ne $RestoreStatus -and $result.outcome -eq 'failure' -and
-    $result.category -eq 'restore-relaunch-failed' -and $result.appearanceRecovery -eq 'restored' -and
+    $result.category -in @('restore-relaunch-failed','restore-session-uncertain') -and $result.appearanceRecovery -eq 'restored' -and
     (Test-DreamSkinPaused -StateRoot $StateRoot) -and
     -not (Test-Path -LiteralPath (Join-Path $StateRoot 'state.json')) -and
     -not (Test-Path -LiteralPath (Join-Path $StateRoot 'recovery-intent.json'))) {
-    $RestoreStatus.ReopenFailed=$true
+    # The engine committed the original appearance. Never repeat a close or
+    # activation just because we could not identify the newly opened window.
+    if($result.category -eq 'restore-session-uncertain'){$RestoreStatus.SessionUncertain=$true}
+    else{$RestoreStatus.ReopenFailed=$true}
     return $true
   }
   if (-not $Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled') {

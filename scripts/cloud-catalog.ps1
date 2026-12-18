@@ -193,28 +193,52 @@ function Get-DynamicCloudEntries {
   try {
     $null = [IO.Directory]::CreateDirectory($paths.Root)
     $guard = [IO.File]::Open((Join-Path $paths.Root 'index.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-    $floor = Join-Path $paths.Root 'highest.txt'
+    $floors = @((Join-Path $paths.Root 'highest.txt'),(Join-Path $paths.Root 'highest-copy.txt'))
+    $known = @{}
+    $damaged = $false
     $highest = 0L
-    if ([IO.File]::Exists($floor)) { $highest = [long]::Parse([IO.File]::ReadAllText($floor)) }
+    foreach ($file in $floors) {
+      if (![IO.File]::Exists($file)) { continue }
+      Assert-DreamSkinNoReparseComponents -Path $file
+      $text = if ([IO.FileInfo]::new($file).Length -le 64) { [IO.File]::ReadAllText($file).Trim() }
+      if ($text -cnotmatch '\A[1-9][0-9]{0,15}\z' -or [long]$text -gt 9007199254740991L) {
+        $damaged = $true
+        continue
+      }
+      $known[$file] = [long]$text
+      $highest = [Math]::Max($highest, [long]$text)
+    }
+    $cached = $null
     if ([IO.File]::Exists($paths.Index) -and [IO.File]::Exists($paths.Signature)) {
-      $cached = $null
       try {
         $cached = Read-DynamicVerifiedCloudIndex ([IO.File]::ReadAllText($paths.Index)) ([IO.File]::ReadAllText($paths.Signature)) $InstallRoot
       } catch { } # An interrupted cache write must not block a fresh signed response.
-      if ($cached -and [long]$cached.sequence -ge $highest) {
-        if ([long]$cached.sequence -gt $highest) {
-          Write-DreamSkinUtf8FileAtomically -Path $floor -Content ([string]$cached.sequence)
-          $highest = [long]$cached.sequence
+    }
+    # Only a locally verified numbered copy can restore lost counter data.
+    # With no recovery evidence, never let a network reply reset a damaged floor.
+    if ($cached -and [long]$cached.sequence -gt $highest) { $highest = [long]$cached.sequence }
+    if ($damaged -and !$highest) { throw 'Cloud catalog sequence unavailable' }
+    if ($cached -and [long]$cached.sequence -eq $highest) { $index = $cached }
+
+    $replace = $false
+    if ($candidate) {
+      # A pre-sequence signature can bootstrap an empty cache exactly once.
+      # It cannot replace a trusted entry or a previously observed sequence.
+      $sequence = [long]$candidate.sequence
+      $replace = $sequence -gt $highest -or (!$index -and $sequence -eq $highest)
+      if ($replace) { $highest = $sequence }
+    }
+    if ($highest -gt 0) {
+      foreach ($file in $floors) {
+        if ($known[$file] -ne $highest) {
+          Write-DreamSkinUtf8FileAtomically -Path $file -Content ([string]$highest)
         }
-        $index = $cached
       }
     }
-    if ($candidate -and ($candidate.sequence -is [int] -or $candidate.sequence -is [long]) -and
-        $candidate.sequence -gt 0 -and ($candidate.sequence -gt $highest -or (-not $index -and $candidate.sequence -eq $highest))) {
-      Write-DreamSkinUtf8FileAtomically -Path $floor -Content ([string]$candidate.sequence)
-      $index = $candidate
+    if ($replace) {
       Write-DreamSkinUtf8FileAtomically -Path $paths.Index -Content ([string]$response.index)
       Write-DreamSkinUtf8FileAtomically -Path $paths.Signature -Content ([string]$response.signature)
+      $index = $candidate
     }
   } catch { } finally { if ($guard) { $guard.Dispose() } }
   foreach ($value in @($index.items)) {

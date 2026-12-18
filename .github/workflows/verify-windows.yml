@@ -45,8 +45,8 @@ jobs:
           $failed = @()
           $mineCodexTests = @(
             'animation-quality.tests.ps1', 'cloud-publish.tests.ps1', 'work-read-lock.tests.ps1',
-            'launch-guard.tests.ps1', 'launch-guard-handle.tests.ps1', 'monitor-recovery-intent.tests.ps1',
-            'process-query.tests.ps1', 'rollback-confirm.tests.ps1', 'connection-performance.tests.ps1',
+            'launch-argument-fallback.tests.ps1', 'launch-guard.tests.ps1', 'launch-guard-handle.tests.ps1', 'monitor-recovery-intent.tests.ps1',
+            'process-query.tests.ps1', 'restart-identity.tests.ps1', 'rollback-confirm.tests.ps1', 'connection-performance.tests.ps1',
             'monitor-restored.tests.ps1', 'quick-launcher-shim.tests.ps1',
             'quick-launcher-coexistence.tests.ps1', 'restored-shortcut.tests.ps1', 'manager-pending.tests.ps1', 'manager-fault.tests.ps1',
             'reviewed-draft.tests.ps1', 'media-pin.tests.ps1', 'legacy-migration.tests.ps1', 'transition-state.tests.ps1',

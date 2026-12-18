@@ -65,6 +65,24 @@ try {
   Assert ($entries.Count -eq 1) 'A catalog with an invalid signature must be ignored'
   Assert (-not (Test-Path (Join-Path $state 'cloud-catalog/index.json'))) 'An unverified catalog must not be cached'
 
+  # Version 4.0.4 Workers sign the same schema without a sequence.
+  # Before seeing a numbered catalog, pin the first verified legacy catalog.
+  $numbered = $index
+  $legacyIndex = $index | ConvertFrom-Json
+  $legacyIndex.PSObject.Properties.Remove('sequence')
+  $legacyIndex.items[0].name = '旧目录'
+  $index = $legacyIndex | ConvertTo-Json -Depth 8 -Compress
+  $legacy = $index
+  $legacySignature = [Convert]::ToBase64String($rsa.SignData([Text.Encoding]::UTF8.GetBytes($index), 'SHA256'))
+  Write-Catalog $legacySignature
+  $first = @(Get-DynamicCloudEntries $state $install -Refresh)
+  Assert ($first.Count -eq 2 -and $first.Name -contains '旧目录') 'A fresh client must import an authentic unnumbered catalog'
+  Assert (@(Get-DynamicCloudEntries $state $install).Count -eq 2) 'The first verified legacy response must work offline'
+  $index = $index.Replace('旧目录','更早的版本')
+  Write-Catalog ([Convert]::ToBase64String($rsa.SignData([Text.Encoding]::UTF8.GetBytes($index), 'SHA256')))
+  Assert (@(Get-DynamicCloudEntries $state $install -Refresh).Name -contains '旧目录') 'A second unnumbered catalog must not replace the pinned first one'
+  $index = $numbered
+
   # Valid signature: remote image appears with a verified thumbnail; unknown kinds are skipped.
   Write-Catalog $signature
   $entries = @(Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install -Refresh)
@@ -73,6 +91,16 @@ try {
   Assert ($remote.ThumbnailPath -and (Sha ([IO.File]::ReadAllBytes($remote.ThumbnailPath))) -eq (Sha $remoteThumbBytes)) 'Remote thumbnail must be downloaded and verified'
   $floor = Join-Path $state 'cloud-catalog/highest.txt'
   Assert ([IO.File]::ReadAllText($floor) -eq '2') 'Highest signed sequence must be durable'
+  Assert ($entries.Name -contains '云端图片') 'A numbered catalog must upgrade the pinned legacy response'
+  $index = $legacy
+  Write-Catalog $legacySignature
+  Assert (@(Get-DynamicCloudEntries $state $install -Refresh).Name -contains '云端图片') 'An unnumbered catalog must never replace a numbered one'
+  $index = $numbered
+  Write-Catalog $signature
+  $backup = Join-Path $state 'cloud-catalog/highest-copy.txt'
+  [IO.File]::WriteAllText($floor,'corrupt')
+  Assert (@(Get-DynamicCloudEntries $state $install).Count -eq 2) 'Recover offline from a corrupt high-water mark'
+  Assert ([IO.File]::ReadAllText($floor) -eq '2' -and [IO.File]::ReadAllText($backup) -eq '2') 'Repair the damaged high-water mark'
   # Simulate restoring a signed cache on another system without its local floor.
   [IO.File]::WriteAllText($floor,'0')
   $null = Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install
@@ -85,6 +113,16 @@ try {
   [IO.File]::WriteAllText((Join-Path $state 'cloud-catalog/index.sig'), 'broken')
   $entriesAfterDamage = @(Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install -Refresh)
   Assert ($entriesAfterDamage.Count -eq 1) 'Removing the cache signature cannot reset the floor'
+  [IO.File]::WriteAllText($floor,'bad')
+  Assert (@(Get-DynamicCloudEntries $state $install -Refresh).Count -eq 1) 'A corrupt primary and missing signature must still reject older signed responses'
+  Assert ([IO.File]::ReadAllText($floor) -eq '2') 'Repair the damaged mark from its independent copy'
+  [IO.File]::WriteAllText($floor,'?')
+  [IO.File]::WriteAllText($backup,'-1')
+  Assert (@(Get-DynamicCloudEntries $state $install -Refresh).Count -eq 1) 'No recovery source must not silently reset rollback protection'
+  [IO.File]::WriteAllText($backup,'2')
+  $index = $legacy
+  Write-Catalog $legacySignature
+  Assert (@(Get-DynamicCloudEntries $state $install -Refresh).Count -eq 1) 'Corrupt cache must not let an unnumbered catalog reset a positive floor'
   $index = $original
   Write-Catalog $signature
   $null = Get-DynamicCloudEntries -StateRoot $state -InstallRoot $install -Refresh
