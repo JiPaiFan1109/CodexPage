@@ -145,7 +145,8 @@ function Update-DynamicManagerButtons {
   if($ui.Controls.CheckUpdateButton){
     $ui.Controls.CheckUpdateButton.IsEnabled=(-not $ui.Busy -and -not $ui.UpdateWorker -and -not $ui.PrepareOnly)
     foreach($name in @('InstallUpdateButton','LaterUpdateButton','SkipUpdateButton')){$ui.Controls[$name].IsEnabled=(-not $ui.Busy -and -not $ui.UpdateWorker)}
-    if($ui.UpdateWorker -and $ui.UpdateOperation -in @('Check','Download')){$ui.Controls.InstallUpdateButton.IsEnabled=(-not $ui.UpdateCancellation.Cancel)}
+    if($ui.UpdateHandoff){$ui.Controls.InstallUpdateButton.IsEnabled=(-not $ui.UpdateHandoff.Stopping -and -not $ui.UpdateClosing)}
+    elseif($ui.UpdateWorker -and $ui.UpdateOperation -in @('Check','Download')){$ui.Controls.InstallUpdateButton.IsEnabled=(-not $ui.UpdateCancellation.Cancel)}
   }
 }
 

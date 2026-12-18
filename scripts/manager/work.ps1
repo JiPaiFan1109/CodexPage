@@ -3,6 +3,11 @@
   $Window.Add_Closing({
     param($sender,$eventArgs)
     $ui=$script:SkinManager
+    if($ui.UpdateHandoff -and !$ui.UpdateClosing){
+      $eventArgs.Cancel=$true
+      $ui.Controls.UpdateDialogHint.Text='安装尚未开始。如需退出，请先取消等待。'
+      return
+    }
     if($ui.Busy -and -not $ui.UpdateClosing -and $ui.PendingOperation -notin @('LibraryLoad','Refresh','ConnectionProbe')){$eventArgs.Cancel=$true
     $ui.Controls.StatusText.Text='正在保存或应用更改，请完成后再关闭。你可以先最小化窗口。'
     return}

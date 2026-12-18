@@ -3,49 +3,121 @@ $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/skin-manager.ps1')
 . (Join-Path $repo 'scripts/update-ui.ps1')
 Add-Type -AssemblyName PresentationFramework
-function Update-DynamicManagerButtons {}
 function Save-DynamicManagerOpacity {}
 function Stop-DynamicManagerPreview {}
 function Test-DynamicManagerDraftSaved {return ($script:mode -ne 'close-veto')}
 function Show-DynamicManagerConfirmation {}
-function Assert($value,$message){if(-not $value){throw $message}}
+function Show-DynamicManagerFailure {param($ErrorObject,$Operation);$script:failure=Get-DynamicUserFailure $ErrorObject $Operation}
+function Assert($value,$message){if(-not $value){throw ($script:mode+': '+$message)}}
 $stage=Join-Path ([IO.Path]::GetTempPath()) ('handoff-'+[guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($stage)|Out-Null
+[void][IO.Directory]::CreateDirectory($stage)
+$ready=Join-Path $stage 'ui-ready'
 function Start-Process {
   param($FilePath,$ArgumentList,$WorkingDirectory,[switch]$NoNewWindow,[switch]$PassThru)
-  Assert ($WorkingDirectory -eq $stage -and $NoNewWindow) 'Helper must use its staging directory and avoid allocating a console'
+  $script:starts++
+  Assert ($WorkingDirectory -eq $stage -and $NoNewWindow -and $PassThru) 'Helper must use its staging directory and avoid allocating a console'
+  Assert (![IO.File]::Exists($ready)) 'A stale marker was left over'
   if($script:mode -eq 'launch-error'){throw 'Fixture launch failure'}
-  if($script:mode -ne 'timeout'){[IO.File]::WriteAllText((Join-Path $stage 'ui-ready'),'ready')}
-  $p=[pscustomobject]@{HasExited=($script:mode -eq 'dead-ready')}
-  $p|Add-Member ScriptMethod Dispose {}
-  $p|Add-Member ScriptMethod Kill {$script:helperStopped=$true;$this.HasExited=$true}
+  if($script:mode -in 'success','dead-ready','close-veto'){[IO.File]::WriteAllText($ready,'ready')}
+  $p=[pscustomobject]@{HasExited=($script:mode -eq 'dead-ready');ExitCode=23}
+  $p|Add-Member ScriptMethod Dispose {$script:disposed++}
+  $p|Add-Member ScriptMethod Kill {
+    $script:stops++
+    if($script:mode -eq 'stop-failure' -and $script:stops -eq 1){throw 'expected refusal'}
+    if($script:mode -ne 'stop-pending'){$this.HasExited=$true}
+  }
   return $p
 }
 try{
-  foreach($script:mode in @('success','launch-error','dead-ready','close-veto','timeout')){
-    $script:helperStopped=$false
-    $window=New-DynamicSkinManagerWindow;$script:closed=$false
+  [IO.File]::WriteAllText((Join-Path $stage 'VERSION'),'1.2.0')
+  foreach($script:mode in @('success','launch-error','dead-ready','close-veto','late-ready','cancel','stop-pending','stop-failure','early-exit')){
+    $script:starts=0;$script:stops=0;$script:disposed=0;$script:closed=$false;$script:failure=$null
+    $window=New-DynamicSkinManagerWindow
     $window.Add_Closed({$script:closed=$true})
-    $worker=[PowerShell]::Create();$space=[RunspaceFactory]::CreateRunspace();$space.Open();$worker.Runspace=$space
-    $null=$worker.AddScript('param($stage) [pscustomobject]@{Stage=$stage}').AddArgument($stage)
-    $async=$worker.BeginInvoke();$null=$async.AsyncWaitHandle.WaitOne(5000)
-    $script:SkinManager=@{Window=$window;Busy=$false;UpdateClosing=$false;UpdateOperation='Download';UpdateManual=$true;InstallRoot=$stage;AvailableUpdate=@{version='1.2.1'};UpdateWorker=$worker;UpdateRunspace=$space;UpdateAsync=$async;UpdateTimer=[Windows.Threading.DispatcherTimer]::new();UpdateQueue=[Collections.Concurrent.ConcurrentQueue[string]]::new();Controls=@{ConfirmCancelButton=[Windows.Controls.Button]::new();UpdateText=[Windows.Controls.TextBlock]::new();StatusText=[Windows.Controls.TextBlock]::new();UpdateProgress=[Windows.Controls.ProgressBar]::new();WorkProgress=[Windows.Controls.ProgressBar]::new();InstallUpdateButton=[Windows.Controls.Button]::new()}}
+    $controls=@{}
+    [regex]::Matches([IO.File]::ReadAllText((Join-Path $repo 'scripts/skin-manager.xaml')),'x:Name="([^"]+)"')|ForEach-Object{$controls[$_.Groups[1].Value]=$window.FindName($_.Groups[1].Value)}
+    $script:SkinManager=@{Window=$window;Busy=$false;UpdateClosing=$false;UpdateOperation='Download';UpdateManual=$true;InstallRoot=$stage;StateRoot=$stage;Controls=$controls;PrepareOnly=$true;Selected=$null;Status=@{};Connection=@{Available=$false}}
+    $ui=$script:SkinManager
+    Initialize-DynamicUpdateUI
     Register-DynamicManagerClosingGuard $window
-    foreach($name in @('UpdateBanner','UpdateDialogHeading','UpdateNoticeContent','UpdateProgressContent','SkipUpdateButton','LaterUpdateButton','UpdateDialogHint','UpdateStageDetail','UpdatePercent')){$script:SkinManager.Controls[$name]=$window.FindName($name)}
+    $ui.AvailableUpdate=@{version='1.2.1'}
+    $ui.UpdateQueue=[Collections.Concurrent.ConcurrentQueue[string]]::new()
+    $ui.UpdateWorker=[PowerShell]::Create();$ui.UpdateRunspace=[RunspaceFactory]::CreateRunspace();$ui.UpdateRunspace.Open()
+    $ui.UpdateWorker.Runspace=$ui.UpdateRunspace
+    $null=$ui.UpdateWorker.AddScript('param($stage) [pscustomobject]@{Stage=$stage}').AddArgument($stage)
+    $ui.UpdateAsync=$ui.UpdateWorker.BeginInvoke()
+    Assert ($ui.UpdateAsync.AsyncWaitHandle.WaitOne(10000)) 'Fixture worker timeout'
+    [IO.File]::WriteAllText($ready,'old')
     Complete-DynamicUpdateWork
-    Assert ($script:SkinManager.ReadyUpdateStage -eq $stage) 'Verified download must be passed directly to installation'
-    if($script:mode -eq 'success'){Assert $script:closed 'Ready helper must close manager through the real guard'}
-    else{
-      Assert (-not $script:closed) ('Failed helper must retain manager: '+$script:mode)
-      Assert (-not $script:SkinManager.Busy -and -not $script:SkinManager.UpdateClosing) 'Failed handoff must restore retry state'
-      if($script:mode -in 'timeout','close-veto'){Assert $script:helperStopped 'Failed handoff must stop its own helper before setup'}
-      if($script:mode -eq 'close-veto'){$script:mode='cleanup'}
+    if($script:mode -in 'late-ready','cancel','stop-pending','stop-failure','early-exit'){
+      Assert ($ui.Busy -and $ui.UpdateHandoff -and $ui.UpdateTimer.IsEnabled -and !$script:closed) 'Waiting state lost'
+      Assert ($ui.ReadyUpdateStage -eq $stage) 'Verified download must reach the helper'
+      Start-DynamicUpdateHandoff $stage
+      Invoke-DynamicManagerPending
+      Assert (!$ui.PendingHandoff -and $script:starts -eq 1) 'Duplicate attempt queued or launched'
       $window.Close()
+      Assert (!$script:closed -and $ui.Controls.UpdateDialogHint.Text -match '取消等待') 'Close guard bypassed'
+      foreach($elapsed in @(16,61,180)){
+        $ui.UpdateHandoff.Watch=@{Elapsed=[timespan]::FromSeconds($elapsed)}
+        Complete-DynamicUpdateWork
+        Update-DynamicManagerButtons
+        Assert ($ui.Controls.UpdateStageDetail.Text -match ('已等待 '+$elapsed+' 秒')) 'Wait indication did not advance'
+        Assert ($ui.Controls.InstallUpdateButton.Content -eq '取消等待' -and $ui.Controls.InstallUpdateButton.IsEnabled) 'Waiting must remain cancellable'
+        Assert ($ui.Busy -and !$script:closed -and !$script:stops -and !$script:failure) 'Slow startup was treated as failure'
+      }
+      if($script:mode -eq 'late-ready'){
+        [IO.File]::WriteAllText($ready,'ready')
+      }elseif($script:mode -eq 'early-exit'){
+        $ui.UpdateHandoff.Process.HasExited=$true
+      }else{
+        $click=[Windows.Controls.Button]::ClickEvent
+        $controls.InstallUpdateButton.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+        if($script:mode -in 'stop-pending','stop-failure'){
+          # A marker that races with cancellation must never close the manager.
+          [IO.File]::WriteAllText($ready,'ready')
+          Complete-DynamicUpdateWork
+          Assert ($ui.Busy -and !$script:closed -and !$script:disposed) 'Guard released before child exit'
+          if($script:mode -eq 'stop-pending'){
+            Assert (!$controls.InstallUpdateButton.IsEnabled) 'Repeated cancellation allowed during exit'
+            $ui.UpdateHandoff.Process.HasExited=$true
+          }else{
+            Assert ($controls.InstallUpdateButton.IsEnabled) 'Cancellation cannot be retried'
+            $controls.InstallUpdateButton.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+          }
+        }
+      }
+      Complete-DynamicUpdateWork
     }
-    Write-Output ('PASS handoff '+$script:mode)
+    Assert ($script:starts -eq 1 -and !$ui.UpdateHandoff -and !$ui.UpdateTimer.IsEnabled) 'Handoff started twice or left polling active'
+    Assert ($script:disposed -eq [int]($script:mode -ne 'launch-error')) 'Handle release count is wrong'
+    if($script:mode -in 'success','late-ready'){
+      Assert ($script:closed -and $ui.UpdateClosing -and !$script:stops -and !$script:failure) 'Ready helper must close manager through the real guard'
+      Start-DynamicUpdateHandoff $stage
+      Assert ($script:starts -eq 1) 'Accepted helper launched a second time'
+    }else{
+      Assert (!$script:closed -and !$ui.Busy -and !$ui.UpdateClosing -and !$ui.ReadyUpdateStage) 'Failure must permit a fresh signed retry'
+      if($script:mode -in 'cancel','stop-pending','stop-failure'){
+        Assert (!$script:failure -and $ui.UpdateDialogMode -eq 'Message' -and $ui.Controls.UpdateDialogHeading.Text -eq '已取消更新') 'Cancellation was shown as failure'
+        Assert ($script:stops -eq (1+[int]($script:mode -eq 'stop-failure'))) 'Cancellation count is wrong'
+      }elseif($script:mode -eq 'close-veto'){
+        Assert ($script:stops -eq 1 -and $script:failure.Code -eq 'G21') 'Unsaved draft not protected'
+      }else{
+        $expected=if($script:mode -eq 'launch-error'){'G18'}else{'G20'}
+        Assert ($script:failure.Code -eq $expected -and $script:failure.Message -notmatch '背景强度') 'Unrelated draft suggestion or wrong failure category'
+        Assert (!$script:stops) 'Exited child must not be killed'
+      }
+      $label=$script:mode
+      $script:mode='cleanup'
+      $window.Close()
+      $script:mode=$label
+    }
+    'PASS handoff '+$script:mode
   }
 }finally{
+  if($ui.UpdateTimer){$ui.UpdateTimer.Stop()}
+  if($ui.UpdateStartupTimer){$ui.UpdateStartupTimer.Stop()}
   if($script:SkinManager){$script:SkinManager.Busy=$false}
-  if($window -and -not $script:closed){$window.Close()}
-  Remove-Item -LiteralPath $stage -Recurse -Force
+  if($window -and !$script:closed){$window.Close()}
+  foreach($file in @($ready,(Join-Path $stage 'VERSION'))){if([IO.File]::Exists($file)){[IO.File]::Delete($file)}}
+  [IO.Directory]::Delete($stage)
 }

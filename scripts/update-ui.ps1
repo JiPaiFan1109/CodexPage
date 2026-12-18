@@ -100,6 +100,8 @@ function Start-DynamicUpdateWork {
 
 function Complete-DynamicUpdateWork {
   $ui=$script:SkinManager;$message=$null
+  if($ui.UpdateHandoff){Complete-DynamicUpdateHandoff;return}
+  if(!$ui.UpdateWorker){return}
   while($ui.UpdateQueue.TryDequeue([ref]$message)){Set-DynamicUpdateProgress $message}
   if(-not $ui.UpdateAsync.IsCompleted){return}
   $ui.UpdateTimer.Stop();$stage=$null
@@ -140,10 +142,103 @@ function Complete-DynamicUpdateWork {
   }
 }
 
+function Reset-DynamicUpdateHandoff {
+  # The manager stays open on failure/cancellation. A new attempt verifies the
+  # signed manifest again and can reuse the verified installer cache.
+  $ui=$script:SkinManager
+  $pending=$ui.UpdateHandoff
+  $ui.UpdateTimer.Stop()
+  $ui.UpdateHandoff=$null
+  $ui.PendingHandoff=$null
+  $ui.ReadyUpdateStage=$null
+  $ui.UpdateClosing=$false
+  $ui.Busy=$false
+  if($pending.Process){$pending.Process.Dispose()}
+  $ui.Controls.InstallUpdateButton.Content='下载并更新'
+  Update-DynamicManagerButtons
+  if($pending.Failure){
+    Close-DynamicUpdateDialog
+    Show-DynamicManagerFailure $pending.Failure Update
+  }else{
+    $ui.Controls.UpdateText.Text='已取消更新'
+    Set-DynamicUpdateDialog Message '已取消更新' '安装尚未开始。再次更新时会重新校验已下载的文件。'
+  }
+}
+
+function Stop-DynamicUpdateHandoff {
+  param([Exception]$Failure)
+  $ui=$script:SkinManager
+  $pending=$ui.UpdateHandoff
+  if(!$pending -or $ui.UpdateClosing -or $pending.Stopping){return}
+  $pending.Stopping=$true
+  $pending.Failure=$Failure
+  $ui.Controls.InstallUpdateButton.IsEnabled=$false
+  # Only our own pre-install helper may be stopped. Setup cannot run while
+  # this manager is alive. Never use a PID lookup or terminate Codex.
+  if($pending.Process -and !$pending.Process.HasExited){
+    try{$pending.Process.Kill()}
+    catch{
+      if(!$pending.Process.HasExited){
+        $pending.Stopping=$false
+        $pending.StopFailed=$true
+        $ui.Controls.InstallUpdateButton.IsEnabled=$true
+        $ui.Controls.UpdateStageDetail.Text='未能停止等待，请再试一次'
+        $ui.Controls.UpdateDialogHint.Text='安装尚未开始。管理器将保持打开，直到更新助手退出。'
+        $ui.UpdateTimer.Start()
+        return
+      }
+    }
+    if(!$pending.Process.HasExited){
+      $ui.Controls.UpdateStageDetail.Text='正在停止更新助手…'
+      $ui.UpdateTimer.Start()
+      return
+    }
+  }
+  Reset-DynamicUpdateHandoff
+}
+
+function Complete-DynamicUpdateHandoff {
+  $ui=$script:SkinManager
+  $pending=$ui.UpdateHandoff
+  if(!$pending -or $ui.UpdateClosing){return}
+  if($pending.Stopping -or $pending.StopFailed){
+    if($pending.Process.HasExited){Reset-DynamicUpdateHandoff}
+    return
+  }
+  try{
+    if($pending.Process.HasExited){
+      throw ('安装窗口已退出，退出码 '+$pending.Process.ExitCode+'，已等待 '+[int]$pending.Watch.Elapsed.TotalMilliseconds+' ms。')
+    }
+    if(![IO.File]::Exists($pending.ReadyPath)){
+      $seconds=[int][Math]::Floor($pending.Watch.Elapsed.TotalSeconds)
+      if($seconds -ge 15 -and $pending.LastSecond -ne $seconds){
+        $pending.LastSecond=$seconds
+        $ui.Controls.UpdateStageDetail.Text='已等待 '+$seconds+' 秒'
+        $ui.Controls.UpdateDialogHint.Text=if($seconds -ge 60){'安装尚未开始。可继续等待，或取消后重试。如反复卡住，请退出 CodexPage 后运行GitHub 发布页的安装包。'}
+          else{'更新窗口仍在启动。你可以继续等待，也可以取消。取消不会影响当前版本。'}
+      }
+      return
+    }
+    # ContentRendered created this attempt's marker. Stop polling before Close,
+    # which runs the normal unsaved-changes guard synchronously.
+    $ui.UpdateTimer.Stop()
+    if($pending.Process.HasExited){throw '安装窗口已退出，未开始安装。'}
+    $ui.UpdateClosing=$true
+    $ui.Window.Close()
+    if(!$ui.UpdateClosing){throw '管理器尚有未保存的调整，请保存后重试。'}
+  }catch{
+    $ui.UpdateClosing=$false
+    Stop-DynamicUpdateHandoff -Failure $_.Exception
+    return
+  }
+  $ui.UpdateHandoff=$null
+  $pending.Process.Dispose()
+}
+
 function Start-DynamicUpdateHandoff {
   param([string]$Stage)
   $ui=$script:SkinManager
-  if(-not $Stage){return}
+  if(!$Stage -or $ui.UpdateHandoff -or $ui.UpdateClosing){return}
   if($ui.Busy -or $ui.UpdateWorker -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){
     $ui.PendingHandoff=$Stage
     return
@@ -152,32 +247,28 @@ function Start-DynamicUpdateHandoff {
   Save-DynamicManagerOpacity
   if($ui.PendingOpacity){Show-DynamicManagerToast '背景强度尚未保存。请先返回预览并重试保存，再安装。' Error;return}
   Stop-DynamicManagerPreview
-    try{
-      $ui.Busy=$true;Update-DynamicManagerButtons
-      Set-DynamicUpdateProgress '正在启动安装程序…'
-      $helper=Join-Path $stage 'finish-update.ps1'
-      $ready=Join-Path $stage 'ui-ready'
-      if(Test-Path -LiteralPath $ready){Remove-Item -LiteralPath $ready -Force}
-      $arguments=@('-NoProfile','-STA','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',('"'+$helper+'"'),'-InstallRoot',('"'+$ui.InstallRoot+'"'),'-Version',$ui.AvailableUpdate.version,'-ManagerProcessId',$PID,'-ReadyPath',('"'+$ready+'"'))
-      $helperProcess=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList $arguments -WorkingDirectory $stage -NoNewWindow -PassThru
-      try{
-        $deadline=[datetime]::UtcNow.AddSeconds(15)
-        while(-not(Test-Path -LiteralPath $ready)){
-          if($helperProcess.HasExited -or [datetime]::UtcNow -gt $deadline){throw '安装窗口未能启动，CodexPage 已保留，请重试。'}
-          $ui.Window.Dispatcher.Invoke([action]{},[Windows.Threading.DispatcherPriority]::Background)
-          Start-Sleep -Milliseconds 50
-        }
-        if($helperProcess.HasExited){throw '安装窗口已退出，CodexPage 已保留，请重试。'}
-        # The manager's normal close guard blocks while Busy. The helper now owns
-        # the upgrade, so allow this one intentional close to release the mutex.
-        $ui.UpdateClosing=$true
-        $ui.Window.Close()
-        if(-not $ui.UpdateClosing){throw '管理器尚有未保存的调整，请保存后重试。'}
-      }finally{
-        if(-not $ui.UpdateClosing -and -not $helperProcess.HasExited){$helperProcess.Kill()}
-        $helperProcess.Dispose()
-      }
-    }catch{$ui.UpdateClosing=$false;$ui.Busy=$false;Close-DynamicUpdateDialog;Show-DynamicManagerFailure $_.Exception Update;Update-DynamicManagerButtons}
+  $ui.UpdateHandoff=@{Process=$null;ReadyPath=$null;Watch=[Diagnostics.Stopwatch]::StartNew();LastSecond=-1;Stopping=$false;StopFailed=$false;Failure=$null}
+  $ui.Busy=$true
+  try{
+    Update-DynamicManagerButtons
+    Set-DynamicUpdateProgress '正在打开更新窗口…'
+    $ui.Controls.UpdateStageDetail.Text='安装文件已校验'
+    $ui.Controls.UpdateDialogHint.Text='窗口打开后将自动安装。现在可以取消等待，壁纸库和设置会保留。'
+    $ui.Controls.InstallUpdateButton.Content='取消等待'
+    $ui.Controls.InstallUpdateButton.IsEnabled=$true
+    $helper=Join-Path $Stage 'finish-update.ps1'
+    $ready=Join-Path $Stage 'ui-ready'
+    $ui.UpdateHandoff.ReadyPath=$ready
+    if(Test-Path -LiteralPath $ready){Remove-Item -LiteralPath $ready -Force -ErrorAction Stop}
+    $arguments=@('-NoProfile','-STA','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',('"'+$helper+'"'),'-InstallRoot',('"'+$ui.InstallRoot+'"'),'-Version',$ui.AvailableUpdate.version,'-ManagerProcessId',$PID,'-ReadyPath',('"'+$ready+'"'))
+    $ui.UpdateHandoff.Process=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList $arguments -WorkingDirectory $Stage -NoNewWindow -PassThru -ErrorAction Stop
+    if(!$ui.UpdateHandoff.Process){throw '安装窗口未能启动。'}
+    $ui.UpdateTimer.Start()
+  }catch{
+    Stop-DynamicUpdateHandoff -Failure ([InvalidOperationException]::new('安装窗口未能启动。',$_.Exception))
+    return
+  }
+  Complete-DynamicUpdateHandoff
 }
 
 function Initialize-DynamicUpdateUI {
@@ -188,7 +279,8 @@ function Initialize-DynamicUpdateUI {
   $ui.Window.Add_PreviewKeyDown({param($sender,$e)
     $ui=$script:SkinManager
     if($ui.Controls.UpdateBanner.Visibility -eq 'Visible' -and $e.Key -eq 'Escape'){
-      if(-not $ui.UpdateWorker -and -not $ui.Busy){Close-DynamicUpdateDialog}
+      if($ui.UpdateHandoff){Stop-DynamicUpdateHandoff}
+      elseif(-not $ui.UpdateWorker -and -not $ui.Busy){Close-DynamicUpdateDialog}
       $e.Handled=$true
     }
   })
@@ -206,6 +298,7 @@ function Initialize-DynamicUpdateUI {
   })
   $ui.Controls.InstallUpdateButton.Add_Click({
     $ui=$script:SkinManager
+    if($ui.UpdateHandoff){Stop-DynamicUpdateHandoff;return}
     if($ui.UpdateWorker -and $ui.UpdateOperation -in @('Check','Download')){
       $ui.UpdateCancellation.Cancel=$true
       $request=$ui.UpdateCancellation.Request

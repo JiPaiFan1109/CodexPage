@@ -75,6 +75,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-18 | [4.1.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.1) | 更新窗口启动较慢时可继续等待或取消，修复 15 秒误报失败 |
 | 2026-12-17 | [4.1.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.0) | 合并主题库与创作入口，新增收藏与搜索，修复首次恢复原始外观误报 |
 | 2026-12-15 | [4.0.4](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.4) | 新增自动和三档手动画质，减少静止图层的重复绘制 |
 | 2026-12-15 | [4.0.3](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.0.3) | 统一显示本机小玩偶，支持精灵图检查与导入，新增拖动、跟随和抛球互动 |
@@ -86,7 +87,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.1.0 发布说明](docs/releases/v4.1.0.md) · [完整更新记录](CHANGELOG.md)
+[4.1.1 发布说明](docs/releases/v4.1.1.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 
