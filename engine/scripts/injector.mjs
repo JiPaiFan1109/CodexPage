@@ -77,9 +77,9 @@ const OPERATION_UI_CSS = `
     min-height: 112px;
     padding: 18px 20px;
     border: 1px solid rgba(238, 239, 244, 0.16);
-    border-radius: 8px;
-    background: rgba(32, 33, 38, 0.94);
-    color: #f3f3f6;
+    border-radius: 18px;
+    background: rgba(26, 39, 58, 0.97);
+    color: #e7eef9;
     box-shadow: 0 8px 24px rgba(12, 14, 19, 0.22);
     font-size: 13px;
     font-weight: 550;
@@ -91,24 +91,19 @@ const OPERATION_UI_CSS = `
   :host([data-visible="true"]) .status { transform: translateY(0) scale(1); }
   :host([data-tone="light"]) .status {
     border-color: #d9dbe3;
-    background: rgba(248, 248, 251, 0.96);
-    color: #25262c;
+    background: rgba(255, 255, 255, 0.97);
+    color: #16243c;
     box-shadow: 0 8px 24px rgba(31, 35, 48, 0.14);
   }
   .indicator {
+    display: none;
     box-sizing: border-box;
     flex: 0 0 22px;
     width: 22px;
     height: 22px;
-    color: #78a8f5;
   }
-  :host([data-state="loading"]) .indicator {
-    border: 2px solid currentColor;
-    border-top-color: transparent;
-    border-radius: 50%;
-    animation: dream-skin-operation-spin 720ms linear infinite;
-  }
-  :host([data-state="success"]) .indicator,
+  :host([data-state="error"]) .cp-icon-progress,
+  :host([data-state="cancelled"]) .cp-icon-progress { display: none !important; }
   :host([data-state="error"]) .indicator,
   :host([data-state="cancelled"]) .indicator {
     display: grid;
@@ -117,21 +112,13 @@ const OPERATION_UI_CSS = `
     font-size: 16px;
     font-weight: 750;
   }
-  :host([data-state="success"]) .indicator { color: #53b77b; }
-  :host([data-state="success"]) .indicator::before { content: "✓"; }
   :host([data-state="error"]) .indicator { color: #e26d7e; }
   :host([data-state="error"]) .indicator::before { content: "!"; }
   :host([data-state="cancelled"]) .indicator { color: #a5a7b0; }
   :host([data-state="cancelled"]) .indicator::before { content: "×"; }
   .message { min-width: 0; overflow-wrap: anywhere; }
-  @keyframes dream-skin-operation-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     :host, .status { transition: none; }
-    :host([data-state="loading"]) .indicator {
-      animation: none;
-      border-top-color: currentColor;
-      opacity: 0.65;
-    }
   }
 `;
 let operationSequence = 0;
@@ -1217,8 +1204,21 @@ export function shouldShowOperationUi(options) {
   return !options.silentUi && (options.mode === "once" || options.mode === "remove");
 }
 
-function operationUiExpression(action, token, state = "loading", message = "") {
-  const config = { action, token, state, message };
+// Load artwork only for a visible operation. Progress updates reuse the mounted
+// meter so that the icon is sent once per renderer, including after a reload.
+let operationArtwork;
+function loadOperationArtwork() {
+  return operationArtwork ??= Promise.all([
+    import("../minecodex/icon-progress.cjs"),
+    fs.readFile(path.join(root, "..", "appearance", "skin-manager.ico")),
+  ]).then(([{ default: factory }, icon]) => ({
+    factory: factory.toString(),
+    url: "data:image/x-icon;base64," + icon.toString("base64"),
+  }));
+}
+
+function operationUiExpression(action, token, state = "loading", message = "", percent = 0, artwork) {
+  const config = { action, token, state, message, percent: state === "success" ? 100 : percent };
   return `(() => {
     const config = ${JSON.stringify(config)};
     const hostId = ${JSON.stringify(OPERATION_UI_HOST_ID)};
@@ -1289,17 +1289,21 @@ function operationUiExpression(action, token, state = "loading", message = "") {
       styleNode.textContent = css;
       const statusNode = document.createElement("div");
       statusNode.className = "status";
+      const createProgress = ${artwork?.factory ?? "null"};
+      const meter = createProgress("加载进度", ${JSON.stringify(artwork?.url || "")});
       const indicator = document.createElement("span");
       indicator.className = "indicator";
       indicator.setAttribute("aria-hidden", "true");
       const messageNode = document.createElement("span");
       messageNode.className = "message";
       messageNode.textContent = config.message;
-      statusNode.append(indicator, messageNode);
+      statusNode.append(meter, indicator, messageNode);
       shadow.append(styleNode, statusNode);
       document.documentElement.append(host);
+      meter.setProgress(config.percent);
       const registry = {
         token: config.token,
+        meter,
         startedAt: Date.now(),
         showTimer: null,
         expiryTimer: null,
@@ -1331,6 +1335,7 @@ function operationUiExpression(action, token, state = "loading", message = "") {
         if (current?.dataset.operationToken !== config.token || currentRegistry?.token !== config.token) return;
         current.dataset.state = config.state;
         current.dataset.visible = "true";
+        currentRegistry.meter?.setProgress(config.percent);
         const currentMessage = current.shadowRoot?.querySelector(".message");
         if (currentMessage) currentMessage.textContent = config.message;
         clearTimer(currentRegistry.expiryTimer);
@@ -1343,33 +1348,35 @@ function operationUiExpression(action, token, state = "loading", message = "") {
     const messageNode = host.shadowRoot?.querySelector(".message");
     if (messageNode) messageNode.textContent = config.message;
     if (registry?.token === config.token) {
+      registry.meter?.setProgress(config.percent);
       registry.expiryTimer = setTimeout(() => removeHost(config.token), stateTtl(config.state));
     }
     return { visible: true, state: config.state };
   })()`;
 }
 
-async function updateOperationUi(session, action, token, state, message, timeoutMs = 10000) {
+async function updateOperationUi(session, action, token, state, message, timeoutMs = 10000, percent = 0) {
   if (session.closed) return false;
+  const artwork = action === "show" ? await loadOperationArtwork() : null;
   const result = await session.evaluate(
-    operationUiExpression(action, token, state, message),
+    operationUiExpression(action, token, state, message, percent, artwork),
     timeoutMs,
   );
   return Boolean(result?.visible || result?.cleared || result?.removed);
 }
 
-async function bestEffortOperationUi(session, action, token, state, message, timeoutMs = 10000) {
+async function bestEffortOperationUi(session, action, token, state, message, timeoutMs = 10000, percent = 0) {
   try {
-    return await updateOperationUi(session, action, token, state, message, timeoutMs);
+    return await updateOperationUi(session, action, token, state, message, timeoutMs, percent);
   } catch (error) {
     console.error(`[dream-skin] client status unavailable: ${error.message}`);
     return false;
   }
 }
 
-export async function presentOperationUi(session, token, state, message, timeoutMs = 10000) {
-  if (await bestEffortOperationUi(session, "update", token, state, message, timeoutMs)) return true;
-  return bestEffortOperationUi(session, "show", token, state, message, timeoutMs);
+export async function presentOperationUi(session, token, state, message, timeoutMs = 10000, percent = 0) {
+  if (await bestEffortOperationUi(session, "update", token, state, message, timeoutMs, percent)) return true;
+  return bestEffortOperationUi(session, "show", token, state, message, timeoutMs, percent);
 }
 
 export async function removeFromSession(session) {
@@ -1761,7 +1768,7 @@ async function runOneShot(options) {
           if (operationToken) {
             await bestEffortOperationUi(
               session, "update", operationToken, "loading",
-              `正在应用「${loadedPayload.theme.name}」…`,
+              `正在应用「${loadedPayload.theme.name}」…`, undefined, 33,
             );
           }
           await applyToSession(session, payload, loadedPayload?.video);
@@ -1777,7 +1784,7 @@ async function runOneShot(options) {
             if (operationToken) {
               await presentOperationUi(
                 session, operationToken, "loading",
-                `正在应用「${loadedPayload.theme.name}」…`,
+                `正在应用「${loadedPayload.theme.name}」…`, undefined, 50,
               );
             }
             await applyToSession(session, payload, loadedPayload?.video);
@@ -1789,6 +1796,7 @@ async function runOneShot(options) {
             operationToken,
             "loading",
             options.mode === "remove" ? "正在确认皮肤已暂停…" : "正在检查显示效果…",
+            undefined, options.mode === "remove" ? 50 : 67,
           );
         }
         const verified = options.mode === "remove"

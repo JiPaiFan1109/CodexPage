@@ -7,6 +7,7 @@ function Initialize-DynamicCloudUI {
   $ui.CloudEntries = @()
   $ui.CloudProgress = @{}
   $ui.CloudQueue = New-Object 'System.Collections.Generic.List[string]'
+  $ui.CloudReady = New-Object 'System.Collections.Generic.Queue[object]'
   $ui.CloudJob = $null
   $ui.CloudSyncId = $null
   $timer = New-Object Windows.Threading.DispatcherTimer
@@ -45,10 +46,6 @@ function Start-DynamicCloudJob {
     $ui.CloudProgress[$id] = 0
     Update-DynamicCloudCards
   }
-  $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
-  $worker = [PowerShell]::Create()
-  $runspace = [RunspaceFactory]::CreateRunspace(); $runspace.ApartmentState = 'STA'; $runspace.Open()
-  $worker.Runspace = $runspace
   $body = {
     param($InstallRoot, $StateRoot, $ModuleRoot, $Kind, $Id, $Queue)
     $ErrorActionPreference = 'Stop'
@@ -56,23 +53,67 @@ function Start-DynamicCloudJob {
     . (Join-Path $ModuleRoot 'wallpaper-library.ps1')
     . (Join-Path $ModuleRoot 'cloud-catalog.ps1')
     $report = { param($message) $Queue.Enqueue([string]$message) }
-    if ($Kind -eq 'Download') { Save-DynamicCloudWallpaper -StateRoot $StateRoot -InstallRoot $InstallRoot -Id $Id -Report $report }
-    [pscustomobject]@{ Kind = $Kind; Id = $Id; Entries = @(Get-DynamicCloudEntries -StateRoot $StateRoot -InstallRoot $InstallRoot -Refresh:($Kind -eq 'Refresh')) }
+    if ($Kind -eq 'Download') {
+      Save-DynamicCloudWallpaper -StateRoot $StateRoot -InstallRoot $InstallRoot -Id $Id -Report $report
+      $item = Get-DynamicWallpaperItem $StateRoot $Id
+      if (!$item.IsAvailable) { throw '下载的壁纸暂时无法读取，请重试。' }
+      return [pscustomobject]@{ Kind = $Kind; Id = $Id; Item = $item }
+    }
+    [pscustomobject]@{ Kind = $Kind; Id = $Id; Entries = @(Get-DynamicCloudEntries -StateRoot $StateRoot -InstallRoot $InstallRoot -Refresh) }
   }
-  $null = $worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Kind).AddArgument($id).AddArgument($queue)
-  $ui.CloudJob = @{ Worker = $worker; Runspace = $runspace; Queue = $queue; Async = $worker.BeginInvoke(); Kind = $Kind; Id = $id }
+  $worker = $runspace = $null
+  try {
+    $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $worker = [PowerShell]::Create()
+    $runspace = [RunspaceFactory]::CreateRunspace(); $runspace.ApartmentState = 'STA'; $runspace.Open()
+    $worker.Runspace = $runspace
+    $null = $worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Kind).AddArgument($id).AddArgument($queue)
+    $ui.CloudJob = @{ Worker = $worker; Runspace = $runspace; Queue = $queue; Async = $worker.BeginInvoke(); Kind = $Kind; Id = $id }
+  } catch {
+    if ($worker) { $worker.Dispose() }
+    if ($runspace) { $runspace.Dispose() }
+    if ($id) {
+      $ui.CloudProgress.Remove($id)
+      Update-DynamicCloudCards
+      Show-DynamicManagerToast '未能开始下载，请重试。' Error
+    }
+    if ($ui.CloudQueue.Count) { $ui.CloudTimer.Start() }
+    return
+  }
   $ui.CloudTimer.Start()
+}
+
+function Publish-DynamicCloudDownloads {
+  $ui = $script:SkinManager
+  if (!$ui.CloudReady.Count -or $ui.Busy -or $ui.PendingOpacity -or
+      $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -or $ui.Controls.PreviewOverlay.Visibility -eq 'Visible') { return }
+  # Leave the last frame on the card. Merge only the verified item so the user
+  # can keep browsing, without another modal loading cycle or a selection jump.
+  $changed = $false
+  while ($ui.CloudReady.Count -and $ui.CloudReady.Peek().Elapsed.ElapsedMilliseconds -ge 240) {
+    $item = $ui.CloudReady.Dequeue().Item
+    $ui.CloudProgress.Remove($item.Id)
+    if ($ui.Items.Id -notcontains $item.Id) { $ui.Items = @($item) + @($ui.Items) }
+    $changed = $true
+  }
+  if ($changed) {
+    Update-DynamicManagerList $ui.Selected.Id
+    Show-DynamicManagerToast '下载完成，可以应用了' Success
+  }
 }
 
 function Complete-DynamicCloudWork {
   $ui = $script:SkinManager
+  Publish-DynamicCloudDownloads
   $job = $ui.CloudJob
-  if (-not $job) { $ui.CloudTimer.Stop(); return }
+  if (-not $job) {
+    if ($ui.CloudQueue.Count) { Start-DynamicCloudJob Download } elseif (!$ui.CloudReady.Count) { $ui.CloudTimer.Stop() }
+    return
+  }
   $message = $null; $changed = $false
   while ($job.Queue.TryDequeue([ref]$message)) {
     $match = [regex]::Match($message, '^@cloud-progress:([0-9a-f]{32}):(\d{1,3})$')
-    if ($match.Success) { $ui.CloudProgress[$match.Groups[1].Value] = [int]$match.Groups[2].Value; $changed = $true }
-    elseif (-not $ui.Busy) { $ui.Controls.StatusText.Text = $message; $ui.Controls.StatusText.Visibility = 'Visible' }
+    if ($match.Success) { $ui.CloudProgress[$match.Groups[1].Value] = [Math]::Min(99,[int]$match.Groups[2].Value); $changed = $true }
   }
   if ($changed) { Update-DynamicCloudCards }
   if (-not $job.Async.IsCompleted) { return }
@@ -86,25 +127,26 @@ function Complete-DynamicCloudWork {
   } catch { $failure = $_.Exception }
   finally {
     $job.Worker.Dispose(); $job.Runspace.Dispose(); $ui.CloudJob = $null
-    if ($job.Id) { $ui.CloudProgress.Remove($job.Id) }
   }
-  if ($result -and $result.Entries) { $ui.CloudEntries = @($result.Entries) }
   if ($job.Kind -eq 'Download') {
     if ($failure) {
+      $ui.CloudProgress.Remove($job.Id)
+      Update-DynamicCloudCards
       $text = [string]$failure.Message
       if ($failure.InnerException) { $text = [string]$failure.InnerException.Message }
       # Our own messages are already written for users; anything else gets a plain explanation.
       if ($text -notmatch '[一-鿿]') { $text = '下载失败，请检查网络后重试。已下载的部分会保留。' }
       Show-DynamicManagerToast $text Error
     } else {
-      $ui.CloudSyncId = $job.Id
-      Show-DynamicManagerToast '下载完成，可以应用了' Success
+      $ui.CloudProgress[$job.Id] = 100
+      Update-DynamicCloudCards
+      $ui.CloudReady.Enqueue(@{ Item = $result.Item; Elapsed = [Diagnostics.Stopwatch]::StartNew() })
     }
+  } elseif ($result -and $result.Entries) {
+    $ui.CloudEntries = @($result.Entries)
+    if ($ui.Busy) { $ui.SyncPending = $true } else { Update-DynamicManagerList }
   }
-  if ($ui.CloudSyncId) { Invoke-DynamicManagerPending }
-  elseif ($ui.Busy) { $ui.SyncPending = $true }
-  elseif (-not $ui.Busy) { Update-DynamicManagerList }
-  if ($ui.CloudQueue.Count) { Start-DynamicCloudJob Download } else { $ui.CloudTimer.Stop() }
+  if ($ui.CloudQueue.Count) { Start-DynamicCloudJob Download } elseif (!$ui.CloudReady.Count) { $ui.CloudTimer.Stop() }
 }
 
 # Updates progress on the visible cards without rebuilding the gallery.
@@ -112,14 +154,34 @@ function Update-DynamicCloudCards {
   $ui = $script:SkinManager
   foreach ($card in @($ui.Controls.WallpaperList.ItemsSource)) {
     if (-not $card -or $card.IsRemoteTheme -or -not $card.Item -or -not $card.Item.IsCloud) { continue }
+    $wasPending = $card.ProgressVisibility -eq 'Visible'
     Set-DynamicCloudCardState $card
     # The user may have selected a different, queued or not-yet-downloaded item.
     # Never overwrite an idle button with the empty progress of that selection.
-    if ($ui.Controls.DownloadLabel -and $card.Id -eq $ui.Selected.Id -and $card.ProgressText) {
-      $ui.Controls.DownloadLabel.Text=$card.ProgressText
-      $ui.Controls.DownloadButton.IsEnabled=$false
+    if ($ui.Controls.DownloadLabel -and $card.Id -eq $ui.Selected.Id -and ($wasPending -or $card.ProgressText)) {
+      Update-DynamicCloudDownloadLabel $card
+      if (!$card.ProgressText) { Update-DynamicManagerButtons }
     }
   }
+}
+
+function Update-DynamicCloudDownloadLabel {
+  param($Card)
+  $c=$script:SkinManager.Controls
+  $kind=if($Card.Item.Kind -eq 'Video'){'视频'}else{'图片'}
+  $total=$kind+'   ·   '+$Card.SizeText
+  if ($Card.ProgressText) {
+    $state=if($Card.ProgressValue -eq 100){'下载完成'}elseif($Card.ProgressText -eq '等待下载'){'等待下载'}else{'下载中'}
+    $c.DownloadButton.IsEnabled=$false
+    $c.DownloadLabel.Text=$state
+    $c.HeroMeta.Text=$total
+    $c.SelectedStatus.Text=$state
+  } else {
+    $c.DownloadLabel.Text='下载'+$kind
+    $c.HeroMeta.Text=$total+'   ·   未下载'
+    $c.SelectedStatus.Text='未下载'
+  }
+  [Windows.Automation.AutomationProperties]::SetName($c.DownloadButton,$c.DownloadLabel.Text)
 }
 
 function Set-DynamicCloudCardState {
@@ -129,12 +191,14 @@ function Set-DynamicCloudCardState {
   if ($ui.CloudProgress -and $ui.CloudProgress.ContainsKey($Card.Id)) { $progress = [int]$ui.CloudProgress[$Card.Id] }
   $Card.DownloadVisibility = if ($null -eq $progress) { 'Visible' } else { 'Collapsed' }
   $Card.ProgressVisibility = if ($null -eq $progress) { 'Collapsed' } else { 'Visible' }
-  $Card.ProgressText = if ($null -eq $progress) { '' } elseif ($progress -lt 0) { '等待下载' } else { '下载中 ' + $progress + '%' }
+  $Card.ProgressValue = [Math]::Max(0, [int]$progress)
+  $Card.ProgressText = if ($null -eq $progress) { '' } elseif ($progress -lt 0) { '等待下载' } elseif ($progress -eq 100) { '下载完成' } else { '下载中 ' + $progress + '%' }
 }
 
 function Stop-DynamicCloudWork {
   $ui = $script:SkinManager
   if ($ui.CloudTimer) { $ui.CloudTimer.Stop() }
+  if ($ui.CloudReady) { $ui.CloudReady.Clear() }
   $job = $ui.CloudJob
   if (-not $job) { return }
   # A partial download stays on disk and continues next time.

@@ -7,13 +7,15 @@ function Assert($Value,$Message){if(-not $Value){throw $Message}}
 . (Join-Path $repo 'scripts/skin-manager.ps1')
 $manager=New-DynamicSkinManagerWindow
 $controls=@{}
-foreach($name in @('UpdateText','UpdateProgress','UpdateBanner','UpdateDialogHeading','UpdateNoticeContent','UpdateProgressContent','SkipUpdateButton','InstallUpdateButton','LaterUpdateButton','UpdateDialogHint','UpdateStageDetail','UpdatePercent')){$controls[$name]=$manager.FindName($name)}
+foreach($name in @('UpdateText','UpdateProgress','UpdateBanner','UpdateDialogHeading','UpdateNoticeContent','UpdateProgressContent','SkipUpdateButton','InstallUpdateButton','LaterUpdateButton','UpdateDialogHint','UpdateStageDetail')){$controls[$name]=$manager.FindName($name)}
 $bar=$controls.UpdateProgress
 $script:SkinManager=@{Window=$manager;Controls=$controls}
 Set-DynamicUpdateProgress '正在下载更新… 37%'
 Assert (-not $bar.IsIndeterminate -and $bar.Value -eq 37 -and $bar.Visibility -eq 'Visible') 'Download must expose real progress'
-Set-DynamicUpdateProgress '正在校验更新包…'
-Assert ($bar.IsIndeterminate -eq [Windows.SystemParameters]::ClientAreaAnimation -and $controls.UpdatePercent.Text -eq '') 'Verification must not claim a measured percentage or ignore reduced motion'
+Set-DynamicUpdateProgress '正在下载更新… 100%'
+Assert ($bar.Value -eq 99) 'An unverified download cannot claim completion'
+Set-DynamicUpdateProgress '正在校验更新包…' 99
+Assert (!$bar.IsIndeterminate -and $bar.Value -eq 99 -and $bar.Template -eq $manager.Resources['IconProgressTemplate']) 'Verification must retain the icon and wait for the verified handoff'
 $manager.Close()
 $createWindow=${function:New-DynamicUpdateProgressWindow}
 function New-DynamicUpdateProgressWindow {
@@ -41,11 +43,11 @@ try{
   $fixture=@'
 function Invoke-DynamicUpdateInstall {
  param($Root,$Stage,$TargetVersion,$ParentId,$Report)
- & $Report '正在安装更新，请稍候…'
+ & $Report '正在安装更新…' 50
  Start-Sleep -Milliseconds 300
  if(Test-Path (Join-Path $Root 'slow')){& $Report '安装仍在进行，已等待 2 分钟。可查看日志或最小化窗口，请勿重复安装。';Start-Sleep -Milliseconds 700}
  if(Test-Path (Join-Path $Root 'fail')){throw '测试安装失败，原有程序仍可打开。'}
- & $Report '正在确认安装结果…'
+ & $Report '正在确认安装结果…' 75
 }
 '@
   [IO.File]::WriteAllText((Join-Path $root 'finish-update.ps1'),$fixture,[Text.UTF8Encoding]::new($true))
@@ -65,7 +67,7 @@ function Invoke-DynamicUpdateInstall {
     if(-not $script:slowObserved -and $script:testWindow.FindName('ReturnButton').Content -eq '查看安装日志'){
       $script:slowObserved=$true
       $progress=$script:testWindow.FindName('InstallProgress')
-      Assert ($progress.IsIndeterminate -eq [Windows.SystemParameters]::ClientAreaAnimation -and $progress.Value -eq 0) 'Slow install must respect reduced motion without claiming success'
+      Assert (!$progress.IsIndeterminate -and $progress.Value -eq 50 -and $progress.Template -eq $script:testWindow.Resources['IconProgressTemplate']) 'Waiting must not advance confirmed installation progress'
       Assert ($script:testWindow.ResizeMode -eq 'CanMinimize') 'Slow install must allow minimizing'
       Save-ProgressPreview 'update-slow'
       $script:testWindow.Close()
@@ -90,7 +92,7 @@ function Invoke-DynamicUpdateInstall {
   $result=Show-DynamicUpdateInstallProgress $root $root '1.0.2' 0 $ready
   Assert (-not $result.Success -and $result.Message -match '请' -and $result.Message -notmatch '测试安装失败') ('Failure must not display success: '+($result|ConvertTo-Json -Compress))
   Assert ($script:testWindow.FindName('InstallProgress').Visibility -eq 'Collapsed') 'Failure must stop the progress animation'
-  'PASS measured download progress, indeterminate verification, detached UI success, failure, ready handshake and return action'
+  'PASS measured download progress, icon verification, detached UI success, failure, ready handshake and return action'
 }finally{
   if($observer){$observer.Stop()}
   if([IO.Path]::GetFullPath($root).StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))){Remove-Item -LiteralPath $root -Recurse -Force}

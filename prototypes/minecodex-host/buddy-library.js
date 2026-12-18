@@ -266,7 +266,7 @@ function update(zone=current()){
  const pending=active?.id===id;
  zone.classList.toggle('is-busy',pending);zone.setAttribute('aria-busy',String(pending));btn.disabled=!!active;
  const busyText=active?.step==='open'?'正在载入…':'正在检查…';
- btn.replaceChildren(pending?h('span',{class:'pu-loader','aria-hidden':'true'}):uploadIcon(),h('span',{class:'pu-btn-name'},pending?busyText:'导入精灵图'));
+ btn.replaceChildren(pending?active.progress:uploadIcon(),h('span',{class:'pu-btn-name'},pending?busyText:'导入精灵图'));
  result.replaceChildren();
  const info=previous?.to===workAsset&&S.undo.length===previous.point&&S.undo.at(-1)===previous.snapshot?previous:null;
  if(pending){
@@ -364,11 +364,13 @@ function sameLayer(job){
 async function start(layer,read){
  const id=layer.id;
  if(active||S.preview||S.sel!==id||current()?.dataset.puTarget!==id)return;
- const job=active={id,layer,before:layer.props.asset};
+ const job=active={id,layer,before:layer.props.asset,progress:createCodexPageProgress('导入精灵图')};
  errorsByTarget.delete(id);lastByTarget.delete(id);update();
  let focus=true;
  try{
-  const reply=await read();
+  const pending=read();
+  job.progress.setProgress(33);
+  const reply=await pending;
   if(!reply.ok){
    if(reply.error?.code==='cancelled')return;
    if(sameLayer(job)){
@@ -378,10 +380,11 @@ async function start(layer,read){
    return;
   }
   const {asset,props,url,report}=reply.payload;
-  job.step='open';update();
+  job.step='open';update();job.progress.setProgress(67);
   const img=new Image();img.src=url;
   await img.decode();
   if(img.naturalWidth!==1536||img.naturalHeight!==1872)throw Error('decode');
+  job.progress.setProgress(100);
   const row={asset,props,registered:true};
   ASSET_URL.set(asset.id,url);
   previews.set(asset.id+'/8/9',stillThumbnail(img,8,9));

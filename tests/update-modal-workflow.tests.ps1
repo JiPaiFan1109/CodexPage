@@ -29,7 +29,13 @@ try{
   $script:SkinManager=@{Window=$window;Controls=$controls;InstallRoot=$root;StateRoot=$root;PrepareOnly=$true;Busy=$false;Selected=$null;Status=@{};Connection=@{Available=$false}}
   Initialize-DynamicUpdateUI
   $ui=$script:SkinManager
-  $ui.UpdateOperation='Check';$ui.UpdateWorker=[pscustomobject]@{};$ui.UpdateCancellation=@{Cancel=$false;Request=$null}
+  $ui.UpdateOperation='Check';$ui.UpdateManual=$false
+  Set-DynamicUpdateProgress '正在检查更新…' 50 -Automatic
+  Assert ($controls.AutomaticCheckProgress.Value -eq 50 -and $controls.AutomaticCheckProgress.Visibility -eq 'Visible' -and $controls.CheckUpdateGraphic.Visibility -eq 'Collapsed') 'Settings tile must show progress during a scheduled check'
+  Assert ($controls.UpdateBanner.Visibility -eq 'Collapsed') 'A scheduled check should not open a modal'
+  Reset-DynamicAutomaticCheckProgress
+  Assert ($controls.CheckUpdateGraphic.Visibility -eq 'Visible' -and $controls.AutomaticCheckProgress.Visibility -eq 'Collapsed') 'Check tile did not return to idle'
+  $ui.UpdateManual=$true;$ui.UpdateWorker=[pscustomobject]@{};$ui.UpdateCancellation=@{Cancel=$false;Request=$null}
   $click=[Windows.Controls.Button]::ClickEvent
   $controls.InstallUpdateButton.RaiseEvent([Windows.RoutedEventArgs]::new($click))
   Assert ($ui.UpdateCancellation.Cancel -and -not $controls.InstallUpdateButton.IsEnabled -and $controls.UpdateDialogHeading.Text -eq '正在取消检查') 'Manual checking must expose a working cancel action'
@@ -53,8 +59,8 @@ try{
   $ui.AvailableUpdate=$manifest
   Set-DynamicUpdateProgress '正在下载更新… 37%'
   Assert ($controls.UpdateNoticeContent.Visibility -eq 'Collapsed' -and $controls.UpdateProgress.Value -eq 37 -and $controls.SkipUpdateButton.Visibility -eq 'Collapsed') 'Progress must replace the announcement'
-  Set-DynamicUpdateProgress '正在校验更新包…'
-  Assert ($controls.UpdatePercent.Text -eq '' -and $controls.UpdateProgress.Value -eq 0) 'Verification must not retain the download percentage'
+  Set-DynamicUpdateProgress '正在校验更新包…' 99
+  Assert (!$controls.UpdateProgress.IsIndeterminate -and $controls.UpdateProgress.Value -eq 99) 'Verification must wait for completion without reverting to the old loading bar'
   $script:handedOff=$null
   Complete-Fixture Download $false $manifest 'cancelled-stage' '' $true
   Assert (-not $script:handedOff -and $controls.UpdateDialogHeading.Text -eq '已取消下载') 'Cancellation must never install a ready payload'

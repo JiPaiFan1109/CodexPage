@@ -14,7 +14,7 @@
   let saving = Promise.resolve(true);
   const thumbnailKey = 'work-thumbnail';
 
-  function request(type, payload = {}) {
+  function request(type, payload = {}, onProgress) {
     const key = `editor-${++id}`;
     return new Promise(resolve => {
       const indefinite = ['asset.import', 'work.save', 'work.saveAsCopy', 'theme.install'].includes(type);
@@ -22,32 +22,42 @@
       const waitMs = type === 'editor.ready' ? 60000 : 10000;
       const timeout = setTimeout(() => {
         if (indefinite) {
-          if (type === 'theme.install' || payload.purpose === 'companion') return;
-          $('#saved').textContent = type === 'asset.import' ? '正在等待素材导入…' : '保存仍在进行…';
+          if (type === 'work.save' || type === 'work.saveAsCopy') setEditorStatus('保存仍在进行…', 50);
           return;
         }
         pending.delete(key);
         resolve({ ok: false, error: { code: 'timeout', message: '编辑器通信超时，请重试。' } });
       }, waitMs);
-      pending.set(key, response => { clearTimeout(timeout); resolve(response); });
-      api.postMessage({ v: 1, id: key, type, payload });
+      pending.set(key, { onProgress, finish(response) { clearTimeout(timeout); resolve(response); } });
+      try {
+        api.postMessage({ v: 1, id: key, type, payload });
+      } catch {
+        pending.delete(key);
+        clearTimeout(timeout);
+        resolve({ ok: false, error: { code: 'unavailable', message: '编辑器通信失败，请重试。' } });
+      }
     });
   }
 
   api.addEventListener('message', ({ data }) => {
     if (data?.v !== 1) return;
+    if (data.type === 'host.progress') {
+      const { id, percent } = data.payload ?? {};
+      if (Number.isInteger(percent) && percent >= 0 && percent < 100) pending.get(id)?.onProgress?.(percent);
+      return;
+    }
     if (pending.has(data.re)) {
-      const resolve = pending.get(data.re);
+      const request = pending.get(data.re);
       pending.delete(data.re);
-      resolve(data);
+      request.finish(data);
     }
     if (data.type === 'host.theme') applyAppearance(data.payload);
     if (data.type === 'host.reducedMotion') applyMotion(data.payload.reducedMotion);
     if (data.type === 'host.requestClose') void saveForWindowClose(data.payload.token);
     if (data.type === 'host.failed') {
-      for (const resolve of pending.values()) resolve({ ok: false, error: { message: '编辑器服务已退出。' } });
+      for (const request of pending.values()) request.finish({ ok: false, error: { message: '编辑器服务已退出。' } });
       pending.clear();
-      $('#saved').textContent = '编辑器服务已退出，请关闭窗口后重新打开。';
+      setEditorStatus('编辑器服务已退出，请关闭窗口后重新打开。');
     }
   });
 
@@ -115,7 +125,9 @@
       await Promise.race([Promise.all(decoded), new Promise(resolve => { deadline = setTimeout(resolve, 750); })]);
       clearTimeout(deadline);
       for (const node of preview._dyn) applyDyn(node, node._l, 0, preview);
-      return (await request('work.thumbnail', { workId: savedId, revision: savedRevision, top })).ok;
+      const pendingCapture = request('work.thumbnail', { workId: savedId, revision: savedRevision, top });
+      if (persisted === change && revision === savedRevision) setEditorStatus('已保存，正在生成封面…', 50);
+      return (await pendingCapture).ok;
     } finally {
       document.documentElement.removeAttribute('data-work-capture');
       STAGES.delete(preview);
@@ -136,14 +148,13 @@
   let savedTexts = [];
   function reportSave(payload) {
     savedTexts = payload.textChanges ?? [];
-    const status = $('#saved');
     if (!savedTexts.length) {
-      status.textContent = '已自动保存';
+      setEditorStatus('已自动保存', 100);
       return;
     }
     // Keep the original in the editor so the user can still copy or revise it.
     const layer = W().layers.find(l => l.id === savedTexts[0].id);
-    status.textContent = `保存时调整了 ${savedTexts.length} 处文字`;
+    setEditorStatus(`保存时调整了 ${savedTexts.length} 处文字`, 100);
     const preview = savedTexts[0].text;
     toast(`网址或不支持的内容无法保存。「${layer?.name ?? '文字'}」实际保存为“${preview.slice(0, 50)}${preview.length > 50 ? '…' : ''}”。`, 6500);
   }
@@ -154,9 +165,11 @@
       if (persisted === change) return true;
       const generation = change;
       const work = structuredClone(W());
-      const reply = await request('work.save', { workId, revision, work });
+      const savingWork = request('work.save', { workId, revision, work });
+      setEditorStatus('正在保存…', 50);
+      const reply = await savingWork;
       if (!reply.ok) {
-        $('#saved').textContent = `未保存：${reply.error.message}`;
+        setEditorStatus(`未保存：${reply.error.message}`);
         return false;
       }
       revision = reply.payload.revision;
@@ -176,9 +189,7 @@
     const status = $('#saved');
     const previousStatus = status.textContent;
     const hint = '已保存，正在生成封面…';
-    const slow = setTimeout(() => {
-      if (persisted === change && revision === savedRevision) status.textContent = hint;
-    }, 600);
+    setEditorStatus(hint, 0);
     try {
       const work = structuredClone(W());
       for (const { id, text } of savedTexts) {
@@ -188,8 +199,7 @@
       if (await updateThumbnail(work, workId, savedRevision)) thumbnailRevision = savedRevision;
     } catch { /* The work is safe. A missing or stale image is retried on the next visit. */ }
     finally {
-      clearTimeout(slow);
-      if (status.textContent === hint) status.textContent = previousStatus;
+      if (status.textContent === hint) setEditorStatus(previousStatus, thumbnailRevision === savedRevision ? 100 : undefined);
     }
   }
 
@@ -204,9 +214,11 @@
         if (choice === 'keep') return;
         if (choice === 'copy') {
           const generation = change;
-          const copy = await request('work.saveAsCopy', { work: W() });
+          const savingCopy = request('work.saveAsCopy', { work: W() });
+          setEditorStatus('正在保存副本…', 50);
+          const copy = await savingCopy;
           if (!copy.ok) {
-            $('#saved').textContent = copy.error.message;
+            setEditorStatus(copy.error.message);
             return;
           }
           workId = copy.payload.workId;
@@ -214,7 +226,7 @@
           persisted = generation;
           if (generation !== change) {
             void request('editor.dirty', { dirty: true });
-            $('#saved').textContent = '已保存副本，当前仍有更新的更改。';
+            setEditorStatus('已保存副本，当前仍有更新的更改。', 100);
             return;
           }
           reportSave(copy.payload);
@@ -223,7 +235,7 @@
         } else discard = true;
       }
       const reply = await request('editor.close', { reason: 'return', discard, apply: apply === true && !discard });
-      if (!reply.ok) $('#saved').textContent = reply.error.message;
+      if (!reply.ok) setEditorStatus(reply.error.message);
     } finally {
       closing = false;
     }
@@ -288,7 +300,17 @@
     }, { once: true });
     document.body.append(dialog);
     dialog.showModal();
-    let kind;
+    let kind, listVersion = 0;
+    async function libraryRequest(type, payload, label) {
+      const progress = createCodexPageProgress(label);
+      status.hidden = false;
+      status.replaceChildren(progress, h('span', {}, label));
+      const pending = request(type, payload);
+      progress.setProgress(50);
+      const response = await pending;
+      if (response.ok) progress.setProgress(100);
+      return response;
+    }
     filter.addEventListener('click', event => {
       const button = event.target.closest('button');
       if (!button) return;
@@ -299,16 +321,16 @@
     async function show(page) {
       previous.disabled = next.disabled = true;
       list.textContent = '';
-      status.hidden = false;
-      status.textContent = '正在读取壁纸库…';
-      const result = await request('library.list', kind ? { page, kind } : { page });
-      if (!dialog.open) return;
+      const version = ++listVersion;
+      const result = await libraryRequest('library.list', kind ? { page, kind } : { page }, '正在读取壁纸库…');
+      if (!dialog.open || version !== listVersion) return;
       if (!result.ok || !result.payload.items.length) {
         status.textContent = result.ok ? '壁纸库里还没有这类素材。' : result.error.message;
         foot.hidden = true;
         return;
       }
       status.hidden = true;
+      status.replaceChildren();
       for (const item of result.payload.items) {
         const label = item.kind === 'video' ? '视频' : '图片';
         const button = h('button', { type: 'button', class: 'libcard', title: item.name },
@@ -317,10 +339,10 @@
           h('span', { class: 'libmeta' }, label + (item.size ? ` · ${fileSize(item.size)}` : '')));
         button.onclick = async () => {
           for (const card of list.children) card.disabled = true;
-          status.hidden = false;
-          status.textContent = `正在复制“${item.name}”…`;
+          for (const option of filter.children) option.disabled = true;
+          previous.disabled = next.disabled = true;
           const waiting = !!S.assetCb;
-          const picked = await request('library.use', { libraryId: item.id });
+          const picked = await libraryRequest('library.use', { libraryId: item.id }, `正在复制“${item.name}”…`);
           if (picked.ok) {
             const added = addAsset(picked.payload.asset);
             if (dialog.open) dialog.close();
@@ -328,6 +350,9 @@
           } else {
             status.textContent = picked.error.message;
             for (const card of list.children) card.disabled = false;
+            for (const option of filter.children) option.disabled = false;
+            previous.disabled = page === 0;
+            next.disabled = !result.payload.hasMore;
           }
         };
         list.append(button);
@@ -343,18 +368,19 @@
   }
 
   addEventListener('DOMContentLoaded', async () => {
-    $('#saved').textContent = '正在加载作品和主题…';
     window.minecodexHostLoading = true;
-    const reply = await request('editor.ready');
+    const opening = request('editor.ready');
+    setEditorStatus('正在加载作品和主题…', 50);
+    const reply = await opening;
     if (!reply.ok) {
       save = () => {};
-      $('#saved').textContent = reply.error.message;
+      setEditorStatus(reply.error.message);
       window.minecodexHostLoadError = true;
       window.minecodexHostReadyTimeout = reply.error.code === 'timeout';
       return;
     }
     window.minecodexHostLoading = false;
-    $('#saved').textContent = '已自动保存';
+    setEditorStatus('已自动保存', 100);
     ({ workId, revision } = reply.payload);
     thumbnailRevision = reply.payload.needsThumbnail ? null : revision;
     S.work = reply.payload.work;
@@ -362,8 +388,8 @@
     buddyLibrary.setOwned(reply.payload.companions ?? []);
     window.mcImportCompanion = () => request('asset.import', { kinds: ['image'], purpose: 'companion' });
     setLocalThemes(reply.payload.themes,reply.payload.limits?.assets,reply.payload.openingTimings);
-    setDownloadThemes(reply.payload.downloads, async key => {
-      const reply = await request('theme.install', { key });
+    setDownloadThemes(reply.payload.downloads, async (key, onProgress) => {
+      const reply = await request('theme.install', { key }, onProgress);
       if (!reply.ok) throw new Error(reply.error.message);
       for (const [id,url] of Object.entries(reply.payload.assetUrls ?? {})) ASSET_URL.set(id,url);
       return reply.payload.theme;
@@ -382,7 +408,7 @@
       const wasClean = persisted === change;
       change++;
       if (wasClean) void request('editor.dirty', { dirty: true });
-      $('#saved').textContent = '正在保存…';
+      setEditorStatus('正在保存…', 0);
       clearTimeout(timer);
       timer = setTimeout(flush, 1000);
     };
@@ -395,7 +421,15 @@
     done.title = '保存这个作品并应用到 Codex，然后回到作品库';
     done.onclick = () => close(true);
     $('#fileIn').click = async () => {
-      const result = await request('asset.import', { kinds: ['image', 'video'] });
+      if ($('.topl .pending-asset')) return;
+      const meter = createCodexPageProgress('导入素材');
+      const notice = h('span', { class: 'pending-asset', role: 'status' }, meter, h('span', {}, '正在导入素材…'));
+      $('#saved').before(notice);
+      const reading = request('asset.import', { kinds: ['image', 'video'] });
+      meter.setProgress(50);
+      const result = await reading;
+      if (result.ok) meter.setProgress(100);
+      notice.remove();
       if (!result.ok) {
         S.assetCb = null;
         if (result.error.code !== 'cancelled') toast(result.error.message);

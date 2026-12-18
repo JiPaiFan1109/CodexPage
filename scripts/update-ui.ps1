@@ -29,20 +29,27 @@ function Close-DynamicUpdateDialog {
 }
 
 function Set-DynamicUpdateProgress {
-  param([string]$Message)
+  param([string]$Message,[int]$Stage=0,[switch]$Automatic)
   $ui=$script:SkinManager
-  $ui.Controls.UpdateText.Text=$Message
+  if($Automatic){
+    # Only the settings tile reflects a scheduled check. Never open a modal just for a poll.
+    $ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion
+    $ui.Controls.AutomaticCheckProgress.Value=$Stage
+    $ui.Controls.AutomaticCheckProgress.Visibility='Visible'
+    $ui.Controls.CheckUpdateGraphic.Visibility='Collapsed'
+    return
+  }
   $heading=($Message -replace '[…\.\s]*\d{1,3}%','').TrimEnd([char[]]'… ')
+  $ui.Controls.UpdateText.Text=$heading
   $hint=if($ui.UpdateOperation -eq 'Check'){'正在检查是否有新版本，尚未下载或安装。'}else{'下载后将检查安装文件并自动安装，壁纸库与设置会保留。'}
   Set-DynamicUpdateDialog Progress $heading $hint
-  $ui.Controls.UpdateStageDetail.Text=if($Message -match '\d{1,3}%'){'下载完成后会检查文件并自动安装'}else{'请稍候'}
   $bar=$ui.Controls.UpdateProgress
   $bar.Visibility='Visible'
   $match=[regex]::Match($Message,'(\d{1,3})%')
-  $bar.IsIndeterminate=-not $match.Success
-  if(-not [Windows.SystemParameters]::ClientAreaAnimation){$bar.IsIndeterminate=$false}
-  $ui.Controls.UpdatePercent.Text=if($match.Success){$match.Value}else{''}
-  if($match.Success){$bar.Value=[Math]::Min(100,[int]$match.Groups[1].Value)}else{$bar.Value=0}
+  if($match.Success){$Stage=[int]$match.Groups[1].Value}
+  # A transferred payload still requires verification and a successful handoff.
+  $bar.Value=[Math]::Max(0,[Math]::Min(99,$Stage))
+  $ui.Controls.UpdateStageDetail.Text=if($match.Success){'下载完成后会检查文件并自动安装'}elseif($ui.UpdateOperation -eq 'Check'){'正在核对版本信息'}else{''}
 }
 
 function Show-DynamicUpdateNotice {
@@ -76,33 +83,69 @@ function Start-DynamicUpdateWork {
     $ui.Controls.InstallUpdateButton.Content='取消下载'
   }
   $ui.UpdateOperation=$Operation;$ui.UpdateManual=[bool]$Manual
-  $ui.Controls.UpdateText.Text='正在检查更新…'
-  if($Operation -eq 'Check' -and $Manual){Set-DynamicUpdateProgress '正在检查更新…';$ui.Controls.InstallUpdateButton.Content='取消检查'}
+  if($Operation -eq 'Check'){
+    Set-DynamicUpdateProgress '正在检查更新…' -Automatic:(!$Manual)
+    if($Manual){$ui.Controls.InstallUpdateButton.Content='取消检查'}
+  }
   if($Operation -eq 'Download'){Set-DynamicUpdateProgress '正在准备下载…'}
-  $queue=New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
-  $worker=[PowerShell]::Create();$runspace=[RunspaceFactory]::CreateRunspace();$runspace.Open();$worker.Runspace=$runspace
   $body={
     param($ModuleRoot,$InstallRoot,$StateRoot,$Operation,$Manual,$Manifest,$Queue,$Cancellation)
     $ErrorActionPreference='Stop'
     . (Join-Path $ModuleRoot 'app-update.ps1')
     $script:DynamicUpdateCancellation=$Cancellation
     if($Operation -eq 'Check'){
-      $update=Get-DynamicAppUpdate $InstallRoot $StateRoot -Manual:$Manual
+      $update=Get-DynamicAppUpdate $InstallRoot $StateRoot -Manual:$Manual -OnProgress {
+        param($stage)
+        $Queue.Enqueue('@stage:'+$stage+':正在检查更新…')
+      }
       return [pscustomobject]@{Manifest=$update;Stage=$null}
     }
-    $stage=Save-DynamicAppUpdate $InstallRoot $Manifest {param($message)$Queue.Enqueue([string]$message)} $Cancellation
+    $stage=Save-DynamicAppUpdate $InstallRoot $Manifest {
+      param($message,$percent)
+      if($null -ne $percent){$Queue.Enqueue('@stage:'+$percent+':'+$message)}
+      else{$Queue.Enqueue([string]$message)}
+    } $Cancellation
     return [pscustomobject]@{Manifest=$Manifest;Stage=$stage}
   }
-  $null=$worker.AddScript($body.ToString()).AddArgument($ui.ModuleRoot).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($Operation).AddArgument([bool]$Manual).AddArgument($ui.AvailableUpdate).AddArgument($queue).AddArgument($ui.UpdateCancellation)
-  $ui.UpdateWorker=$worker;$ui.UpdateRunspace=$runspace;$ui.UpdateQueue=$queue;$ui.UpdateAsync=$worker.BeginInvoke()
+  $worker=$runspace=$null
+  try{
+    $queue=New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $worker=[PowerShell]::Create();$runspace=[RunspaceFactory]::CreateRunspace();$runspace.Open();$worker.Runspace=$runspace
+    $null=$worker.AddScript($body.ToString()).AddArgument($ui.ModuleRoot).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($Operation).AddArgument([bool]$Manual).AddArgument($ui.AvailableUpdate).AddArgument($queue).AddArgument($ui.UpdateCancellation)
+    $ui.UpdateAsync=$worker.BeginInvoke()
+  }catch{
+    if($worker){$worker.Dispose()}
+    if($runspace){$runspace.Dispose()}
+    $ui.UpdateCancellation=$null
+    Reset-DynamicAutomaticCheckProgress
+    $ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion+' · 暂时无法更新，请稍后重试。'
+    $ui.Controls.InstallUpdateButton.Content='下载并更新'
+    if($Manual -or $Operation -eq 'Download'){Close-DynamicUpdateDialog;Show-DynamicManagerFailure $_.Exception $Operation}
+    return
+  }
+  $ui.UpdateWorker=$worker;$ui.UpdateRunspace=$runspace;$ui.UpdateQueue=$queue
   Update-DynamicManagerButtons;$ui.UpdateTimer.Start()
+}
+
+function Reset-DynamicAutomaticCheckProgress {
+  $c=$script:SkinManager.Controls
+  if($c.AutomaticCheckProgress){
+    $c.AutomaticCheckProgress.Visibility='Collapsed'
+    $c.CheckUpdateGraphic.Visibility='Visible'
+  }
 }
 
 function Complete-DynamicUpdateWork {
   $ui=$script:SkinManager;$message=$null
   if($ui.UpdateHandoff){Complete-DynamicUpdateHandoff;return}
   if(!$ui.UpdateWorker){return}
-  while($ui.UpdateQueue.TryDequeue([ref]$message)){Set-DynamicUpdateProgress $message}
+  while($ui.UpdateQueue.TryDequeue([ref]$message)){
+    if($ui.UpdateCancellation.Cancel){continue}
+    if($message -match '^@stage:(\d+):(.+)$'){
+      Set-DynamicUpdateProgress $Matches[2] ([int]$Matches[1]) -Automatic:($ui.UpdateOperation -eq 'Check' -and !$ui.UpdateManual)
+    }
+    else{Set-DynamicUpdateProgress $message}
+  }
   if(-not $ui.UpdateAsync.IsCompleted){return}
   $ui.UpdateTimer.Stop();$stage=$null
   try{
@@ -112,6 +155,10 @@ function Complete-DynamicUpdateWork {
     if(-not $result){throw '更新检查未返回结果。'}
     if($ui.UpdateOperation -eq 'Download'){if(-not $ui.UpdateCancellation -or -not $ui.UpdateCancellation.Cancel){$stage=$result.Stage}}
     else{
+      if(!$ui.UpdateCancellation.Cancel){
+        if($ui.UpdateManual){$ui.Controls.UpdateProgress.Value=100}
+        elseif($ui.Controls.AutomaticCheckProgress){$ui.Controls.AutomaticCheckProgress.Value=100}
+      }
       if($result.Manifest){if($ui.AvailableUpdate -and $ui.AvailableUpdate.version -ne $result.Manifest.version){$ui.ReadyUpdateStage=$null;$ui.Controls.InstallUpdateButton.Content='下载更新'};$ui.AvailableUpdate=$result.Manifest}
       elseif($ui.UpdateManual){$ui.AvailableUpdate=$null;$ui.ReadyUpdateStage=$null}
       if($ui.AvailableUpdate){
@@ -123,10 +170,12 @@ function Complete-DynamicUpdateWork {
     if(($ui.UpdateManual -or $ui.UpdateOperation -eq 'Download') -and -not $ui.UpdateCancellation.Cancel){Close-DynamicUpdateDialog;Show-DynamicManagerFailure $_.Exception $ui.UpdateOperation}
     else{$ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion+' · 暂时无法检查更新，可稍后手动重试。'}
   }finally{
+    Reset-DynamicAutomaticCheckProgress
     $ui.UpdateWorker.Dispose();$ui.UpdateRunspace.Dispose();$ui.UpdateWorker=$null;$ui.UpdateRunspace=$null;$ui.UpdateAsync=$null
     if($ui.UpdateCancellation.Cancel){
       $stage=$null
       $title=if($ui.UpdateOperation -eq 'Download'){'已取消下载'}else{'已取消检查'}
+      $ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion
       Set-DynamicUpdateDialog Message $title '此次更新未安装，可随时重新检查更新。'
     }
     $ui.UpdateCancellation=$null;$ui.Controls.InstallUpdateButton.Content='下载并更新'
@@ -229,6 +278,7 @@ function Complete-DynamicUpdateHandoff {
     # which runs the normal unsaved-changes guard synchronously.
     $ui.UpdateTimer.Stop()
     Assert-DynamicUpdateHelperRunning $pending
+    $ui.Controls.UpdateProgress.Value=100
     $ui.UpdateClosing=$true
     $ui.Window.Close()
     if(!$ui.UpdateClosing){throw '管理器尚有未保存的调整，请保存后重试。'}
@@ -257,7 +307,7 @@ function Start-DynamicUpdateHandoff {
   $ui.Busy=$true
   try{
     Update-DynamicManagerButtons
-    Set-DynamicUpdateProgress '正在打开更新窗口…'
+    Set-DynamicUpdateProgress '正在打开更新窗口…' 99
     $ui.Controls.UpdateStageDetail.Text='安装文件已校验'
     $ui.Controls.UpdateDialogHint.Text='窗口打开后将自动安装。现在可以取消等待，壁纸库和设置会保留。'
     $ui.Controls.InstallUpdateButton.Content='取消等待'
@@ -267,6 +317,7 @@ function Start-DynamicUpdateHandoff {
     $ui.UpdateHandoff.ReadyPath=$ready
     if(Test-Path -LiteralPath $ready){Remove-Item -LiteralPath $ready -Force -ErrorAction Stop}
     $arguments=@('-NoProfile','-STA','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',('"'+$helper+'"'),'-InstallRoot',('"'+$ui.InstallRoot+'"'),'-Version',$ui.AvailableUpdate.version,'-ManagerProcessId',$PID,'-ReadyPath',('"'+$ready+'"'))
+    if($ui.Window.Resources['ManagerThemeController'].IsNight){$arguments+='-Night'}
     $ui.UpdateHandoff.Process=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList $arguments -WorkingDirectory $Stage -NoNewWindow -PassThru -ErrorAction Stop
     if(!$ui.UpdateHandoff.Process){throw '安装窗口未能启动。'}
     # On Windows PowerShell 5.1 the exit code can be lost if the first
@@ -282,8 +333,8 @@ function Start-DynamicUpdateHandoff {
 
 function Initialize-DynamicUpdateUI {
   $ui=$script:SkinManager
-  foreach($name in @('CheckUpdateButton','UpdateText','UpdateProgress','UpdateBanner','UpdateNotes','InstallUpdateButton','LaterUpdateButton','SkipUpdateButton')){$ui.Controls[$name]=$ui.Window.FindName($name)}
-  foreach($name in @('UpdateDialogHeading','UpdateDialogWordmark','UpdateNoticeContent','UpdateProgressContent','UpdateVersionText','UpdateStageDetail','UpdatePercent','UpdateDialogHint')){$ui.Controls[$name]=$ui.Window.FindName($name)}
+  foreach($name in @('CheckUpdateButton','CheckUpdateGraphic','AutomaticCheckProgress','UpdateText','UpdateProgress','UpdateBanner','UpdateNotes','InstallUpdateButton','LaterUpdateButton','SkipUpdateButton')){$ui.Controls[$name]=$ui.Window.FindName($name)}
+  foreach($name in @('UpdateDialogHeading','UpdateDialogWordmark','UpdateNoticeContent','UpdateProgressContent','UpdateVersionText','UpdateStageDetail','UpdateDialogHint')){$ui.Controls[$name]=$ui.Window.FindName($name)}
   $ui.Controls.UpdateDialogWordmark.Source=$ui.Window.FindName('BrandWordmark').Source
   $ui.Window.Add_PreviewKeyDown({param($sender,$e)
     $ui=$script:SkinManager

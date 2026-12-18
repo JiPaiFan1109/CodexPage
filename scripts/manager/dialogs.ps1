@@ -33,7 +33,7 @@ function Show-DynamicManagerFailure {
   switch($Operation){
     'Open' {$action={Start-DynamicCodexConnectionWork}
     $accept='重新连接'}
-    'ConnectionProbe' {$action={Start-DynamicManagerWork ConnectionProbe}
+    'ConnectionProbe' {$action={Start-DynamicManagerWork ConnectionProbe Manual}
     $accept='重新检查'}
     'Locate' {$action={Select-DynamicCodexFile}
     $accept='重新选择'}

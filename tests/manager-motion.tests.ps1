@@ -14,11 +14,12 @@ try{
     $script:motionEnabled=$enabled
     Set-DynamicConnectionChecking $true
     Show-DynamicFocusTransition $controls.GalleryViewport
-    Assert ($controls.ConnectionSpinner.HasAnimatedProperties -eq $enabled) 'Connection spinner ignores motion preference'
+    Set-DynamicManagerProgress 40
+    Assert ($controls.ConnectionProgress.Value -eq 40 -and !$controls.ConnectionProgress.IsIndeterminate) 'Connection progress must use completed steps'
     Assert ($controls.GalleryViewport.HasAnimatedProperties -eq $enabled) 'Navigation ignores motion preference'
     Assert ($controls.ConnectionLoading.Visibility -eq 'Visible' -and $controls.ConnectionLabel.Text -match '检测') 'Reduced motion must retain loading feedback'
   }
   Set-DynamicConnectionChecking $false
-  Assert (!$controls.ConnectionSpinner.HasAnimatedProperties -and !$controls.GalleryViewport.HasAnimatedProperties) 'Finished work retains an animation clock'
+  Assert ($controls.ConnectionLoading.Visibility -eq 'Collapsed' -and !$controls.GalleryViewport.HasAnimatedProperties) 'Finished work retained its loading state'
   'PASS animated and reduced-motion loading states preserve feedback and release animation clocks'
 }finally{$window.Close();$script:SkinManager=$null}

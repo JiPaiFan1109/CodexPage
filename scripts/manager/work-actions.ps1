@@ -54,9 +54,7 @@ function Invoke-DynamicWorkAction {
   $card=$c.WallpaperList.SelectedItem
   $ui.Busy=$true
   $ui.PendingOperation='Studio'+$Action
-  $c.WorkProgress.Visibility='Visible'
-  $c.StatusText.Visibility='Visible'
-  $c.StatusText.Text=switch($Action){
+  $caption=switch($Action){
     'Adopt'{'正在导入作品…'}
     'Share'{'正在读取分享信息…'}
     'Download'{'正在下载主题…'}
@@ -66,34 +64,35 @@ function Invoke-DynamicWorkAction {
     'Refresh'{'正在读取作品…'}
     default{'正在新建作品…'}
   }
+  Show-DynamicManagerProgress $caption
   $hostView.State.lastError=$null
   $focusId=$Item.Id
   $workId=$Item.Work.Id
   $failure=$message=$null
-  $reopen=$runtime=$false
+  $reopen=$runtime=$cancelled=$false
   $refresh=$false
   try{
     Update-DynamicManagerButtons
+    # At this point the selection and the requested action have passed validation.
+    # Tasks with byte counts report those directly, starting at zero.
+    if($Action -notin 'Download','Adopt'){Set-DynamicManagerProgress 10}
     $progress={
       param($report)
       if([double]$report.total -le 0){return}
       $pct=[Math]::Min(100,[Math]::Floor(100.0*[double]$report.done/[double]$report.total))
-      $c.StatusText.Text=if($pct -ge 100){'正在校验…'}else{'传输中 '+$pct+'%'}
-      if($Action -eq 'Download'){
-        $card.ProgressText=$c.DownloadLabel.Text=$c.StatusText.Text
-      }
+      $c.WorkProgress.Value=[Math]::Max([int]$c.WorkProgress.Value,[Math]::Min(99,[int]$pct))
+      $c.StatusText.Text=if($pct -ge 100){'正在校验…'}elseif($report.stage -eq 'upload'){'正在上传素材…'}else{'正在下载素材…'}
     }.GetNewClosure()
     switch($Action){
       'Download'{
         $card.DownloadVisibility='Collapsed'
-        $card.ProgressVisibility='Visible'
-        $card.ProgressText=$c.DownloadLabel.Text='准备下载'
         $result=& $hostView.DownloadTheme $Item.PresetKey $progress
         $focusId='work:'+$result.Id
         $message='主题已下载，可直接应用或在「我的创作」中编辑。'
         $refresh=$true
       }
       'Adopt'{
+        if((Test-Path function:Test-MineCodexCloudCode) -and !(Test-MineCodexCloudCode $InputText)){Set-DynamicManagerProgress 20}
         $work=& $hostView.AdoptWork $InputText $progress
         $focusId='work:'+$work.Id
         Reset-DynamicStudioLocation Creations
@@ -102,10 +101,12 @@ function Invoke-DynamicWorkAction {
         if($work.todoAdjusted){$message+=' 已调整待办层以避开输入框，最多保留一张清单，移除关键帧并限制缩放和透明度。'}
       }
       'Share'{
-        $choice=Show-MineCodexShareDialog -Owner $ui.Window -Name $Item.Name -Info (& $hostView.ShareInfo $Item.Work)
+        $info=& $hostView.ShareInfo $Item.Work
+        Close-DynamicManagerProgress $false
+        $choice=Show-MineCodexShareDialog -Owner $ui.Window -Name $Item.Name -Info $info
         # Leave the switch so cancellation also drains queued notices and handoff.
-        if(!$choice){break}
-        $c.StatusText.Text='正在生成分享码…'
+        if(!$choice){$cancelled=$true;break}
+        Show-DynamicManagerProgress '正在生成分享码…'
         $refresh=$true
         $result=& $hostView.ShareWork $Item.Work $choice $progress
         Set-MineCodexClipboardText ([string]$result.code)
@@ -135,9 +136,10 @@ function Invoke-DynamicWorkAction {
         }
         $refresh=$true
         $reopen=$true
-        $c.StatusText.Text='正在打开编辑器…'
+        Set-DynamicManagerProgress 20 '正在打开编辑器…'
         $null=& $hostView.OpenEditor $workId
         $reopen=$false
+        Show-DynamicManagerProgress '正在读取作品…'
       }
     }
   }catch{
@@ -152,14 +154,19 @@ function Invoke-DynamicWorkAction {
     $hostView.State.lastError=$failure
   }finally{
     if($Action -eq 'Download'){
-      $card.ProgressVisibility='Collapsed'
-      $card.ProgressText=''
-      if(!$refresh){$card.DownloadVisibility='Visible';$c.DownloadLabel.Text='下载主题'}
+      if(!$refresh){$card.DownloadVisibility='Visible'}
     }
-    $c.StatusText.Visibility='Collapsed'
-    $c.WorkProgress.Visibility='Collapsed'
-    try{if($refresh){Import-DynamicWorkCatalog $focusId}}
-    finally{$ui.Busy=$false;$ui.PendingOperation=$null;Update-DynamicManagerButtons}
+    try{
+      if($refresh){
+        Set-DynamicManagerProgress 80 '正在读取作品…'
+        Import-DynamicWorkCatalog $focusId
+      }
+    }finally{
+      $success=(!$failure -and !$cancelled -and !$ui.WorkError)
+      if($success){$c.StatusText.Text='已完成'}
+      Close-DynamicManagerProgress $success
+      $ui.Busy=$false;$ui.PendingOperation=$null;Update-DynamicManagerButtons
+    }
   }
   if($failure){
     if($runtime){

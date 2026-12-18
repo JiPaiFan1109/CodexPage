@@ -24,9 +24,25 @@ try{
   Update-DynamicManagerList
   Assert ($controls.WallpaperList.Items.Count -eq 8 -and $controls.PageLabel.Text -eq '1 / 4') 'First page incorrect'
   Assert (!$controls.PreviousPageButton.IsEnabled -and $controls.NextPageButton.IsEnabled) 'First page navigation incorrect'
+  $theme=$window.Resources['ManagerThemeController']
+  $theme.Apply($true,$false)
+  $selected=$controls.WallpaperList.SelectedItem.Id
   $script:SkinManager.Busy=$true;Update-DynamicManagerList
   Assert (-not $controls.NextPageButton.IsEnabled) 'Loading must disable pagination'
+  $list=$controls.WallpaperList
+  Assert (!$list.IsEnabled -and $list.SelectedItem.Id -eq $selected) 'Busy gallery must block input and preserve selection'
+  # The stock ListBox template paints its own white border even when ListBox.Background is transparent.
+  $surface.UpdateLayout()
+  $point=$list.TranslatePoint([Windows.Point]::new(2,195),$surface)
+  $frame=[Windows.Media.Imaging.RenderTargetBitmap]::new(1440,840,96,96,[Windows.Media.PixelFormats]::Pbgra32)
+  $frame.Render($surface)
+  $pixel=New-Object byte[] 4
+  $frame.CopyPixels([Windows.Int32Rect]::new([int]$point.X,[int]$point.Y,1,1),$pixel,4,0)
+  $color=[Windows.Media.Color]::FromArgb($pixel[3],$pixel[2],$pixel[1],$pixel[0])
+  Assert ($color -eq $controls.DesignSurface.Background.GradientStops[0].Color) "Disabled night gallery covered the theme surface with $color"
   $script:SkinManager.Busy=$false;Update-DynamicManagerButtons
+  Assert ($list.IsEnabled -and $list.SelectedItem.Id -eq $selected) 'Completion must unlock the same selection'
+  $theme.Apply($false,$false)
   Assert ($controls.NextPageButton.IsEnabled) 'Completed background work did not restore pagination'
   $click=[Windows.Controls.Button]::ClickEvent
   $controls.NextPageButton.RaiseEvent([Windows.RoutedEventArgs]::new($click))

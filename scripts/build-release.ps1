@@ -43,7 +43,7 @@ try {
     'docs/minecodex/quick-start.md','docs/minecodex/quick-start.en.md',
     'scripts/install.ps1','scripts/manage-background.ps1','scripts/media.ps1','scripts/media-tools.ps1','scripts/ffmpeg-runtime.json','scripts/prepare-media-tools.ps1','scripts/node-runtime.json',
     'scripts/wallpaper-library.ps1','scripts/cloud-catalog.ps1','scripts/manager-cloud.ps1','scripts/cloud-service.json','scripts/wallpaper-preview.ps1','scripts/skin-manager.ps1','scripts/skin-manager.xaml',
-    'scripts/manager-theme.ps1','scripts/manager-theme.cs','scripts/manager-theme-palette.json','scripts/manager-thumbnails.cs',
+    'scripts/manager-theme.ps1','scripts/manager-theme.cs','scripts/manager-theme-palette.json','scripts/manager-thumbnails.cs','scripts/icon-progress.cs',
     'scripts/manager/application.ps1','scripts/manager/studio.ps1','scripts/manager/work-actions.ps1','scripts/manager/studio-controls.ps1',
     'scripts/manager/connection.ps1','scripts/manager/dialogs.ps1','scripts/manager/gallery.ps1','scripts/manager/quality.ps1',
     'scripts/manager/preview.ps1','scripts/manager/window.ps1','scripts/manager/work.ps1',
@@ -68,6 +68,7 @@ try {
     'engine/minecodex/work-store.mjs','engine/minecodex/todo.mjs','engine/minecodex/todo-card.mjs','engine/minecodex/todo-view.cjs','engine/minecodex/todo-store.mjs',
     'engine/minecodex/state-file.mjs','engine/minecodex/quality-state.mjs','engine/minecodex/animation-quality.mjs','engine/minecodex/cloud-share.mjs',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
+    'engine/minecodex/icon-progress.cjs',
     'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs','engine/minecodex/companion-library.mjs','engine/minecodex/buddy-sheet.cjs'
   )
   $files += @('engine/assets/default-wallpapers/manifest.json','engine/assets/default-wallpapers/SOURCE.md')

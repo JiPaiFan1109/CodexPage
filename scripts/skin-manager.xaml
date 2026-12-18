@@ -527,21 +527,17 @@
                 <Grid>
                   <TextBlock x:Name="CodexIconFallback" Text="›_" FontSize="36" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   <Image x:Name="CodexIcon" Width="54" Height="54" />
-                  <Grid x:Name="ConnectionLoading" Visibility="Collapsed" Background="{DynamicResource ThemeSurface}">
-                    <Path Data="M 27,4 A 23,23 0 1 1 4,27" Stroke="#537BEE" StrokeThickness="3" Width="54" Height="54" RenderTransformOrigin="0.5,0.5">
-                      <Path.RenderTransform>
-                        <RotateTransform x:Name="ConnectionSpinner" />
-                      </Path.RenderTransform>
-                    </Path>
-                  </Grid>
                 </Grid>
               </Button>
+              <Border x:Name="ConnectionLoading" Visibility="Collapsed" Background="{DynamicResource StudioRail}">
+                <ProgressBar x:Name="ConnectionProgress" Template="{DynamicResource IconProgressTemplate}" Width="51" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="连接进度"/>
+              </Border>
               <Border x:Name="ConnectionBadge" Width="23" Height="23" CornerRadius="12" Background="#2CC17C" BorderBrush="White" BorderThickness="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-7,-5,0" Visibility="Collapsed">
                 <TextBlock x:Name="ConnectionBadgeText" Text="✓" Foreground="White" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
             </Grid>
-            <TextBlock x:Name="ConnectionLabel" Text="正在连接…" HorizontalAlignment="Center" FontSize="12" Margin="0,7,0,0" TextWrapping="Wrap" TextAlignment="Center" />
-            <TextBlock x:Name="ConnectionDetail" Text="请稍候" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0" />
+            <TextBlock x:Name="ConnectionLabel" Text="Codex" HorizontalAlignment="Center" FontSize="12" Margin="0,7,0,0" TextWrapping="Wrap" TextAlignment="Center" />
+            <TextBlock x:Name="ConnectionDetail" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0" />
             <TextBlock x:Name="StatusText" Visibility="Collapsed" TextAlignment="Center" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,5,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left" Margin="36,0,0,0">
@@ -695,9 +691,28 @@
                       <TextBlock x:Name="EditWorkLabel" Text="继续编辑" VerticalAlignment="Center"/>
                     </StackPanel>
                   </Button>
-                  <Button x:Name="DownloadButton" AutomationProperties.Name="下载主题" Style="{StaticResource HeroButton}">
-                    <StackPanel Orientation="Horizontal">
-                      <Viewbox Width="18" Height="18" Margin="0,0,7,0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphArrowDownload}"/></Canvas></Viewbox>
+                  <Button x:Name="DownloadButton" AutomationProperties.Name="下载主题">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource HeroButton}">
+                        <Style.Triggers>
+                          <!-- The disabled action cannot be clicked again, but its live progress stays at full contrast. -->
+                          <DataTrigger Binding="{Binding SelectedItem.ProgressVisibility, ElementName=WallpaperList}" Value="Visible">
+                            <Setter Property="Template">
+                              <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                  <Border CornerRadius="12" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                  </Border>
+                                </ControlTemplate>
+                              </Setter.Value>
+                            </Setter>
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal" DataContext="{Binding SelectedItem, ElementName=WallpaperList}">
+                      <Viewbox x:Name="DownloadGlyph" Width="18" Height="18" Margin="0,0,7,0" IsHitTestVisible="False" Visibility="{Binding DownloadVisibility, FallbackValue=Visible}"><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphArrowDownload}"/></Canvas></Viewbox>
+                      <ProgressBar x:Name="HeroDownloadProgress" Template="{DynamicResource IconProgressTemplate}" Width="32" Height="38" FontSize="11" Margin="0,0,5,0" Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Visibility="{Binding ProgressVisibility,FallbackValue=Collapsed}" Value="{Binding ProgressValue, Mode=OneWay, FallbackValue=0}" AutomationProperties.Name="{Binding ProgressText}"/>
                       <TextBlock x:Name="DownloadLabel" Text="下载主题" VerticalAlignment="Center"/>
                     </StackPanel>
                   </Button>
@@ -760,6 +775,16 @@
               </StackPanel>
             </Grid>
                 <ListBox x:Name="WallpaperList" Grid.Row="2" Margin="-5,-5,-17,0" Foreground="White" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled" SelectionMode="Single">
+                  <!-- Keep the gallery transparent when busy. The system template paints its inner border white when disabled. -->
+                  <ListBox.Template>
+                    <ControlTemplate TargetType="ListBox">
+                      <Border Background="{TemplateBinding Background}" Padding="1" SnapsToDevicePixels="True">
+                        <ScrollViewer Focusable="False" Padding="{TemplateBinding Padding}">
+                          <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                        </ScrollViewer>
+                      </Border>
+                    </ControlTemplate>
+                  </ListBox.Template>
                   <ListBox.ContextMenu>
                     <ContextMenu x:Name="WallpaperContextMenu" Style="{StaticResource WallpaperContextMenu}">
                       <MenuItem x:Name="ContextPreviewButton" Header="预览壁纸" AutomationProperties.Name="预览壁纸" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource ThemeBrush14}">
@@ -835,8 +860,10 @@
                             <Border Visibility="{Binding CurrentVisibility}" Background="#B208162D" CornerRadius="9" Padding="9,4" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="9" IsHitTestVisible="False">
                               <TextBlock Text="正在使用" Foreground="White" FontSize="11.5" FontWeight="SemiBold"/>
                             </Border>
-                            <Border Visibility="{Binding ProgressVisibility}" Background="#CC0B1220" CornerRadius="14" Padding="12,5" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                              <TextBlock Text="{Binding ProgressText}" Foreground="White" FontSize="13" FontWeight="SemiBold" />
+                            <Border Visibility="{Binding ProgressVisibility}" Background="#B0071225" IsHitTestVisible="False">
+                              <Viewbox Margin="4" Stretch="Uniform" StretchDirection="DownOnly">
+                                <ProgressBar Template="{DynamicResource IconProgressTemplate}" Width="62" FontSize="17" Foreground="White" Value="{Binding ProgressValue, Mode=OneWay}" AutomationProperties.Name="{Binding ProgressText}"/>
+                              </Viewbox>
                             </Border>
                           </Grid>
                         </Grid>
@@ -862,7 +889,6 @@
               <Button x:Name="EmptyActionButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center" FontSize="14"/>
             </StackPanel>
           </Grid>
-          <ProgressBar x:Name="WorkProgress" Grid.Column="1" VerticalAlignment="Bottom" Height="3" Margin="36,0,35,6" IsIndeterminate="True" Visibility="Collapsed"/>
           <Border x:Name="PreviewOverlay" Grid.Row="1" Grid.Column="1" Background="{DynamicResource ThemeBrush9}" CornerRadius="26" Padding="28,24" Margin="8,0,8,8" Visibility="Collapsed">
             <Grid>
               <Grid.RowDefinitions>
@@ -887,6 +913,9 @@
                   <Image x:Name="PreviewImage" Stretch="Uniform"/>
                   <MediaElement x:Name="PreviewVideo" LoadedBehavior="Manual" UnloadedBehavior="Close" IsMuted="True" Stretch="Uniform" Visibility="Collapsed"/>
                   <Border x:Name="PreviewShade" Background="#08101C" Opacity="0.6" IsHitTestVisible="False"/>
+                  <Border x:Name="PreviewLoading" Visibility="Collapsed" Background="#B0071225" IsHitTestVisible="False">
+                    <ProgressBar x:Name="PreviewProgress" Template="{DynamicResource IconProgressTemplate}" Width="86" VerticalAlignment="Center" FontSize="21" Foreground="White" AutomationProperties.Name="视频载入进度"/>
+                  </Border>
                   <TextBlock x:Name="PreviewPlaceholder" Visibility="Collapsed" Text="预览暂不可用" Foreground="{DynamicResource ThemeText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Grid>
               </Border>
@@ -920,6 +949,25 @@
               </Grid>
               <TextBlock x:Name="PreviewNotice" Grid.Row="3" Visibility="Collapsed" Foreground="{DynamicResource ThemeBrush42}" Background="{DynamicResource ThemeBrush43}" FontSize="13" Padding="12,8" Margin="0,12,0,0" TextWrapping="Wrap" MaxHeight="80" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             </Grid>
+          </Border>
+          <Border x:Name="WorkOverlay" Grid.ColumnSpan="2" Grid.RowSpan="2" Background="#48071121" CornerRadius="25" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="22" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="30,24,30,22" MinWidth="200" MaxWidth="390">
+              <StackPanel>
+                <ProgressBar x:Name="WorkProgress" Template="{DynamicResource IconProgressTemplate}" Width="108" FontSize="27" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="{Binding Text, ElementName=StatusText}"/>
+                <TextBlock x:Name="WorkCaption" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource StudioMuted}" FontSize="14" Margin="0,7,0,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Text" Value="{Binding Text, ElementName=StatusText}"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Value, ElementName=WorkProgress}" Value="100">
+                          <Setter Property="Text" Value="已完成"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </StackPanel>
+            </Border>
           </Border>
           <Border x:Name="ImportPanel" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,71,350,0" Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="17" Width="265" Padding="9" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
             <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Color="#233753" Opacity="0.17"/></Border.Effect>
@@ -988,7 +1036,8 @@
                 </Grid.ColumnDefinitions>
                 <Button x:Name="CheckUpdateButton" Background="{DynamicResource ThemeBrush30}" Height="126" Padding="16" AutomationProperties.Name="检查更新" FontSize="14" FontWeight="SemiBold">
                   <StackPanel>
-                    <Viewbox Width="36" Height="36" Margin="0,0,0,16">
+                    <ProgressBar x:Name="AutomaticCheckProgress" Template="{DynamicResource IconProgressTemplate}" Width="34" FontSize="12" Foreground="{DynamicResource StudioDeep}" Visibility="Collapsed" AutomationProperties.Name="自动检查更新进度"/>
+                    <Viewbox x:Name="CheckUpdateGraphic" Width="36" Height="36" Margin="0,0,0,16">
                       <Canvas Width="24" Height="24">
                         <Path Data="M3,12 A9,9 0 0 1 12,3 A9.75,9.75 0 0 1 18.74,5.74 L21,8 M21,3 L21,8 L16,8 M21,12 A9,9 0 0 1 12,21 A9.75,9.75 0 0 1 5.26,18.26 L3,16 M8,16 L3,16 L3,21" Stroke="{DynamicResource ThemeBrush31}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
                       </Canvas>
@@ -1086,11 +1135,8 @@
                   </ScrollViewer>
                 </StackPanel>
                 <StackPanel x:Name="UpdateProgressContent" Visibility="Collapsed">
-                  <Grid Margin="0,0,0,12">
-                    <TextBlock x:Name="UpdateStageDetail" FontSize="14" Foreground="{DynamicResource ThemeBrush55}"/>
-                    <TextBlock x:Name="UpdatePercent" HorizontalAlignment="Right" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource ThemeValueText}"/>
-                  </Grid>
-                  <ProgressBar x:Name="UpdateProgress" Height="8" Minimum="0" Maximum="100" Foreground="{DynamicResource ThemeBrush57}" Background="{DynamicResource ThemeBrush58}" AutomationProperties.Name="更新进度" Margin="0,0,0,24"/>
+                  <ProgressBar x:Name="UpdateProgress" Template="{DynamicResource IconProgressTemplate}" Width="94" FontSize="23" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="更新进度" Margin="0,0,0,8"/>
+                  <TextBlock x:Name="UpdateStageDetail" FontSize="14" Foreground="{DynamicResource ThemeBrush55}" HorizontalAlignment="Center" Margin="0,0,0,20"/>
                 </StackPanel>
                 <TextBlock x:Name="UpdateDialogHint" Text="壁纸库与设置会保留，更新完成后自动打开 CodexPage。" Foreground="{DynamicResource ThemeBrush59}" TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,0,0,24"/>
                 <Grid>

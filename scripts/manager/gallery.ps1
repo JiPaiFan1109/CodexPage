@@ -199,7 +199,8 @@ function Update-DynamicStudioHero {
   $c.EditWorkButton.Visibility=if($work -and !$item.IsCloud){'Visible'}else{'Collapsed'}
   $c.DownloadButton.Visibility=if($item.IsCloud){'Visible'}else{'Collapsed'}
   $c.ApplyButton.Visibility=$c.PreviewButton.Visibility=if($item.IsCloud){'Collapsed'}else{'Visible'}
-  $c.DownloadLabel.Text=if($view.ProgressText){$view.ProgressText}elseif($work){'下载主题'}else{'下载'+$kind}
+  if($item.IsCloud -and !$work){Update-DynamicCloudDownloadLabel $view}
+  else{$c.DownloadLabel.Text='下载'+$kind}
   $c.ApplyLabel.Text=if($state -eq '正在使用'){'重新应用'}else{'应用到 Codex'}
   foreach($button in $c.EditWorkButton,$c.DownloadButton,$c.ApplyButton){
     $primary=($button -ne $c.ApplyButton -or !$work)

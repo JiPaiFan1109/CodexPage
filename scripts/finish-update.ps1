@@ -1,17 +1,17 @@
 ﻿[CmdletBinding()]
-param([string]$InstallRoot,[string]$Version,[int]$ManagerProcessId,[string]$ReadyPath)
+param([string]$InstallRoot,[string]$Version,[int]$ManagerProcessId,[string]$ReadyPath,[switch]$Night)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'app-update.ps1')
 
 function Invoke-DynamicUpdateInstall {
   param([string]$Root,[string]$Stage,[string]$TargetVersion,[int]$ParentId,[scriptblock]$Report)
-  if($Report){& $Report '正在检查安装文件…'}
+  if($Report){& $Report '正在检查安装文件…' 0}
   $manifest=Read-DynamicSignedUpdate (Join-Path $Stage 'update.json') (Join-Path $Stage 'update.sig') (Join-Path $Stage 'update-public-key.xml') $TargetVersion
   if(-not(Test-DynamicNewVersion $TargetVersion ([IO.File]::ReadAllText((Join-Path $Root 'VERSION')).Trim()))){throw '已安装此版本或更新版本，取消重复升级。'}
   $setup=Join-Path $Stage 'setup.exe'
   Assert-DynamicUpdateFile $setup $manifest
   if($ParentId -gt 0){
-    if($Report){& $Report '正在关闭 CodexPage，准备安装…'}
+    if($Report){& $Report '正在关闭 CodexPage，准备安装…' 25}
     $parent=Get-Process -Id $ParentId -ErrorAction SilentlyContinue
     if($parent){try{if(-not $parent.WaitForExit(30000)){throw 'CodexPage 尚未退出，已停止升级。'}}finally{$parent.Dispose()}}
   }
@@ -28,7 +28,7 @@ function Invoke-DynamicUpdateInstall {
   $lock=[IO.File]::Open($setup,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
   try{
     Assert-DynamicUpdateFile $setup $manifest
-    if($Report){& $Report '正在安装更新，请稍候…'}
+    if($Report){& $Report '正在安装更新…' 50}
     $process=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+[IO.Path]::GetFullPath($Root).TrimEnd('\')+'"'),('/LOG="'+(Join-Path $Stage 'install.log')+'"')) -WindowStyle Hidden -PassThru
     try{
       $elapsed=[Diagnostics.Stopwatch]::StartNew();$nextNotice=120
@@ -41,7 +41,7 @@ function Invoke-DynamicUpdateInstall {
       $exitCode=$process.ExitCode
     }finally{$process.Dispose()}
     if($exitCode -ne 0){throw ((Get-DynamicSetupFailureMessage -Code $exitCode -LogPath (Join-Path $Stage 'install.log'))+' 安装日志：'+(Join-Path $Stage 'install.log'))}
-    if($Report){& $Report '正在检查安装结果…'}
+    if($Report){& $Report '正在检查安装结果…' 75}
     Assert-DynamicInstalledUpdate $Root $TargetVersion
   }finally{$lock.Dispose()}
 }
@@ -70,7 +70,7 @@ if($MyInvocation.InvocationName -ne '.'){
   try{
     if($ReadyPath -and [IO.Path]::GetFullPath($ReadyPath) -ine (Join-Path $PSScriptRoot 'ui-ready')){throw '更新状态路径无效。'}
     . (Join-Path $PSScriptRoot 'update-progress.ps1')
-    $result=Show-DynamicUpdateInstallProgress $InstallRoot $PSScriptRoot $Version $ManagerProcessId $ReadyPath
+    $result=Show-DynamicUpdateInstallProgress $InstallRoot $PSScriptRoot $Version $ManagerProcessId $ReadyPath -Night:$Night
     $success=[bool]$result.Success;$message=[string]$result.Message
   }catch{Write-DynamicUpdateFailure $PSScriptRoot 'install' $_.Exception;$message=Get-DynamicUserErrorMessage $_.Exception Update}
   try{Save-DynamicUpdateResult $InstallRoot @{Success=$success;Message=$message;Version=$Version;CompletedUtc=[datetime]::UtcNow.ToString('o')}}

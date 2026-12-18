@@ -151,6 +151,10 @@ try {
   Save-DynamicCloudWallpaper -StateRoot $state -InstallRoot $install -Id $bundledId -Report { param($m) $reports.Add($m) }
   Assert (@(Requests | Where-Object { $_ -like "*/$videoSha/0" }).Count -eq 0 -and @(Requests | Where-Object { $_ -like "*/$videoSha/1" }).Count -eq 1) 'An interrupted download must continue where it stopped'
   Assert ($reports -contains ('@cloud-progress:' + $bundledId + ':100')) 'Progress must reach 100%'
+  $values=@($reports | Where-Object { $_ -like '@cloud-progress:*' } | ForEach-Object { [int]$_.Split(':')[-1] })
+  $prefixPercent=[int][Math]::Floor(100.0 * 2MB / $video.Length)
+  Assert ($values[0] -eq 0 -and $values[1] -eq $prefixPercent -and $values[-2] -eq 99 -and $values[-1] -eq 100) 'Download must account for the retained prefix, verification and installation'
+  Assert ($values.Count -ge 6 -and ($values -join ',') -eq (($values|Sort-Object -Unique) -join ',')) 'Progress must advance inside the last part without duplicate or regressing percentages'
   $items = @(Get-DynamicWallpaperItems $state)
   $item = @($items | Where-Object Id -EQ $bundledId)
   Assert ($item.Count -eq 1 -and $item[0].IsAvailable -and $item[0].Kind -eq 'Video' -and $item[0].Name -eq '默认1') 'The download must become an ordinary library item'

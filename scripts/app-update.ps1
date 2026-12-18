@@ -159,7 +159,7 @@ function Receive-DynamicUpdateFile {
 }
 
 function Get-DynamicAppUpdate {
-  param([string]$InstallRoot,[string]$StateRoot,[switch]$Manual)
+  param([string]$InstallRoot,[string]$StateRoot,[switch]$Manual,[scriptblock]$OnProgress)
   $state=Read-DynamicUpdateState $StateRoot
   if(-not $Manual -and -not(Test-DynamicUpdateDue $state)){return $null}
   $state.LastCheckUtc=[datetime]::UtcNow.ToString('o')
@@ -168,6 +168,7 @@ function Get-DynamicAppUpdate {
   $temp=Join-Path ([IO.Path]::GetTempPath()) ('skin-update-check-'+[guid]::NewGuid().ToString('N'))
   New-Item $temp -ItemType Directory|Out-Null
   try{
+    if($OnProgress){& $OnProgress 25}
     $releasePath=Join-Path $temp 'release.json'
     $apiUnavailable=$false
     try{Receive-DynamicUpdateFile 'https://api.github.com/repos/JiPaiFan1109/CodexPage/releases/latest' $releasePath 1MB}
@@ -199,6 +200,7 @@ function Get-DynamicAppUpdate {
       if($release.draft -or $release.prerelease -or $release.tag_name -cnotmatch '^v\d+\.\d+\.\d+$'){throw '无法确认稳定版本。'}
       $version=$release.tag_name.Substring(1)
     }
+    if($OnProgress){& $OnProgress 50}
     $current=[IO.File]::ReadAllText((Join-Path $InstallRoot 'VERSION')).Trim()
     if(-not(Test-DynamicNewVersion $version $current)){return $null}
     if(-not $Manual -and $state.SkippedVersion -eq $version){return $null}
@@ -206,6 +208,7 @@ function Get-DynamicAppUpdate {
     $base='https://github.com/JiPaiFan1109/CodexPage/releases/download/v'+$version
     Receive-DynamicUpdateFile ($base+'/update.json') $json 64KB
     Receive-DynamicUpdateFile ($base+'/update.sig') $sig 4KB
+    if($OnProgress){& $OnProgress 75}
     return Read-DynamicSignedUpdate $json $sig (Join-Path $InstallRoot 'scripts/update-public-key.xml') $version
   }catch{
     $checkFailed=$true;$state.Failures=[Math]::Min(10,([int]$state.Failures+1))
@@ -251,10 +254,12 @@ function Save-DynamicAppUpdate {
       Get-ChildItem -LiteralPath $cache -Filter '*.exe' -File | Where-Object {$_.Name -match '^[a-f0-9]{64}\.exe$' -and $_.FullName -ne $cached} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 1 | Remove-Item -Force
     }finally{$cacheGuard.Dispose()}
     Assert-DynamicUpdateNotCancelled
-    if($Report){& $Report '下载完成，正在检查安装文件…'}
+    if($Report){& $Report '下载完成，正在检查安装文件…' 99}
     Assert-DynamicUpdateFile $setup $verified
     Assert-DynamicUpdateNotCancelled
-    foreach($name in @('user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','update-public-key.xml')){Copy-Item -LiteralPath (Join-Path $InstallRoot ('scripts/'+$name)) -Destination $temp}
+    foreach($name in @('user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','icon-progress.cs','update-public-key.xml')){Copy-Item -LiteralPath (Join-Path $InstallRoot ('scripts/'+$name)) -Destination $temp}
+    $icon=Join-Path $InstallRoot 'appearance/skin-manager.ico'
+    if(Test-Path -LiteralPath $icon -PathType Leaf){Copy-Item -LiteralPath $icon -Destination $temp}
     $wordmark=Join-Path $InstallRoot 'appearance/codexpage-wordmark.png'
     if(Test-Path -LiteralPath $wordmark){Copy-Item -LiteralPath $wordmark -Destination $temp}
     Assert-DynamicUpdateNotCancelled
@@ -343,7 +348,7 @@ function Remove-DynamicStaleUpdateStages {
         if(([IO.File]::ReadAllText($owner)|ConvertFrom-Json).InstallRoot -ine [IO.Path]::GetFullPath($InstallRoot)){continue}
       }else{
         # Older interrupted downloads have no owner. Require a recognizable flat inventory.
-        $known=@('update.json','update.sig','setup.exe','.lease','user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','update-public-key.xml','codexpage-wordmark.png')
+        $known=@('update.json','update.sig','setup.exe','.lease','user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','update-public-key.xml','codexpage-wordmark.png','icon-progress.cs','skin-manager.ico')
         if($items.Count -and ($items.Name -notcontains 'update.json' -or @($items|Where-Object {$_.Name -notin $known}).Count)){continue}
         foreach($item in $items){
           $probe=[IO.File]::Open($item.FullName,'Open','Read','None')

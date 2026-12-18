@@ -25,6 +25,7 @@
 
 function Stop-DynamicManagerWorkers {
   $ui=$script:SkinManager
+  if($ui.ProgressDismiss){$ui.ProgressDismiss.Stop()}
   if(Get-Command Stop-DynamicCloudWork -ErrorAction SilentlyContinue){Stop-DynamicCloudWork}
   if($ui.UpdateCancellation){
     $ui.UpdateCancellation.Cancel=$true
@@ -49,11 +50,67 @@ function Stop-DynamicManagerWorkers {
   }
 }
 
+function Show-DynamicManagerProgress {
+  param([string]$Caption,[switch]$Connection)
+  $ui=$script:SkinManager
+  $c=$ui.Controls
+  if($ui.ProgressDismiss){$ui.ProgressDismiss.Stop()}
+  $c.StatusText.Text=$Caption
+  $c.StatusText.Visibility='Collapsed'
+  $c.WorkProgress.Value=0
+  if(!$c.WorkOverlay){return}
+  if($ui.ProbeFeedback){$ui.ProbeFeedback=$false;Set-DynamicConnectionChecking $false}
+  $c.WorkOverlay.Visibility=if($Connection){'Collapsed'}else{'Visible'}
+  if($Connection){Set-DynamicConnectionChecking $true}
+}
+
+function Set-DynamicManagerProgress {
+  param([int]$Percent,[string]$Caption)
+  $c=$script:SkinManager.Controls
+  if($Caption){$c.StatusText.Text=$Caption}
+  $target=if($c.ConnectionLoading.Visibility -eq 'Visible'){$c.ConnectionProgress}else{$c.WorkProgress}
+  if($target){$target.Value=[Math]::Max([int]$target.Value,[Math]::Min(99,$Percent))}
+}
+
+function Close-DynamicManagerProgress {
+  param([bool]$Success)
+  $ui=$script:SkinManager
+  $c=$ui.Controls
+  if($c.ConnectionLoading.Visibility -eq 'Visible'){
+    if($Success){$c.ConnectionProgress.Value=100}
+    Set-DynamicConnectionChecking $false
+  }
+  if(!$c.WorkOverlay -or $c.WorkOverlay.Visibility -ne 'Visible'){return}
+  if(!$Success){$c.WorkOverlay.Visibility='Collapsed';return}
+  $c.WorkProgress.Value=100
+  # Leave the final frame visible briefly without holding the worker or the input lock.
+  if(!$ui.ProgressDismiss){
+    $dismiss=[Windows.Threading.DispatcherTimer]::new()
+    $dismiss.Interval=[TimeSpan]::FromMilliseconds(240)
+    $overlay=$c.WorkOverlay
+    $dismiss.Add_Tick({$dismiss.Stop();$overlay.Visibility='Collapsed'}.GetNewClosure())
+    $ui.ProgressDismiss=$dismiss
+  }
+  $ui.ProgressDismiss.Start()
+}
+
+function Show-DynamicProbeFeedback {
+  $ui=$script:SkinManager
+  if($ui.Busy -or $ui.ProbeFeedback -or $ui.ProbeGeneration -ne $ui.WorkGeneration){return}
+  $ui.ProbeFeedback=$true
+  Set-DynamicConnectionChecking $true
+  $ui.Controls.ConnectionProgress.Value=50
+}
+
 function Start-DynamicManagerWork {
   param([string]$Operation,[string]$Argument,[string]$Name)
   $ui=$script:SkinManager
   $probe=$Operation -eq 'ConnectionProbe'
-  if($probe -and $ui.ProbeWorker){return}
+  if($probe -and $ui.ProbeWorker){
+    # A manual recheck can join a silent poll without starting a second worker.
+    if($Argument -eq 'Manual'){Show-DynamicProbeFeedback}
+    return
+  }
   if($ui.Busy){
     if($Operation -eq 'LibrarySync'){$ui.SyncPending=$true;$ui.CloudSyncId=$Argument}
     # A confirmed user action must not vanish silently while a background check or sync is running.
@@ -67,29 +124,14 @@ function Start-DynamicManagerWork {
   if(-not $probe){
   $ui.WorkGeneration=[int]$ui.WorkGeneration+1
   $ui.Busy=$true
-  $ui.Controls.WorkProgress.Visibility='Visible'
-  $ui.Controls.StatusText.Text='正在'+(Get-DynamicOperationLabel $Operation)+'…'
-  $ui.Controls.StatusText.Visibility='Visible'
   $ui.PendingOperation=$Operation
+  Show-DynamicManagerProgress ('正在'+(Get-DynamicOperationLabel $Operation)+'…') -Connection:($Operation -in 'Refresh','Open')
   if($Operation -eq 'LibraryLoad'){
-    $count=$ui.Window.FindName('GalleryCount')
-    if($count){$count.Text='加载中'}
     if($ui.Controls.EmptyActionButton){$ui.Controls.EmptyActionButton.Visibility='Collapsed'}
-    $ui.Controls.EmptyState.Visibility='Visible'
-    $ui.Controls.EmptyTitle.Text='正在读取壁纸库…'
-    $hint=$ui.Window.FindName('EmptyHint')
-    if($hint){$hint.Text='读取完成后会显示已保存的壁纸'}
+    $ui.Controls.EmptyState.Visibility='Collapsed'
   }
-  if($Operation -in @('Refresh','Open')){Set-DynamicConnectionChecking $true}
   Update-DynamicManagerButtons
   }
-  $queue=New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
-  $worker=[PowerShell]::Create()
-  $runspace=[RunspaceFactory]::CreateRunspace()
-  $runspace.ApartmentState='STA'
-  $runspace.ThreadOptions='ReuseThread'
-  $runspace.Open()
-  $worker.Runspace=$runspace
   $body={
     param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection)
     $ErrorActionPreference='Stop'
@@ -100,6 +142,8 @@ function Start-DynamicManagerWork {
     if(Test-Path -LiteralPath $cloudModule){. $cloudModule}
     . (Join-Path $ModuleRoot 'skin-manager.ps1')
     $report={param($message)$Queue.Enqueue([string]$message)}
+    # Report completed stages, never elapsed time.
+    $Queue.Enqueue('@stage:20')
     if($Operation -eq 'ConnectionProbe'){
       return [pscustomobject]@{Connection=(Get-DynamicCodexConnection -StateRoot $StateRoot)}
     }
@@ -108,6 +152,7 @@ function Start-DynamicManagerWork {
     $connection=$PreviousConnection
     if($Operation -notin @('LibraryLoad','Restore') -and (-not $connection -or $Operation -in @('Refresh','Apply','ApplyWork','Resume'))){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
     if($Operation -in @('Apply','ApplyWork','Resume') -and -not $connection.Available){throw $connection.Message}
+    $Queue.Enqueue('@stage:40')
     $selected=$null
     $message='壁纸库已加载。'
     $cancelled=$false
@@ -191,8 +236,10 @@ function Start-DynamicManagerWork {
       $message='已取消操作。'
       $cancelled=$true
     }
+    $Queue.Enqueue('@stage:60')
     $items=@(Get-DynamicWallpaperItems $StateRoot)
     $status=Get-DynamicWallpaperStatus $StateRoot -Items $items
+    $Queue.Enqueue('@stage:80')
     if($Operation -in @('Apply','ApplyWork','Restore','Resume')){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
     if($status.Error){$message=Get-DynamicUserErrorMessage ('读取当前背景失败：'+$status.Error) LibraryLoad}
     if($PrepareOnly){$message='预览模式 · '+$message}
@@ -210,7 +257,29 @@ function Start-DynamicManagerWork {
     ConnectionError=$connectionError
     CloudEntries=$cloudEntries}
   }
-  $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection)
+  $worker=$runspace=$null
+  try{
+    $queue=New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $worker=[PowerShell]::Create()
+    $runspace=[RunspaceFactory]::CreateRunspace()
+    $runspace.ApartmentState='STA'
+    $runspace.ThreadOptions='ReuseThread'
+    $runspace.Open()
+    $worker.Runspace=$runspace
+    $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection)
+    $async=$worker.BeginInvoke()
+  }catch{
+    if($worker){$worker.Dispose()}
+    if($runspace){$runspace.Dispose()}
+    if(!$probe){
+      Close-DynamicManagerProgress $false
+      $ui.Busy=$false
+      if($Operation -eq 'LibraryLoad'){$ui.StartupConnectionPending=$false}
+      Update-DynamicManagerButtons
+    }
+    if(!$probe -or $Argument -eq 'Manual'){Show-DynamicManagerFailure $_.Exception $Operation}
+    return
+  }
   if($probe){
     $ui.ProbeGeneration=$ui.WorkGeneration
     $ui.ProbeWorker=$worker
@@ -220,25 +289,30 @@ function Start-DynamicManagerWork {
       $ui.ProbeTimer.Interval=[timespan]::FromMilliseconds(150)
       $ui.ProbeTimer.Add_Tick({Complete-DynamicConnectionProbe})
     }
-    try{$ui.ProbeAsync=$worker.BeginInvoke();$ui.ProbeTimer.Start()}
-    catch{$worker.Dispose();$runspace.Dispose();$ui.ProbeWorker=$ui.ProbeRunspace=$null;throw}
+    $ui.ProbeAsync=$async
+    if($Argument -eq 'Manual'){Show-DynamicProbeFeedback}
+    $ui.ProbeTimer.Start()
     return
   }
   $ui.Worker=$worker
   $ui.Runspace=$runspace
   $ui.Queue=$queue
-  $ui.Async=$worker.BeginInvoke()
+  $ui.Async=$async
   $ui.Timer.Start()
 }
 
 function Complete-DynamicManagerWork {
   $ui=$script:SkinManager
   $message=$null
-  while($ui.Queue.TryDequeue([ref]$message)){$ui.Controls.StatusText.Text=$message}
+  while($ui.Queue.TryDequeue([ref]$message)){
+    if($message -match '^@stage:(\d{1,2})$'){Set-DynamicManagerProgress ([int]$Matches[1])}
+    else{$ui.Controls.StatusText.Text=$message}
+  }
   if(-not $ui.Async.IsCompleted){return}
   $ui.Timer.Stop()
   $connectionFailure=$null
   $workFailure=$null
+  $result=$null
   $startupNext=$null
   $showWaiting=$false
   try {
@@ -292,14 +366,15 @@ function Complete-DynamicManagerWork {
     $workFailure=$_.Exception
   }finally{
     $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
-    Set-DynamicConnectionChecking $false
+    $catalogFailed=($ui.PendingOperation -eq 'LibraryLoad' -and $ui.WorkError)
+    $success=(!$workFailure -and !$catalogFailed -and !$connectionFailure -and !$showWaiting -and !$result.Cancelled -and !$result.Status.Error)
+    Close-DynamicManagerProgress $success
     $ui.Worker.Dispose()
     $ui.Runspace.Dispose()
     $ui.Worker=$null
     $ui.Runspace=$null
     $ui.Async=$null
     $ui.Busy=$false
-    $ui.Controls.WorkProgress.Visibility='Collapsed'
     if($ui.Controls.StudioNavigation){$ui.Controls.StatusText.Visibility='Collapsed'}
     Update-DynamicManagerButtons
   }
@@ -326,6 +401,7 @@ function Complete-DynamicConnectionProbe {
     if(-not $result.Connection){throw '未收到连接状态。'}
     if(-not $ui.Busy -and $ui.ProbeGeneration -eq $ui.WorkGeneration){
       $ui.Connection=$result.Connection
+      if($ui.ProbeFeedback -and $ui.Connection.Connected){$ui.Controls.ConnectionProgress.Value=100}
       $ui.Controls.StatusText.Text=$ui.Connection.Message
       Update-DynamicManagerConnectionBadge
       if($ui.Connection.Reason -notin @('waiting-visible','rendering-unverified')){
@@ -338,6 +414,8 @@ function Complete-DynamicConnectionProbe {
     if($ui.ProbeGeneration -eq $ui.WorkGeneration){Show-DynamicManagerFailure $_.Exception ConnectionProbe}
   }finally{
     $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
+    if($ui.ProbeFeedback -and $ui.ProbeGeneration -eq $ui.WorkGeneration){Set-DynamicConnectionChecking $false}
+    $ui.ProbeFeedback=$false
     $ui.ProbeWorker.Dispose()
     $ui.ProbeRunspace.Dispose()
     $ui.ProbeWorker=$ui.ProbeRunspace=$ui.ProbeAsync=$null

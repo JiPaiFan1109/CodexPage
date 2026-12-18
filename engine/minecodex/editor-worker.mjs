@@ -176,7 +176,7 @@ async function dispatch(command, emit = () => {}) {
           ]);
           return { ...catalog, companions };
         },
-        getPreset: async key => installPreset({ root, key, assets, store, entries: (await readReferences()).entries ?? [] }),
+        getPreset: async (key, onProgress) => installPreset({ root, key, assets, store, entries: (await readReferences()).entries ?? [], onProgress }),
         // Same file the library's “应用到 Codex” writes.
         applyWork: async id => {
           if (!/^[a-f0-9]{32}$/.test(id)) return;
@@ -187,7 +187,19 @@ async function dispatch(command, emit = () => {}) {
           await rename(temporary, file);
         },
       });
-      return session.receive(command.source, command.message, command.selectedFile);
+      // Older hosts expect one reply per web command. Only the new host opts
+      // into intermediate, request-scoped events. Bound queued writes on fast downloads.
+      let lastPercent = -1, lastAt = 0;
+      const report = (id, { done, total }) => {
+        if (!Number.isFinite(done) || !Number.isFinite(total) || done < 0 || total <= 0) return;
+        const percent = Math.min(99, Math.floor(100 * done / total));
+        const now = Date.now();
+        if (percent <= lastPercent || (percent < 99 && now - lastAt < 80)) return;
+        lastPercent = percent;
+        lastAt = now;
+        emit({ id, percent });
+      };
+      return session.receive(command.source, command.message, command.selectedFile, command.reportProgress === true ? report : undefined);
     default: return null;
   }
 }

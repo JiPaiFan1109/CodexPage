@@ -2,6 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as injector from '../engine/scripts/injector.mjs';
 
+test('only the initial operation UI sends artwork and subsequent updates keep the measured value', async () => {
+  const expressions = [];
+  const session = { async evaluate(expression) {
+    expressions.push(expression);
+    return { visible: expressions.length > 1 };
+  } };
+  await injector.presentOperationUi(session, 'fixture', 'loading', '下载中', 100, 37);
+  await injector.presentOperationUi(session, 'fixture', 'success', '已完成');
+  assert.match(expressions[1], /createCodexPageProgress/);
+  assert.match(expressions[1], /data:image\/x-icon;base64,/);
+  assert.match(expressions[1], /"percent":37/);
+  assert.match(expressions[2], /"percent":100/);
+  assert.doesNotMatch(expressions[2], /base64,/);
+  assert.doesNotMatch(expressions.join(''), /dream-skin-operation-spin/);
+});
+
 test('explicit operation status repairs a missing host without failing the skin action',async()=>{
   assert.equal(typeof injector.presentOperationUi,'function','Operation UI callers need their status helper');
   const calls=[];

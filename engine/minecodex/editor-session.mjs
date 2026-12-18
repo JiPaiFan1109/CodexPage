@@ -29,7 +29,7 @@ export function createEditorSession({ store, workId, library, importAsset, resol
   const fail = (re, code, message) => ({ v: 1, re, ok: false, error: { code, message } });
   const invalid = id => fail(id, 'invalid', '请求参数无效。');
 
-  async function handle({ id, type, payload }, selectedFile) {
+  async function handle({ id, type, payload }, selectedFile, onProgress) {
     if (closed) return fail(id, 'cancelled', '编辑器已关闭。');
     try {
       if (type === 'editor.ready') {
@@ -71,7 +71,7 @@ export function createEditorSession({ store, workId, library, importAsset, resol
           if (typeof getPreset !== 'function' || typeof payload.key !== 'string' ||
               !/^(?:gallery-)?[a-z]{3,15}$/.test(payload.key)) return invalid(id);
           try {
-            const theme = await getPreset(payload.key);
+            const theme = await getPreset(payload.key, onProgress && (update => onProgress(id, update)));
             const assetUrls = await resolveAssets(theme.work.assets.map(a => a.id));
             return success(id, { theme, assetUrls });
           } catch (error) {
@@ -116,7 +116,7 @@ export function createEditorSession({ store, workId, library, importAsset, resol
     }
   }
 
-  function receive(source, text, selectedFile) {
+  function receive(source, text, selectedFile, onProgress) {
     if (source !== 'https://minecodex.test/index.html' || typeof text !== 'string' ||
         text.length > 2 * MAX_MESSAGE) return Promise.resolve(null);
     let message;
@@ -129,7 +129,7 @@ export function createEditorSession({ store, workId, library, importAsset, resol
     if (requests.length >= MAX_REQUESTS || queued >= MAX_REQUESTS) return Promise.resolve(fail(message.id, 'busy', '编辑器正在处理请求。'));
     requests.push(time);
     queued++;
-    const result = pending.then(() => handle(message, selectedFile)).finally(() => queued--);
+    const result = pending.then(() => handle(message, selectedFile, onProgress)).finally(() => queued--);
     pending = result.then(() => {}, () => {});
     return result;
   }

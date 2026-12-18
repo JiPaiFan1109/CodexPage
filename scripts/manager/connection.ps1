@@ -149,7 +149,7 @@ function Start-DynamicCodexConnectionWork {
     catch { Show-DynamicManagerFailure $_.Exception Locate }
     return
   }
-  if(-not $ui.PrepareOnly -and $ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){Start-DynamicManagerWork ConnectionProbe
+  if(-not $ui.PrepareOnly -and $ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){Start-DynamicManagerWork ConnectionProbe Manual
   return}
   if($ui.PrepareOnly -or $ui.Connection.Connected){Start-DynamicManagerWork Refresh
   return}
@@ -232,7 +232,7 @@ function Show-DynamicConnectionWaiting {
   $text='请先切换到 Codex 查看壁纸，再返回这里点击“重新检查”。'
   if($ui.Connection.Reason -eq 'waiting-visible'){$title='请先显示 Codex 窗口'
   $text='Codex 窗口当前未显示，暂时无法检查壁纸。请切换到 Codex，再返回这里点击“重新检查”。'}
-  Show-DynamicManagerConfirmation -Title $title -Message $text -AcceptText '重新检查' -Action {Start-DynamicManagerWork ConnectionProbe}
+  Show-DynamicManagerConfirmation -Title $title -Message $text -AcceptText '重新检查' -Action {Start-DynamicManagerWork ConnectionProbe Manual}
   $ui.Controls.ConfirmCancelButton.Content='稍后处理'
 }
 
@@ -294,21 +294,15 @@ function Set-DynamicConnectionChecking {
   $ui=$script:SkinManager
   if(-not $ui.Controls.ConnectionLoading){return}
   if($Checking){
+    $ui.Controls.ConnectionProgress.Value=0
     $ui.Controls.ConnectionLoading.Visibility='Visible'
     $ui.Controls.ConnectionBadge.Visibility='Collapsed'
     $checkingText='正在检测…'
-    if($ui.PendingOperation -eq 'Open'){$checkingText='正在连接…'}
+    if($ui.PendingOperation -eq 'Open' -and !$ui.ProbeFeedback){$checkingText='正在连接…'}
     $ui.Controls.OpenButton.ToolTip=$checkingText
     if($ui.Controls.ConnectionLabel){$ui.Controls.ConnectionLabel.Text=$checkingText
-    $ui.Controls.ConnectionDetail.Text='请稍候'}
-    $ui.Controls.ConnectionSpinner.BeginAnimation([Windows.Media.RotateTransform]::AngleProperty,$null)
-    if(Test-DynamicManagerMotionEnabled){
-      $a=New-Object Windows.Media.Animation.DoubleAnimation 0,360,([Windows.Duration]::new([timespan]::FromSeconds(0.85)))
-      $a.RepeatBehavior=[Windows.Media.Animation.RepeatBehavior]::Forever
-      $ui.Controls.ConnectionSpinner.BeginAnimation([Windows.Media.RotateTransform]::AngleProperty,$a)
-    }
+    $ui.Controls.ConnectionDetail.Text=''}
   }else{
-    $ui.Controls.ConnectionSpinner.BeginAnimation([Windows.Media.RotateTransform]::AngleProperty,$null)
     $ui.Controls.ConnectionLoading.Visibility='Collapsed'
     Update-DynamicManagerConnectionBadge
   }

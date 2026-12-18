@@ -94,6 +94,8 @@ html:root{color-scheme:$scheme;$variables}
 "@
 $html=$head.Replace($html,('<head><style>'+ $initialStyle + '</style>'),1)
 [IO.File]::WriteAllText((Join-Path $app 'index.html'),$html,[Text.UTF8Encoding]::new($false))
+Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/icon-progress.cjs') -Destination (Join-Path $app 'icon-progress.js')
+Copy-Item -LiteralPath (Join-Path $repo 'appearance/skin-manager.ico') -Destination (Join-Path $app 'skin-manager.ico')
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/work-summary.cjs') -Destination (Join-Path $app 'work-summary.js')
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/fortune-cards.cjs') -Destination (Join-Path $app 'fortune-cards.js')
 Copy-Item -LiteralPath (Join-Path $repo 'engine/minecodex/todo-view.cjs') -Destination (Join-Path $app 'todo-view.js')
@@ -117,6 +119,8 @@ $worker=$null
 $replyTimer=$null
 $appearanceTimer=$null
 $core=$null
+$openingProgress=if($ManagerWindow){$ManagerWindow.FindName('WorkProgress')}
+if($openingProgress){$openingProgress.Value=40}
 function Start-EditorWorker {
   if(!$WorkRoot){$WorkRoot=$StateRoot}
   $WorkRoot=[IO.Path]::GetFullPath($WorkRoot)
@@ -339,6 +343,7 @@ try{
   $environment=[Microsoft.Web.WebView2.Core.CoreWebView2Environment]::CreateAsync($null,(Join-Path $StateRoot 'profile'))
   Wait-UI {$environment.IsCompleted}
   $init=$view.EnsureCoreWebView2Async($environment.GetAwaiter().GetResult());Wait-UI {$init.IsCompleted} 45000;$null=$init.GetAwaiter().GetResult()
+  if($openingProgress){$openingProgress.Value=60}
   $core=$view.CoreWebView2
   $report.browserPid=[int]$core.BrowserProcessId
   $core.Settings.AreDevToolsEnabled=$false;$core.Settings.AreDefaultContextMenusEnabled=$false;$core.Settings.AreHostObjectsAllowed=$false
@@ -513,9 +518,16 @@ chrome.webview.addEventListener('message', event => {
         $replyTimer.Stop()
         $replies.queue.Clear()
         $report.workerFailed=$true
+        $core.PostWebMessageAsJson('{"v":1,"type":"host.failed","payload":{}}')
         return
       }
       $answer=ConvertFrom-Json -InputObject $line
+      if($answer.progress){
+        # Keep reading this request until its terminal reply. Progress is never an acknowledgement.
+        $replies.read=$worker.StandardOutput.ReadLineAsync()
+        $core.PostWebMessageAsJson((@{v=1;type='host.progress';payload=$answer.progress}|ConvertTo-Json -Compress -Depth 3))
+        return
+      }
       if($answer.thumbnail.workId -cmatch '^[a-f0-9]{32}$'){
         $dpi=[Windows.Media.VisualTreeHelper]::GetDpi($view).DpiScaleX
         $clip=@{x=0;y=[int]$answer.thumbnail.top;width=384;height=240;scale=(1/$dpi)}
@@ -583,7 +595,7 @@ chrome.webview.addEventListener('message', event => {
         $sender.PostWebMessageAsJson('{"v":1,"type":"host.failed","payload":{}}')
         return
       }
-      $command=@{kind='web';source=$source;message=$message;selectedFile=$file}
+      $command=@{kind='web';source=$source;message=$message;selectedFile=$file;reportProgress=$true}
       $replies.queue.Enqueue(($command|ConvertTo-Json -Compress))
       if(!$replies.read -and !$replies.capture){& $startNext}
     }.GetNewClosure()
@@ -769,6 +781,7 @@ chrome.webview.addEventListener('message', event => {
     $setup=$core.AddScriptToExecuteOnDocumentCreatedAsync($bridgeControls);Wait-UI {$setup.IsCompleted};$null=$setup.GetAwaiter().GetResult()
   }
   $core.Navigate($entryUrl);Wait-UI {$report.navigation}
+  if($openingProgress){$openingProgress.Value=80}
   $report.initializationMs=$watch.ElapsedMilliseconds
   if($worker){
     $ready=$false
@@ -815,6 +828,7 @@ chrome.webview.addEventListener('message', event => {
         }
         $null=$layout.Activate();$null=$view.Focus()
       }
+      if($openingProgress){$openingProgress.Value=100}
       if($ManagerWindow){$ManagerWindow.Hide()}
       $report.managerHidden=(!$ManagerWindow -or !$ManagerWindow.IsVisible)
     }

@@ -38,6 +38,8 @@ namespace DynamicSkin {
     public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
     void Notify(string name) { var handler = PropertyChanged; if (handler != null) handler(this, new System.ComponentModel.PropertyChangedEventArgs(name)); }
     string downloadVisibility = "Collapsed", progressVisibility = "Collapsed", progressText = "";
+    int progressValue;
+    public int ProgressValue { get { return progressValue; } set { progressValue = value; Notify("ProgressValue"); } }
     public string DownloadVisibility { get { return downloadVisibility; } set { downloadVisibility = value; Notify("DownloadVisibility"); } }
     public string ProgressVisibility { get { return progressVisibility; } set { progressVisibility = value; Notify("ProgressVisibility"); } }
     public string ProgressText { get { return progressText; } set { progressText = value; Notify("ProgressText"); } }
@@ -68,8 +70,11 @@ namespace DynamicSkin {
 }
 '@
   }
-  if(-not ('DynamicSkin.ThumbnailPlayback' -as [type])){
-    Add-Type -Path (Join-Path $PSScriptRoot 'manager-thumbnails.cs') -ReferencedAssemblies @([Windows.Controls.MediaElement].Assembly.Location,
+  $sources=@()
+  if(-not ('DynamicSkin.ThumbnailPlayback' -as [type])){$sources+=Join-Path $PSScriptRoot 'manager-thumbnails.cs'}
+  if(-not ('DynamicSkin.IconProgress' -as [type])){$sources+=Join-Path $PSScriptRoot 'icon-progress.cs'}
+  if($sources.Count){
+    Add-Type -Path $sources -ReferencedAssemblies @([Windows.Controls.MediaElement].Assembly.Location,
       [Windows.Media.ImageSource].Assembly.Location,
       [Windows.DependencyObject].Assembly.Location,
       [Windows.Markup.IQueryAmbient].Assembly.Location)
@@ -99,7 +104,18 @@ namespace DynamicSkin {
   $window.FindName('MinimizeButton').Add_Click({$script:SkinManager.Window.WindowState='Minimized'})
   $window.FindName('MaximizeButton').Add_Click({Switch-DynamicManagerZoom $script:SkinManager.Window})
   $window.FindName('CloseWindowButton').Add_Click({$script:SkinManager.Window.Close()})
-  $window.FindName('MineIcon').Source=Read-DynamicManagerBitmap $IconPath
+  $artwork=Read-DynamicManagerBitmap $IconPath
+  if(!$artwork){$artwork=Read-DynamicManagerBitmap (Join-Path (Split-Path $PSScriptRoot -Parent) 'appearance/skin-manager.ico')}
+  $window.FindName('MineIcon').Source=$artwork
+  $window.Resources['IconProgressTemplate']=[DynamicSkin.IconProgress]::TemplateFor($artwork)
+  $window.FindName('PreviewVideo').Add_MediaOpened({
+    param($video,$e)
+    $owner=[Windows.Window]::GetWindow($video)
+    if($owner -and $video.Source){
+      $owner.FindName('PreviewProgress').Value=100
+      $owner.FindName('PreviewLoading').Visibility='Collapsed'
+    }
+  })
   foreach($asset in @(
     @('BrandWordmark','codexpage-wordmark.png'),
     @('ConfirmationWordmark','codexpage-wordmark.png'),
@@ -368,6 +384,7 @@ function Show-DynamicSkinManager {
     $script:SkinManager.Workspace=$window.Resources['MineCodexWorkspace']
     Initialize-DynamicStudioControls
     Update-DynamicManagerButtons
+    if(!$script:SkinManager.StartupStarted -and !$script:SkinManager.Busy){Show-DynamicManagerProgress '正在读取壁纸库…'}
     $windowLife=@{closed=$false;frame=$null}
     $window.Add_Closed({$windowLife.closed=$true;if($windowLife.frame){$windowLife.frame.Continue=$false}}.GetNewClosure())
     $null=$window.ShowDialog()

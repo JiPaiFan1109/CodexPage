@@ -5,6 +5,31 @@ import { createEditorSession } from '../engine/minecodex/editor-session.mjs';
 const origin = 'https://minecodex.test/index.html';
 const envelope = (type, payload = {}, id = 'request') => JSON.stringify({ v: 1, id, type, payload });
 
+test('theme progress stays on its originating editor request and never replaces a terminal response', async () => {
+  const session = createEditorSession({
+    store: { load: async () => ({ work: {}, revision: 0 }) }, workId: 'fixture', getAppearance: () => ({}),
+    async getPreset(key, report) {
+      report?.({ done: 0, total: 100 });
+      report?.({ done: 37, total: 100 });
+      if (key === 'broken') throw Error('fixture verification failed');
+      return { key, work: { assets: [] } };
+    },
+  });
+  await session.receive(origin, envelope('editor.ready'));
+  const events = [];
+  const report = (id, progress) => events.push([id, progress.done]);
+  const [failed, ok, legacy] = await Promise.all([
+    session.receive(origin, envelope('theme.install', { key: 'broken' }, 'a'), undefined, report),
+    session.receive(origin, envelope('theme.install', { key: 'bit' }, 'b'), undefined, report),
+    session.receive(origin, envelope('theme.install', { key: 'term' }, 'c')),
+  ]);
+  assert.deepEqual(events, [['a', 0], ['a', 37], ['b', 0], ['b', 37]]);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error.code, 'io-failed');
+  assert.equal(ok.payload.theme.key, 'bit');
+  assert.equal(legacy.payload.theme.key, 'term');
+});
+
 test('validates and serializes browser messages with explicit dirty and close transitions', async () => {
   let revision = 1;
   let work = { meta: { name: '原稿' } };

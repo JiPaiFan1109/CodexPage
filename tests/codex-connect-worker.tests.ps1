@@ -108,9 +108,13 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
       Assert ($probe -and $script:SkinManager.ProbeAsync -and -not $script:SkinManager.Busy -and -not $script:SkinManager.Worker) 'Read-only probe must have its own worker and leave shared actions available'
       Start-DynamicManagerWork ConnectionProbe
       Assert ([object]::ReferenceEquals($probe,$script:SkinManager.ProbeWorker)) 'Duplicate probe replaced a pending check'
+      Assert ($controls.ConnectionLoading.Visibility -eq 'Collapsed') 'An automatic probe unexpectedly interrupted browsing'
+      Start-DynamicManagerWork ConnectionProbe Manual
+      Assert ([object]::ReferenceEquals($probe,$script:SkinManager.ProbeWorker) -and $controls.ConnectionLoading.Visibility -eq 'Visible' -and $controls.ConnectionProgress.Value -eq 50) 'Manual recheck did not attach to the running probe'
       $deadline=[datetime]::UtcNow.AddSeconds(15)
       while(-not $script:SkinManager.ProbeAsync.IsCompleted){if([datetime]::UtcNow -gt $deadline){throw 'Pending probe timed out'};Start-Sleep -Milliseconds 30}
       Complete-DynamicConnectionProbe
+      Assert ($controls.ConnectionLoading.Visibility -eq 'Collapsed') 'Manual probe meter did not clear'
       Assert (-not $script:SkinManager.ProbeWorker -and -not $script:SkinManager.ProbeAsync -and -not $script:SkinManager.ProbeRunspace -and -not $script:SkinManager.ProbeTimer.IsEnabled) 'Finished probe did not release resources'
       Assert ($script:SkinManager.Connection.Reason -eq 'connected' -and $controls.ConnectionLabel.Text -eq '连接成功') 'Pending worker did not recover after visible verification'
       Assert ($controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Confirmed rendering must dismiss the waiting prompt'

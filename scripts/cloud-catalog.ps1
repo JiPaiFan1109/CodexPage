@@ -94,7 +94,7 @@ function Get-DynamicBundledCloudEntries {
 }
 
 function Invoke-DynamicCloudRequest {
-  param([string]$Url, [string]$OutFile, [int]$TimeoutSeconds = 30, [long]$Limit = 4MB)
+  param([string]$Url, [string]$OutFile, [int]$TimeoutSeconds = 30, [long]$Limit = 4MB, [scriptblock]$OnBytes)
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $request = [Net.HttpWebRequest]::Create($Url)
   $request.Timeout = $TimeoutSeconds * 1000; $request.ReadWriteTimeout = $TimeoutSeconds * 1000
@@ -110,6 +110,7 @@ function Invoke-DynamicCloudRequest {
         $total += $read
         if ($total -gt $Limit) { throw '云端数据超出预期大小。' }
         $target.Write($buffer, 0, $read)
+        if ($OnBytes) { & $OnBytes $total }
       }
       if (-not $OutFile) { return , $target.ToArray() }
     } finally { $target.Dispose(); $stream.Dispose() }
@@ -131,16 +132,33 @@ function Save-DynamicCloudBlob {
   if (Test-Path -LiteralPath $Destination -PathType Leaf) {
     $length = ([IO.FileInfo]::new($Destination)).Length
     if ($length -gt 0 -and $length % $script:DynamicCloudChunk -eq 0 -and $length -lt $Size) { $done = [int]($length / $script:DynamicCloudChunk) }
-    elseif ($length -eq $Size -and (Get-DynamicFileSha256 $Destination) -ceq $Sha256) { return }
+    elseif ($length -eq $Size -and (Get-DynamicFileSha256 $Destination) -ceq $Sha256) {
+      if ($Progress) { & $Progress 99 }
+      return
+    }
     else { [IO.File]::Delete($Destination) }
   }
   $part = $Destination + '.part'
+  # Count the retained prefix exactly once. A retried part may repeat bytes,
+  # so only emit a new high-water mark. Installation and verification own 100%.
+  $transfer = @{ Offset = [long]$done * $script:DynamicCloudChunk; Last = 0 }
+  $onBytes = if ($Progress) {
+    {
+      param([long]$Received)
+      $percent = [Math]::Min(99, [int][Math]::Floor(100.0 * ($transfer.Offset + $Received) / $Size))
+      if ($percent -gt $transfer.Last) {
+        $transfer.Last = $percent
+        & $Progress $percent
+      }
+    }.GetNewClosure()
+  }
+  if ($onBytes) { & $onBytes 0 }
   for ($index = $done; $index -lt $count; $index++) {
     $expected = [Math]::Min($script:DynamicCloudChunk, $Size - $index * $script:DynamicCloudChunk)
     $attempt = 0
     while ($true) {
       try {
-        Invoke-DynamicCloudRequest -Url ($BaseUrl + '/v1/parts/' + $Sha256 + '/' + $index) -OutFile $part -Limit $expected
+        Invoke-DynamicCloudRequest -Url ($BaseUrl + '/v1/parts/' + $Sha256 + '/' + $index) -OutFile $part -Limit $expected -OnBytes $onBytes
         if (([IO.FileInfo]::new($part)).Length -ne $expected) { throw '云端分片大小不符。' }
         break
       } catch {
@@ -152,7 +170,7 @@ function Save-DynamicCloudBlob {
     $output = [IO.File]::Open($Destination, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $bytes = [IO.File]::ReadAllBytes($part); $output.Write($bytes, 0, $bytes.Length) } finally { $output.Dispose() }
     [IO.File]::Delete($part)
-    if ($Progress) { & $Progress ([int][Math]::Floor(($index + 1) * 100.0 / $count)) }
+    $transfer.Offset += $expected
   }
   if (([IO.FileInfo]::new($Destination)).Length -ne $Size -or (Get-DynamicFileSha256 $Destination) -cne $Sha256) {
     [IO.File]::Delete($Destination)
@@ -314,7 +332,10 @@ function Save-DynamicCloudWallpaper {
       if ([IO.Directory]::Exists($stage)) { Assert-DreamSkinNoReparseComponents -Path $stage; Remove-Item -LiteralPath $stage -Recurse -Force }
     }
   }
-  if ($Report) { & $Report ('“' + $label + '”已下载，可以应用了。') }
+  if ($Report) {
+    & $Report ('@cloud-progress:' + $Id + ':100')
+    & $Report ('“' + $label + '”已下载，可以应用了。')
+  }
 }
 
 # Library items followed by cloud wallpapers that have not been downloaded yet.

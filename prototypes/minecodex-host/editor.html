@@ -440,7 +440,11 @@ svg.i{width:17px;height:17px;stroke-width:1.75}
 .brand .wm{height:19px}
 .saved{display:inline-block;flex:0 1 auto;min-width:0;max-width:min(340px,26vw);height:26px;line-height:26px;padding:0 11px 0 9px;background:var(--soft);color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .saved::before{content:"";display:inline-block;vertical-align:middle;margin:-2px 7px 0 2px;width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
-.saved[data-state=busy]::before{background:var(--mute);box-shadow:none}
+.saved[data-state=busy]::before{display:none}
+.topl .cp-icon-progress{--cp-icon:25px;--cp-number:11px;--cp-gap:1px;color:var(--ink);min-width:32px}
+.topl .pending-asset{display:flex;align-items:center;gap:10px;min-width:0;color:var(--mute);font-size:12px}
+.topl .pending-asset>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topl:has(.pending-asset)>:is(.saved,.cp-icon-progress){display:none!important}
 .saved[data-state=warn]::before{background:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 18%,transparent)}
 #sceneSeg{transition:opacity .25s}
 .app:not(.f-scenes) #sceneSeg{visibility:hidden;opacity:0;max-width:0;padding:0;overflow:hidden}
@@ -576,6 +580,8 @@ dialog.libdlg{width:min(660px,calc(100vw - 48px))}
 .libname{max-width:100%;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .libmeta{font-size:12px;color:var(--mute)}
 .libnote{margin:16px 0 6px;font-size:12.5px;color:var(--mute);text-align:center}
+.libnote .cp-icon-progress{--cp-icon:60px;--cp-number:16px;--cp-gap:4px;color:var(--ink);margin:0 auto 8px}
+.libnote .cp-icon-progress+span{display:block;overflow-wrap:anywhere}
 .libpage{font-size:12.5px;color:var(--mute)}
 /* quick module editing (2026-11-15): font, size, colour and position right in the module card */
 .qf{display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:8px;margin:9px 0}
@@ -1356,7 +1362,7 @@ dialog::backdrop{background:color-mix(in srgb,var(--ink) 30%,transparent);backdr
 
 .qtile .install-mark{position:absolute;inset:0;display:grid;place-items:center;background:rgba(7,18,41,.25);border-radius:inherit}
 .qtile .install-mark svg{box-sizing:border-box;padding:4px;background:#fffffff0;width:23px;height:23px;border-radius:50%;color:#17243e}
-.qtile[aria-busy=true] .install-mark{background:#09213fb0;color:white;font-size:12px;font-weight:550}
+.qtile[aria-busy=true] .install-mark{container-type:size;background:#09213fc9;color:white;--cp-icon:clamp(14px,100cqh - 22px,46px);--cp-number:12px;--cp-gap:2px}
 </style>
 <style>
 /* Companion roster and checked PNG import. */
@@ -1399,9 +1405,9 @@ html[data-host-night]{--pu-ok:#8ee3c3;--pu-bad:#ffacab;--pu-tint:#462e3a;--pu-go
 #quick .pu-status summary{margin-top:4px;color:var(--pu-bad);cursor:pointer}
 #quick .pu-status ul{padding-left:16px;overflow:auto;max-height:132px;overscroll-behavior:contain;margin:5px 0 0;font-size:12px}
 #quick .pu-status ul li{margin:0 0 5px}
-#quick .pu-loader{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:puSpin .8s linear infinite}
+#quick .pu-import .cp-icon-progress{--cp-icon:19px;--cp-number:10px;--cp-gap:0px}
+#quick .is-busy .pu-import:disabled{opacity:1}
 @keyframes puEnter{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
-@keyframes puSpin{to{transform:rotate(360deg)}}
 @container (width < 269px){
  #quick .pu-card{padding:8px 10px 10px}
  #quick .pu-lead strong{font-size:13px}
@@ -1736,6 +1742,7 @@ html[data-host-night]{--pu-ok:#8ee3c3;--pu-bad:#ffacab;--pu-tint:#462e3a;--pu-go
  if(typeof module!=='undefined')module.exports=api;else root.sendMarks=api;
 })(globalThis);
 </script>
+<script src="icon-progress.js"></script>
 <script src="fortune-cards.js"></script>
 <script src="work-summary.js"></script>
 <script src="todo-view.js"></script>
@@ -2748,7 +2755,36 @@ function restoreEdit(from,to){
 }
 function undo(){restoreEdit(S.undo,S.redo)}
 function redo(){restoreEdit(S.redo,S.undo)}
-let saveT;function save(){$('#saved').textContent='正在保存…';clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('minecodex-draft',JSON.stringify(W()));$('#saved').textContent='已自动保存'}catch(e){$('#saved').textContent=e?.name==='SecurityError'?'预览草图，不会保存':'保存失败，素材可能过大'}},400)}
+let statusProgress,statusEnd;
+function setEditorStatus(text,percent){
+  const status=$('#saved');
+  clearTimeout(statusEnd);
+  const clear=()=>{
+    statusProgress?.remove();statusProgress=null;
+    status.dataset.state=text.startsWith('已')?'ok':'warn';
+  };
+  status.title=status.textContent=text;
+  if(percent==null||(!statusProgress&&percent===100)){clear();return}
+  if(!statusProgress){
+    statusProgress=createCodexPageProgress(text);
+    status.before(statusProgress);
+  }
+  status.dataset.state='busy';
+  statusProgress.setAttribute('aria-label',text);
+  statusProgress.setProgress(percent);
+  if(percent===100)statusEnd=setTimeout(clear,240);
+}
+let saveT;
+function save(){
+  setEditorStatus('正在保存…',0);
+  clearTimeout(saveT);
+  saveT=setTimeout(()=>{
+    try{
+      localStorage.setItem('minecodex-draft',JSON.stringify(W()));
+      setEditorStatus('已自动保存',100);
+    }catch(e){setEditorStatus(e?.name==='SecurityError'?'预览草图，不会保存':'保存失败，素材可能过大')}
+  },400);
+}
 
 function draw(opt={}){
   // A text being typed over in the stage is kept before the stage is rebuilt.
@@ -3443,7 +3479,7 @@ function isLaunchL(l){return l.scenes.includes('launch')}
 const LOOKS=[];
 // The worker sends validated catalog entries in display order. Local keys are always namespaced.
 const KEPT_LOOKS=[],PILLAR_LOOKS=[],PRESET_MEDIA=new Set();
-let downloadableThemes=[],installTheme=null,installingKey='';
+let downloadableThemes=[],installTheme=null,installingKey='',installingProgress;
 function setDownloadThemes(rows,install){
   downloadableThemes=Array.isArray(rows)?rows:[];
   installTheme=install;
@@ -3462,21 +3498,24 @@ function presetCover(key){
 function downloadTile(key,name){
   const busy=installingKey===key;
   const cover='background:center/cover no-repeat url("'+presetCover(key)+'")';
-  const badge=h('span',{class:'install-mark'},busy?'下载中':icon('down'));
+  const badge=h('span',{class:'install-mark'},busy?installingProgress:icon('down'));
   const button=qtile(name,false,cover,badge,async()=>{
     if(installingKey||!installTheme)return;
     installingKey=key;
+    installingProgress=createCodexPageProgress('下载'+name);
     const before=S.work,page=S.qopen,current=S.work.theme.look;
     renderQuick();
     try{
-      const result=await installTheme(key);
+      const result=await installTheme(key,installingProgress.setProgress);
       setLocalThemes([result],assetLimit,openingTimings);
       if(!KEPT_LOOKS.includes(key))throw new Error('主题加载失败');
+      installingProgress.setProgress(100);
       if(S.work===before&&S.qopen===page&&S.work.theme.look===current)applyLook(key);
       else toast(name+' 已下载到作品库');
     }catch{toast('下载失败，请检查网络后重试');}
     finally{
       installingKey='';
+      installingProgress=null;
       renderQuick();
       if(S.qopen==='theme')requestAnimationFrame(()=>$('#quick [data-look="'+key+'"]')?.focus({preventScroll:true}));
     }
@@ -4822,10 +4861,7 @@ new ResizeObserver(()=>{fitStage();requestAnimationFrame(placeSelTools)}).observ
   try{if(localStorage.getItem('minecodex-editor-hint')==='seen')$('#app').classList.add('hint-seen')}catch{}
   try{const v=localStorage.getItem('minecodex-editor-timeline-h');if(/^\d+px$/.test(v||'')){$('#tl').style.setProperty('--tlh',v);$('#tl').classList.add('sized')}}catch{}
   $('#bSim').onclick=()=>$('#pvSim').click();
-  // The dot beside the save status follows its text: saved, saving, or a problem.
-  const status=$('#saved');
-  const mark=()=>{const t=status.textContent;status.dataset.state=t.startsWith('已')?'ok':t.startsWith('正在')?'busy':'warn';status.title=t};
-  new MutationObserver(mark).observe(status,{childList:true,characterData:true,subtree:true});mark();
+  $('#saved').title=$('#saved').textContent;
   followWorkDepth();
   // Inspector groups: the first stays open, the rest open on demand and are remembered by title.
   const opened=new Set();

@@ -17,8 +17,9 @@ const html = await readFile(path.join(host,'editor.html'),'utf8');
 await mkdir(output,{recursive:true});
 await mkdir(stageDir);
 await writeFile(path.join(stageDir,'index.html'),html);
+await copyFile(path.join(base,'appearance','skin-manager.ico'),path.join(stageDir,'skin-manager.ico'));
 for (const [,name] of html.matchAll(/<script src="([a-z-]+\.js)"><\/script>/g)) {
-  const file = ['work-summary.js','todo-view.js','fortune-cards.js','buddy-sheet.js'].includes(name) ?
+  const file = ['work-summary.js','todo-view.js','fortune-cards.js','buddy-sheet.js','icon-progress.js'].includes(name) ?
     path.join(engine,name.replace('.js','.cjs')) : path.join(host,name);
   await copyFile(file,path.join(stageDir,name));
 }

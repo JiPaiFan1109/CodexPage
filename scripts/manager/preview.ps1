@@ -1,5 +1,6 @@
 ﻿function Stop-DynamicManagerPreview {
   $ui=$script:SkinManager
+  if($ui.Controls.PreviewLoading){$ui.Controls.PreviewLoading.Visibility='Collapsed'}
   $ui.Controls.PreviewVideo.Stop()
   $ui.Controls.PreviewVideo.Close()
   $ui.Controls.PreviewVideo.Source=$null
@@ -22,9 +23,12 @@ function Show-DynamicCodexPreview {
   Close-DynamicStudioMenus
   Update-DynamicManagerSelection
   if($ui.Selected.Kind -eq 'Video' -and $ui.Selected.IsAvailable){
+    $ui.Controls.PreviewProgress.Value=0
+    $ui.Controls.PreviewLoading.Visibility='Visible'
     $ui.Controls.PreviewVideo.Source=[uri]$ui.Selected.MediaPath
     $ui.Controls.PreviewVideo.Visibility='Visible'
     $ui.Controls.PreviewVideo.Play()
+    $ui.Controls.PreviewProgress.Value=50
     $ui.Playing=$true
   }
   if(-not $wasVisible){Show-DynamicFocusTransition $ui.Controls.PreviewOverlay}
