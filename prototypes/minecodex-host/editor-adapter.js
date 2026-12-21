@@ -349,8 +349,8 @@
   // elsewhere one picture or video becomes the opening or the background.
   function dropUse() {
     if (feat('layers')) return { text: '松开鼠标，放进素材库' };
-    if (S.qopen === 'launch' || S.scene === 'launch') return { text: '松开鼠标，设为启动画面', place: setLaunchMedia };
-    return { text: '松开鼠标，换成背景', place: setBackground };
+    if (S.qopen === 'launch' || S.scene === 'launch') return { text: '松开鼠标，设为启动画面', place: launchChoice() };
+    return { text: '松开鼠标，换成背景', place: backgroundChoice() };
   }
   const dropBlocked = () => closing || windowClosing || S.preview || document.querySelector('dialog[open]');
   const usableType = /^(?:image\/(?:png|jpeg|gif|webp)|video\/(?:mp4|webm))$/;
@@ -395,8 +395,7 @@
       added.push(result.payload.asset);
     }
     if (added.length && place) {
-      place(added[0]);
-      if (usable.length > 1) toast(`已使用「${added[0].name}」。这里一次只能放一个，其余 ${usable.length - 1} 个没有导入。`, 4800);
+      if (place(added[0]) !== false && usable.length > 1) toast(`已使用「${added[0].name}」。这里一次只能放一个，其余 ${usable.length - 1} 个没有导入。`, 4800);
     } else if (added.length) {
       S.left = 'assets';
       segSet('#leftTabs', 'assets');
@@ -410,6 +409,8 @@
 
   // The wallpaper library picker: same dialog look as the rest of the editor, filtered by kind.
   function openLibrary() {
+    const target = S.assetCb;
+    const forget = () => { if (S.assetCb === target) S.assetCb = null; };
     const dialog = h('dialog', { class: 'mcdlg libdlg', 'aria-label': '从壁纸库选用素材' });
     const filter = h('div', { class: 'seg sm', 'aria-label': '素材类型' });
     for (const [value, label] of [['', '全部'], ['image', '图片'], ['video', '视频']]) {
@@ -428,7 +429,7 @@
       h('div', { class: 'db' }, filter, list, status), foot);
     dialog.addEventListener('close', () => {
       dialog.remove();
-      S.assetCb = null;
+      forget();
     }, { once: true });
     document.body.append(dialog);
     dialog.showModal();
@@ -474,10 +475,12 @@
           for (const option of filter.children) option.disabled = true;
           previous.disabled = next.disabled = true;
           const release = holdImport();
-          const picked = await libraryRequest('library.use', { libraryId: item.id }, `正在复制“${item.name}”…`);
-          // Closing the dialog gives up the card this copy was meant for.
+          let picked;
+          try { picked = await libraryRequest('library.use', { libraryId: item.id }, `正在复制“${item.name}”…`); }
+          finally { release(); }
+          // Closing the dialog gives up the card this copy was meant for. Its close event may still be on the way.
+          if (!dialog.open) forget();
           const waiting = !!S.assetCb;
-          release();
           if (picked.ok) {
             const added = addAsset(picked.payload.asset);
             if (dialog.open) dialog.close();
@@ -521,10 +524,7 @@
     S.work = reply.payload.work;
     for (const [assetId, url] of Object.entries(reply.payload.assetUrls ?? {})) ASSET_URL.set(assetId, url);
     buddyLibrary.setOwned(reply.payload.companions ?? []);
-    window.mcImportCompanion = () => {
-      const release = holdImport();
-      return request('asset.import', { kinds: ['image'], purpose: 'companion' }).finally(release);
-    };
+    window.mcImportCompanion = () => request('asset.import', { kinds: ['image'], purpose: 'companion' });
     setLocalThemes(reply.payload.themes,reply.payload.limits?.assets,reply.payload.openingTimings);
     setDownloadThemes(reply.payload.downloads, async (key, onProgress) => {
       const generation = change;

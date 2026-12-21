@@ -252,6 +252,45 @@ try {
   assert.deepEqual(await page.evaluate(() => window.landed), [], 'a cancelled choice was applied');
   assert.equal(await background(), 'second.png');
   assert.deepEqual((await askToClose('close-copied')).at(-1), { saved: true });
+  // The copy may arrive after the dialog closed but before its close event.
+  await page.evaluate(() => { window.landed = []; openLib(asset => window.landed.push('closing')); });
+  await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
+  const racing = hold('library.use');
+  await page.locator('.libcard').click();
+  await page.waitForFunction(() => document.querySelector('.libcard').disabled, null, { timeout: 5000 });
+  await page.evaluate(() => {
+    // Keep the close event back until the copy has been handled.
+    const dialog = document.querySelector('.libdlg');
+    window.lateClose = new Promise(resolve => dialog.addEventListener('close', event => {
+      if (event.isTrusted) { event.stopImmediatePropagation(); resolve(); }
+    }, { capture: true }));
+    dialog.close();
+  });
+  await page.evaluate(() => window.lateClose);
+  racing();
+  await page.waitForFunction(() => !importPending(), null, { timeout: 5000 });
+  await page.evaluate(() => document.querySelector('.libdlg')?.dispatchEvent(new Event('close')));
+  assert.deepEqual(await page.evaluate(() => window.landed), [], 'a copy was applied after its dialog closed');
+
+  // A choice made while a dropped file is still being copied is the newer one.
+  const lateCopy = async (prepare, meanwhile) => {
+    await page.evaluate(prepare);
+    const slowly = hold('asset.import');
+    await drop(['second.png']);
+    await page.locator('.pending-asset').waitFor({ timeout: 5000 });
+    await page.evaluate(meanwhile);
+    slowly();
+    await page.waitForFunction(() => !importPending(), null, { timeout: 5000 });
+    await toast('放进了素材库');
+  };
+  await lateCopy(() => { S.qopen = 'launch'; renderQuick(); }, () => chooseLaunch('none'));
+  assert.equal(await page.evaluate(() => W().launch.when), 'never', 'a dropped opening replaced a newer choice');
+  assert.equal(await page.evaluate(() => W().layers.some(l => l.name === '启动图片')), false);
+  await lateCopy(() => { undo(); S.qopen = 'theme'; renderQuick(); }, () => clearBackground());
+  assert.equal(await page.evaluate(() => !!bgLayer()), false, 'a dropped background replaced a newer choice');
+  await page.evaluate(() => undo());
+  assert.equal(await background(), 'second.png');
+  before = imports();
   await page.evaluate(() => window.mcOpenLibrary());
   await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
   await drop(['晨光 一.png']);

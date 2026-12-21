@@ -4090,6 +4090,12 @@ function applyFeatures(save){
 // S.importing counts work without its own notice: library copies, sprite sheets and reading a video's length.
 function importPending(){return S.importing>0||!!$('.topl .pending-asset')}
 function holdImport(){let held=true;S.importing=(S.importing||0)+1;return ()=>{if(held){held=false;S.importing--}}}
+// A file can take a while to arrive. What the user changed since asking for it wins.
+function launchState(){return JSON.stringify([W().launch,W().layers.filter(isLaunchL)])}
+function backgroundState(){return JSON.stringify([W().theme.look,W().layers.filter(l=>l.part==='bg'&&!isLaunchL(l))])}
+function keptNewer(){toast('你后来又改了设置，素材只放进了素材库。',4200);return false}
+function launchChoice(){const before=launchState();return a=>setLaunchMedia(a,before)}
+function backgroundChoice(){const before=backgroundState();return a=>backgroundState()===before?setBackground(a):keptNewer()}
 function pickAsset(cb){if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;$('#fileIn').click()}
 function openLib(cb){if(!window.mcOpenLibrary){toast('从 CodexPage 打开编辑器时，可以从壁纸库选择。');return}if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;window.mcOpenLibrary()}
 function assetAdded(a){const cb=S.assetCb;S.assetCb=null;if(cb&&a)cb(a);return !!cb}
@@ -4321,8 +4327,8 @@ function quickBackground(){
       h('span',{},l?(a?.kind==='video'?'视频':'图片')+' · 全天使用':'更换背景会保留当前的模块和启动动画。'))),
     options.length?qf('主题背景',...options):null,
     h('div',{class:'qrow'},
-      h('button',{class:'btn sm',onclick:()=>pickAsset(setBackground)},icon('pc'),'从电脑选择'),
-      h('button',{class:'btn sm',disabled:!lib,title:lib?null:'从 CodexPage 打开编辑器时可用',onclick:()=>openLib(setBackground)},icon('lib'),'从壁纸库选择')),
+      h('button',{class:'btn sm',onclick:()=>pickAsset(backgroundChoice())},icon('pc'),'从电脑选择'),
+      h('button',{class:'btn sm',disabled:!lib,title:lib?null:'从 CodexPage 打开编辑器时可用',onclick:()=>openLib(backgroundChoice())},icon('lib'),'从壁纸库选择')),
     !l&&window.mcFileDrop&&!feat('layers')?h('p',{class:'qnote'},'也可以把图片或视频直接拖进来。'):null,
     l?h('p',{class:'qnote'},'正在使用自己的背景。',h('button',{class:'link',onclick:clearBackground},'改回主题背景')):null);
 }
@@ -4501,7 +4507,7 @@ function chooseLaunch(k){
     edit(()=>W().launch.when='never',null,{insp:true});
     if(S.scene==='launch'&&(!feat('scenes')||S.openingTarget))setScene(back);
     return}
-  if(k==='video'){pickAsset(setLaunchMedia);return}
+  if(k==='video'){pickAsset(launchChoice());return}
   const r=presetLaunch(k);
   if(edit(()=>{const w=W();w.layers=[...w.layers.filter(l=>!isLaunchL(l)),...r.layers];
     for(const a of r.assets)if(!w.assets.some(x=>x.id===a.id))w.assets.push(a);
@@ -4509,7 +4515,8 @@ function chooseLaunch(k){
     w.launch={...w.launch,style:k,duration:r.duration,when:w.launch.when==='never'?'always':w.launch.when};S.sel=null},null,{insp:true})===false)return;
   if(r.layers.length)playLaunch();
 }
-function setLaunchMedia(a){
+function setLaunchMedia(a,before=launchState()){
+  if(launchState()!==before)return keptNewer();
   const finish=sec=>{const dur=Math.max(1,Math.min(12,Math.round((Number.isFinite(sec)&&sec>0?sec:6)*2)/2));
     edit(()=>{const w=W();w.layers=[...w.layers.filter(l=>!isLaunchL(l)),L('media',LAUNCH({name:a.kind==='video'?'启动视频':'启动图片',part:'mine',start:0,end:dur,props:{asset:a.id,fit:'cover'},motion:{enter:'fade',ed:.4}}))];
       prunePresetAssets(w);
@@ -4518,10 +4525,9 @@ function setLaunchMedia(a){
   const url=assetUrl(W(),a.id);
   if(a.kind!=='video'||!url){finish(4);return}
   const v=document.createElement('video'),release=holdImport();let done=false;
-  // The user may choose another opening, undo or turn it off before the length is known.
-  const state=()=>JSON.stringify([W().launch,W().layers.filter(isLaunchL)]),before=state();
   const go=sec=>{if(done)return;done=true;v.removeAttribute('src');v.load();release();
-    if(state()===before&&W().assets.some(x=>x.id===a.id))finish(sec)};
+    if(!W().assets.some(x=>x.id===a.id))return;
+    if(launchState()===before)finish(sec);else keptNewer()};
   v.muted=true;v.preload='metadata';v.onloadedmetadata=()=>go(v.duration);v.onerror=()=>go(6);setTimeout(()=>go(6),2000);v.src=url;
 }
 // Plays the launch scene once in the stage, then returns to the page being edited.

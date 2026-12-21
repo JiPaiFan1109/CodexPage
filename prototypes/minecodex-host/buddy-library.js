@@ -366,6 +366,8 @@ async function start(layer,read){
  if(active||S.preview||S.sel!==id||current()?.dataset.puTarget!==id)return;
  const job=active={id,layer,before:layer.props.asset,progress:createCodexPageProgress('导入精灵图')};
  errorsByTarget.delete(id);lastByTarget.delete(id);update();
+ // Leaving the editor waits until the sheet has been read and applied.
+ const release=holdImport();
  let focus=true;
  try{
   const pending=read();
@@ -404,6 +406,7 @@ async function start(layer,read){
  }catch{
   if(sameLayer(job))errorsByTarget.set(id,{on:job.before,error:problem('无法读取精灵图','请重新导出透明 PNG 后再试。原玩偶已保留。')});
  }finally{
+  release();
   if(active===job)active=null;
   update();
   if(focus&&!job.stale)focusPanel(id);
