@@ -311,7 +311,7 @@
   },
   {
     "Code": "D15-damaged",
-    "Pattern": "媒体转换失败.*(Invalid data found|moov atom not found|could not find codec parameters)",
+    "Pattern": "(?s)媒体转换失败.*(Invalid data found|moov atom not found|could not find codec parameters)",
     "Message": "文件已损坏或没有下载完整，无法读取。请确认它能正常播放，重新下载或导出后再导入。"
   },
   {

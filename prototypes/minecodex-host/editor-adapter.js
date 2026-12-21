@@ -94,11 +94,16 @@
 
   async function saveForWindowClose(token) {
     const started = performance.now();
-    let saved = false;
+    let saved = false, importing = false;
     windowClosing = true;
     try {
       await commitInlineEditor();
       saved = await flush() && persisted === change;
+      // The work is safe, but a file that is still being copied would be lost without a word.
+      if (saved && importPending()) {
+        importing = true;
+        saved = false;
+      }
       // The host waits for this reply, so the library thumbnail gets a short time budget.
       const budget = 1400 - (performance.now() - started);
       if (saved && budget > 0 && !closing && change > 0) {
@@ -112,7 +117,7 @@
     }
     finally {
       windowClosing = false;
-      api.postMessage({ v: 1, id: token, type: 'editor.closeResult', payload: { saved } });
+      api.postMessage({ v: 1, id: token, type: 'editor.closeResult', payload: importing ? { saved, importing } : { saved } });
     }
   }
 
@@ -240,6 +245,8 @@
 
   async function close(apply = false) {
     if (closing) return;
+    // The window's own close button still offers to give the import up.
+    if (importPending()) { toast('素材仍在导入，请等它完成后再离开编辑器。', 4200); return; }
     closing = true;
     try {
       await commitInlineEditor();

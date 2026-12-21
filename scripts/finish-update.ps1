@@ -100,6 +100,9 @@ if($MyInvocation.InvocationName -ne '.'){
     Write-DynamicUpdateFailure $PSScriptRoot 'manager-start' $_.Exception
     $message='安装流程已结束，但 CodexPage 未能正常打开。请从开始菜单手动打开；若仍失败，请重新下载安装。'
     try{Save-DynamicUpdateResult $InstallRoot @{Success=$false;Message=$message}}catch{}
+    # The launcher refuses to start while these are held. Release them first,
+    # so the user can follow the advice while this message is still open.
+    $stageLease.Dispose();$session.Dispose()
     Add-Type -AssemblyName PresentationFramework
     [Windows.MessageBox]::Show($message,'CodexPage')|Out-Null
   }

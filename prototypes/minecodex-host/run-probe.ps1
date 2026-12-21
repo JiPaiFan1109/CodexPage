@@ -600,7 +600,7 @@ chrome.webview.addEventListener('message', event => {
         # Process information is optional. The WebView2 event and close deadline remain in force.
       }
     }.GetNewClosure()
-    $finishWindowClose={param([bool]$saved,[bool]$unconfirmed=$false)
+    $finishWindowClose={param([bool]$saved,[bool]$unconfirmed=$false,[bool]$importing=$false)
       # GetNewClosure() only captures this block's own locals. When run-probe.ps1 is called with & from the
       # manager (workspace-view.ps1), $layout, $report and $windowClose are not locals here, so the inner
       # closures below would see $null. Copy them first.
@@ -631,8 +631,9 @@ chrome.webview.addEventListener('message', event => {
             $layout.Close()
             return
           }
-          $title=if($unconfirmed){'尚未确认保存'}else{'保存失败'}
-          $message=if($unconfirmed){'尚未收到保存确认。选择“否”返回编辑器查看保存状态，选择“是”关闭窗口，未保存的更改可能丢失。'}
+          $title=if($importing){'素材仍在导入'}elseif($unconfirmed){'尚未确认保存'}else{'保存失败'}
+          $message=if($importing){'作品已保存，但素材还没有导入完成。选择“否”继续等待，选择“是”放弃这个素材并关闭。'}
+                   elseif($unconfirmed){'尚未收到保存确认。选择“否”返回编辑器查看保存状态，选择“是”关闭窗口，未保存的更改可能丢失。'}
                    else{'未能保存作品。选择“否”继续编辑，选择“是”放弃更改并关闭。'}
           $choice=[Windows.MessageBox]::Show($layout,$message,$title,
             [Windows.MessageBoxButton]::YesNo,[Windows.MessageBoxImage]::Warning,[Windows.MessageBoxResult]::No)
@@ -719,7 +720,10 @@ chrome.webview.addEventListener('message', event => {
         if($request.id -ceq $windowClose.token -and $request.payload.saved -is [bool]){
           if($request.payload.saved -and $request.payload.pendingThumbnail -is [bool] -and $request.payload.pendingThumbnail){
             $windowClose.persisted=$true
-          }else{& $finishWindowClose $request.payload.saved}
+          }else{
+            $importing=$request.payload.importing -is [bool] -and $request.payload.importing
+            & $finishWindowClose $request.payload.saved $false $importing
+          }
         }
         else{& $logRejectedMessage $messageType $messageBytes 'stale-close-result'}
         return

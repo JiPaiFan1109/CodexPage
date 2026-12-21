@@ -111,6 +111,9 @@ function Get-DynamicMediaTool {
     $path=Join-Path $cache ('bin/'+$Name+'.exe')
     if(-not (Test-DynamicMediaRuntime $cache)){
       if($Optional){return $null}
+      # Within one batch, every further file would only wait for the same failure.
+      $batch=$script:DynamicMediaBatch
+      if($batch -and $batch.ToolFailure){throw $batch.ToolFailure}
       $transfer=$script:DynamicMediaDownload
       if($transfer){$transfer.CanCancel=$true}
       try{
@@ -125,9 +128,11 @@ function Get-DynamicMediaTool {
           if($cause -is [Net.WebException] -or $cause -is [Net.Sockets.SocketException]){
             $failure=[InvalidOperationException]::new('媒体组件下载失败。',$_.Exception)
             $failure.Data['UserMessageCode']='D12-network'
+            if($batch){$batch.ToolFailure=$failure}
             throw $failure
           }
         }
+        if($batch){$batch.ToolFailure=$_.Exception}
         throw
       }finally{
         if($transfer){

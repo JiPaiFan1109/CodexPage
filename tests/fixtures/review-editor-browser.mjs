@@ -206,9 +206,28 @@ try {
   await drop(['晨光 一.png']);
   await page.waitForTimeout(300);
   assert.equal(imports(), before);
+  // Leaving now would lose the file that is still being copied.
+  const closes = () => sent.filter(message => message.type === 'editor.close').length;
+  const closed = closes();
+  for (const button of ['#bBack', '#bDone']) {
+    await page.evaluate(() => { document.querySelector('#toast').textContent = ''; });
+    await page.locator(button).click();
+    await toast('素材仍在导入');
+  }
+  assert.equal(closes(), closed, 'the editor closed during an import');
+  const askToClose = async token => {
+    await page.evaluate(token => chrome.webview.dispatchEvent(new MessageEvent('message', { data: { v: 1, type: 'host.requestClose', payload: { token } } })), token);
+    const deadline = Date.now() + 5000;
+    const replies = () => sent.filter(message => message.type === 'editor.closeResult' && message.id === token);
+    while (!replies().length && Date.now() < deadline) await page.waitForTimeout(50);
+    return replies().map(message => message.payload);
+  };
+  assert.deepEqual(await askToClose('close-importing'), [{ saved: false, importing: true }]);
   copying();
   await toast('已换成你的背景');
   assert.equal(await background(), 'second.png');
+  await page.locator('.pending-asset').waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal((await askToClose('close-imported'))[0].saved, true, 'a finished import still blocks closing');
   await page.evaluate(() => window.mcOpenLibrary());
   await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
   await drop(['晨光 一.png']);

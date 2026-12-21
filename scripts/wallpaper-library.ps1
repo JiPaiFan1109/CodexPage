@@ -394,6 +394,9 @@ function Import-DynamicWallpaperBatch {
   param([string[]]$Paths,[string]$StateRoot,[scriptblock]$Report,[hashtable]$Cancellation)
   $total=$Paths.Count
   $outcome=[pscustomobject]@{Total=$total;FirstId=$null;Added=0;Known=0;Failed=@();Skipped=0;Cancelled=$false}
+  # Files that need no conversion still import after the converter could not be prepared.
+  $script:DynamicMediaBatch=@{ToolFailure=$null}
+  try{
   for($index=0;$index -lt $total;$index++){
     if($Cancellation -and $Cancellation.Stop){$outcome.Skipped=$total-$index;break}
     $path=$Paths[$index]
@@ -422,6 +425,7 @@ function Import-DynamicWallpaperBatch {
       if($failure.Code -eq 'disk-full'){$outcome.Skipped=$total-$index-1;break}
     }
   }
+  }finally{$script:DynamicMediaBatch=$null}
   return $outcome
 }
 
