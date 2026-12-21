@@ -21,7 +21,7 @@ try{
 
   foreach($case in @(
     @{Name='network';Throw="throw [Net.WebException]::new('offline',[Net.WebExceptionStatus]::ConnectFailure)";Text='网络'},
-    @{Name='verification';Throw="throw 'FFmpeg archive SHA256 or size invalid.'";Text=''})){
+    @{Name='verification';Throw="throw 'FFmpeg archive SHA256 or size invalid.'";Text='校验|安全'})){
     [IO.File]::WriteAllText($prepare,$head+$case.Throw,[Text.UTF8Encoding]::new($true))
     [IO.File]::WriteAllText($calls,'')
     $result=Import-DynamicWallpaperBatch @($videos[0],$videos[1],$picture,$videos[2]) $state

@@ -4087,7 +4087,9 @@ function applyFeatures(save){
 
 /* asset pickers: the next imported or library item goes to the waiting card */
 // Only one import runs at a time. A second request must not take over the card the first one is for.
-function importPending(){return !!$('.topl .pending-asset')}
+// S.importing counts work without its own notice: library copies, sprite sheets and reading a video's length.
+function importPending(){return S.importing>0||!!$('.topl .pending-asset')}
+function holdImport(){let held=true;S.importing=(S.importing||0)+1;return ()=>{if(held){held=false;S.importing--}}}
 function pickAsset(cb){if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;$('#fileIn').click()}
 function openLib(cb){if(!window.mcOpenLibrary){toast('从 CodexPage 打开编辑器时，可以从壁纸库选择。');return}if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;window.mcOpenLibrary()}
 function assetAdded(a){const cb=S.assetCb;S.assetCb=null;if(cb&&a)cb(a);return !!cb}
@@ -4515,8 +4517,11 @@ function setLaunchMedia(a){
     playLaunch()};
   const url=assetUrl(W(),a.id);
   if(a.kind!=='video'||!url){finish(4);return}
-  const v=document.createElement('video');let done=false;
-  const go=sec=>{if(done)return;done=true;v.removeAttribute('src');v.load();finish(sec)};
+  const v=document.createElement('video'),release=holdImport();let done=false;
+  // The user may choose another opening, undo or turn it off before the length is known.
+  const state=()=>JSON.stringify([W().launch,W().layers.filter(isLaunchL)]),before=state();
+  const go=sec=>{if(done)return;done=true;v.removeAttribute('src');v.load();release();
+    if(state()===before&&W().assets.some(x=>x.id===a.id))finish(sec)};
   v.muted=true;v.preload='metadata';v.onloadedmetadata=()=>go(v.duration);v.onerror=()=>go(6);setTimeout(()=>go(6),2000);v.src=url;
 }
 // Plays the launch scene once in the stage, then returns to the page being edited.

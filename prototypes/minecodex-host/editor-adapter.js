@@ -473,8 +473,11 @@
           for (const card of list.children) card.disabled = true;
           for (const option of filter.children) option.disabled = true;
           previous.disabled = next.disabled = true;
-          const waiting = !!S.assetCb;
+          const release = holdImport();
           const picked = await libraryRequest('library.use', { libraryId: item.id }, `正在复制“${item.name}”…`);
+          // Closing the dialog gives up the card this copy was meant for.
+          const waiting = !!S.assetCb;
+          release();
           if (picked.ok) {
             const added = addAsset(picked.payload.asset);
             if (dialog.open) dialog.close();
@@ -518,7 +521,10 @@
     S.work = reply.payload.work;
     for (const [assetId, url] of Object.entries(reply.payload.assetUrls ?? {})) ASSET_URL.set(assetId, url);
     buddyLibrary.setOwned(reply.payload.companions ?? []);
-    window.mcImportCompanion = () => request('asset.import', { kinds: ['image'], purpose: 'companion' });
+    window.mcImportCompanion = () => {
+      const release = holdImport();
+      return request('asset.import', { kinds: ['image'], purpose: 'companion' }).finally(release);
+    };
     setLocalThemes(reply.payload.themes,reply.payload.limits?.assets,reply.payload.openingTimings);
     setDownloadThemes(reply.payload.downloads, async (key, onProgress) => {
       const generation = change;

@@ -219,7 +219,8 @@ try {
     await page.evaluate(token => chrome.webview.dispatchEvent(new MessageEvent('message', { data: { v: 1, type: 'host.requestClose', payload: { token } } })), token);
     const deadline = Date.now() + 5000;
     const replies = () => sent.filter(message => message.type === 'editor.closeResult' && message.id === token);
-    while (!replies().length && Date.now() < deadline) await page.waitForTimeout(50);
+    // The first answer may only announce that the cover is still being made.
+    while (!replies().some(message => !message.payload.pendingThumbnail) && Date.now() < deadline) await page.waitForTimeout(50);
     return replies().map(message => message.payload);
   };
   assert.deepEqual(await askToClose('close-importing'), [{ saved: false, importing: true }]);
@@ -227,7 +228,30 @@ try {
   await toast('已换成你的背景');
   assert.equal(await background(), 'second.png');
   await page.locator('.pending-asset').waitFor({ state: 'detached', timeout: 5000 });
-  assert.equal((await askToClose('close-imported'))[0].saved, true, 'a finished import still blocks closing');
+  assert.deepEqual((await askToClose('close-imported')).at(-1), { saved: true }, 'a finished import still blocks closing');
+
+  // Copying from the wallpaper library is an import as well, even after its dialog was closed.
+  await page.evaluate(() => { window.landed = []; openLib(asset => window.landed.push('first')); });
+  await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
+  const borrowing = hold('library.use');
+  await page.locator('.libcard').click();
+  await page.waitForFunction(() => document.querySelector('.libcard').disabled, null, { timeout: 5000 });
+  assert.deepEqual(await askToClose('close-copying'), [{ saved: false, importing: true }]);
+  await page.keyboard.press('Escape');
+  await page.locator('.libdlg').waitFor({ state: 'detached', timeout: 5000 });
+  // The late copy must not land in whatever the user chooses next.
+  await page.evaluate(() => openLib(asset => window.landed.push('second')));
+  await toast('正在导入上一个素材');
+  await page.evaluate(() => pickAsset(asset => window.landed.push('third')));
+  assert.equal(await page.locator('.libdlg').count(), 0);
+  await page.locator('#bBack').click();
+  await toast('素材仍在导入');
+  assert.equal(closes(), closed, 'the editor closed during a library copy');
+  borrowing();
+  await page.waitForFunction(() => !importPending(), null, { timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => window.landed), [], 'a cancelled choice was applied');
+  assert.equal(await background(), 'second.png');
+  assert.deepEqual((await askToClose('close-copied')).at(-1), { saved: true });
   await page.evaluate(() => window.mcOpenLibrary());
   await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
   await drop(['晨光 一.png']);
@@ -314,6 +338,28 @@ try {
     await page.keyboard.press('Space');
     assert.match(await page.locator('#toast').innerText(), /已载入模板/);
   }
+  // The length of an opening video arrives late. It must not undo what was chosen meanwhile.
+  let answer;
+  await page.route('**/slow-*.mp4', async route => { await new Promise(resolve => { answer = resolve; }); await route.abort(); });
+  const opening = () => page.evaluate(() => ({ when: W().launch.when, mine: W().layers.some(l => l.name === '启动视频') }));
+  const slowOpening = async (id, meanwhile) => {
+    answer = undefined;
+    await page.evaluate(id => {
+      ASSET_URL.set(id, `https://minecodex.test/${id}.mp4`);
+      edit(() => { W().launch.when = 'always'; W().layers = W().layers.filter(l => l.name !== '启动视频'); });
+      edit(() => W().assets.push({ id, name: id, kind: 'video' }));
+      setLaunchMedia(W().assets.at(-1));
+    }, id);
+    assert.equal(await page.evaluate(() => importPending()), true, 'the editor may close before the opening is set');
+    if (meanwhile) await page.evaluate(meanwhile);
+    while (!answer) await page.waitForTimeout(20);
+    answer();
+    await page.waitForFunction(() => !importPending(), null, { timeout: 5000 });
+    return opening();
+  };
+  assert.deepEqual(await slowOpening('slow-none', () => chooseLaunch('none')), { when: 'never', mine: false }, 'a late video replaced a newer choice');
+  assert.equal((await slowOpening('slow-undo', () => undo())).mine, false, 'a late video came back after undo');
+  assert.equal((await slowOpening('slow-kept', () => edit(() => { W().meta.name = '改名'; }))).mine, true, 'an unrelated edit cancelled the opening');
   assert.deepEqual(errors, []);
   console.log('PASS editor readiness, save, normalization, library loading, retry and slow copies, one import at a time, dropped files, download progress, failed verification and keyboard use');
 } finally { await browser.close(); }
