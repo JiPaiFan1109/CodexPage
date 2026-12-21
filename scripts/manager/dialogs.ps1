@@ -54,8 +54,10 @@ function Show-DynamicManagerFailure {
   $expander=$ui.Window.FindName('ProblemExpander')
   if($box -and $expander){$box.Text=$details
   $expander.Visibility='Visible'}
-  $ui.Controls.StatusText.Text=$failure.Message
-  $ui.Controls.StatusText.Visibility='Visible'
+  if($Operation -notin 'Check','Download','Update'){
+    $ui.Controls.StatusText.Text=$failure.Message
+    $ui.Controls.StatusText.Visibility='Visible'
+  }
 }
 
 function New-DynamicRenameWindow {
@@ -89,7 +91,7 @@ function New-DynamicRenameWindow {
   $field=[Windows.Controls.TextBox]::new()
   $field.Name='RenameInput'
   $field.Text=$Name
-  $field.MaxLength=240
+  $field.MaxLength=120
   $field.Padding='12,10'
   $field.Margin='0,0,0,24'
   $field.BorderBrush=[Windows.Media.BrushConverter]::new().ConvertFromString('#BCCCE0')
@@ -204,6 +206,8 @@ function Show-DynamicManagerConfirmation {
   if($ui.Window -is [Windows.Window]){
     $focus=$ui.Controls.ConfirmCancelButton
     if($NoticeOnly){$focus=$ui.Controls.ConfirmAcceptButton}
+    # A screen reader reads the focused button. Tell it what the question is.
+    [Windows.Automation.AutomationProperties]::SetHelpText($focus,$Title+' '+$Message)
     [Windows.Input.FocusManager]::SetFocusedElement($ui.Window,$focus)
   }
 }
@@ -225,6 +229,16 @@ function Complete-DynamicManagerConfirmation {
     }else{[Windows.Input.FocusManager]::SetFocusedElement($ui.Window,$null)}
   }
   if($action){& $action}
+  if($ui.PendingHandoff -or $ui.PendingUpdateNotice){Invoke-DynamicManagerPending}
+}
+
+# Reads a text aloud without moving the keyboard focus.
+function Send-DynamicAnnouncement {
+  param($Element)
+  $changed=[Windows.Automation.Peers.AutomationEvents]::LiveRegionChanged
+  if(![Windows.Automation.Peers.AutomationPeer]::ListenerExists($changed)){return}
+  $Element.UpdateLayout()
+  [Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($Element).RaiseAutomationEvent($changed)
 }
 
 function Show-DynamicManagerToast {
@@ -246,4 +260,5 @@ function Show-DynamicManagerToast {
   $script:SkinManager.ToastTimer.Stop()})}
   $ui.ToastTimer.Stop()
   if($Kind -ne 'Error'){$ui.ToastTimer.Start()}
+  Send-DynamicAnnouncement $ui.Controls.ToastMessage
 }

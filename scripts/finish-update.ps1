@@ -40,9 +40,22 @@ function Invoke-DynamicUpdateInstall {
       }
       $exitCode=$process.ExitCode
     }finally{$process.Dispose()}
-    if($exitCode -ne 0){throw ((Get-DynamicSetupFailureMessage -Code $exitCode -LogPath (Join-Path $Stage 'install.log'))+' 安装日志：'+(Join-Path $Stage 'install.log'))}
+    if($exitCode -ne 0){
+      $log=Join-Path $Stage 'install.log'
+      $reason=Get-DynamicSetupFailureMessage -Code $exitCode -LogPath $log -AsFailure
+      # Keep the private log location out of message matching and the visible diagnostics.
+      $failure=[InvalidOperationException]::new("Setup exited with $exitCode. Log: $log")
+      $failure.Data['UserMessageCode']=$reason.Code
+      throw $failure
+    }
     if($Report){& $Report '正在检查安装结果…' 75}
-    Assert-DynamicInstalledUpdate $Root $TargetVersion
+    try{Assert-DynamicInstalledUpdate $Root $TargetVersion}
+    catch{
+      # Setup has already exited successfully. A missing or unreadable installed file is a repair case too.
+      $failure=[IO.InvalidDataException]::new('安装后的版本校验失败。',$_.Exception)
+      $failure.Data['UserMessageCode']='G29'
+      throw $failure
+    }
   }finally{$lock.Dispose()}
 }
 

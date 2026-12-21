@@ -3,6 +3,7 @@ $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/media.ps1')
 Initialize-DynamicMedia -InstallRoot $repo
 . (Join-Path $repo 'engine/scripts/video-windows.ps1')
+. (Join-Path $PSScriptRoot 'support/isolated-media-locks.ps1')
 $script:handle=[pscustomobject]@{Id=408;ProcessName='WindowsUpdatesDm';HasExited=$false}
 $script:handle|Add-Member ScriptProperty StartTime {throw 'Access denied'}
 function Get-Process {param($Id);return $script:handle}

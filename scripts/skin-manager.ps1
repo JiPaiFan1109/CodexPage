@@ -17,6 +17,8 @@ $script:DynamicGalleryPageSize=8
 
 function New-DynamicSkinManagerWindow {
   param([string]$IconPath=(Join-Path (Split-Path $PSScriptRoot -Parent) 'appearance/skin-manager.ico'),[string]$StateRoot)
+  # Windows PowerShell selects older WPF behaviour, which cannot announce results to screen readers.
+  [AppContext]::SetSwitch('Switch.UseLegacyAccessibilityFeatures',$false)
   Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
   # The WPF window runs inside PowerShell; give it the manager's own taskbar identity.
   if(-not ('DynamicSkin.ManagerTaskbar' -as [type])){
@@ -108,6 +110,7 @@ namespace DynamicSkin {
   if(!$artwork){$artwork=Read-DynamicManagerBitmap (Join-Path (Split-Path $PSScriptRoot -Parent) 'appearance/skin-manager.ico')}
   $window.FindName('MineIcon').Source=$artwork
   $window.Resources['IconProgressTemplate']=[DynamicSkin.IconProgress]::TemplateFor($artwork)
+  [DynamicSkin.PreviewPlayback]::Attach($window.FindName('PreviewVideo'))
   $window.FindName('PreviewVideo').Add_MediaOpened({
     param($video,$e)
     $owner=[Windows.Window]::GetWindow($video)
@@ -198,6 +201,7 @@ function Show-DynamicSkinManager {
   param([string]$InstallRoot,[string]$StateRoot,[switch]$PrepareOnly,[switch]$OwnProcess,[scriptblock]$WindowInitializer)
   if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'CodexPage 需要在 STA 模式下运行，请使用 powershell.exe -STA 启动。'}
   $window=New-DynamicSkinManagerWindow -StateRoot $StateRoot
+  if(!$PrepareOnly){Restore-DynamicWindowPlacement $window $StateRoot}
   $controls=$window.Resources['ManagerControls']
   $script:SkinManager=@{Window=$window
   Controls=$controls
@@ -238,7 +242,7 @@ function Show-DynamicSkinManager {
     # A queued handoff or failure waits for the current prompt. Keep the
     # read-only check alive so it can dismiss the waiting-for-window prompt.
     if($ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and
-        ($ui.PendingHandoff -or $ui.PendingFailures.Count -or $ui.CloudSyncId -or $ui.SyncPending)){
+        ($ui.PendingHandoff -or $ui.PendingUpdateNotice -or $ui.PendingFailures.Count -or $ui.CloudSyncId -or $ui.SyncPending)){
       Invoke-DynamicManagerPending
       if($ui.Busy -or $ui.UpdateClosing){return}
     }
@@ -398,6 +402,7 @@ function Show-DynamicSkinManager {
   finally {
     $window.Dispatcher.Remove_UnhandledException($faultHandler)
     Save-DynamicManagerOpacity
+    if(!$PrepareOnly){Save-DynamicWindowPlacement $window $StateRoot}
     $script:SkinManager.OpacityTimer.Stop()
     $script:SkinManager.SourceTimer.Stop()
     Stop-DynamicManagerPreview

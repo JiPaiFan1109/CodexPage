@@ -33,3 +33,29 @@ Invoke-DynamicWorkAction Share @{IsAvailable=$true;Work=@{Id='test'};Id='work:te
 if($script:SkinManager.Busy -or $script:SkinManager.PendingHandoff -or $seen -cne 'failedfakeabcready'){throw 'Share cancellation stranded the update'}
 Invoke-DynamicManagerPending
 if($seen -cne 'failedfakeabcready'){throw 'Duplicate handoff'}
+
+# Windows PowerShell 5.1 can mark a caught cancellation as HadErrors without
+# returning any stream errors. Only a structured cancellation may use that case.
+function Update-DynamicManagerConnectionBadge {}
+function Update-DynamicManagerList {}
+function Show-DynamicManagerToast {param($Message,$Kind) $script:notice=$Kind}
+function Show-DynamicManagerFailure {param($Err,$Op) $script:notice=$Err.Message}
+foreach($mode in 'cancel','error','empty'){
+  $script:notice=''
+  $messages=@()
+  if($mode -eq 'error'){$messages=@([pscustomobject]@{Exception=[Exception]::new('real failure')})}
+  $worker=[pscustomobject]@{HadErrors=$true;Streams=@{Error=$messages};Receipt=@{Cancelled=($mode -ne 'empty');Message='cancelled';Items=@();Status=@{}}}
+  $worker|Add-Member ScriptMethod EndInvoke {param($async) $this.Receipt}
+  $worker|Add-Member ScriptMethod Dispose {}
+  $timer=[pscustomobject]@{}
+  $timer|Add-Member ScriptMethod Stop {}
+  $controls=@{WorkOverlay=@{Visibility='Visible'};WorkProgress=@{Value=48};StatusText=@{Text=''}}
+  $script:SkinManager=@{Busy=$true;PendingOperation='Apply';Controls=$controls;Timer=$timer;Async=@{IsCompleted=$true};
+    Queue=[Collections.Concurrent.ConcurrentQueue[string]]::new();Worker=$worker;Runspace=$worker}
+  Complete-DynamicManagerWork
+  if($script:SkinManager.Busy -or $controls.WorkOverlay.Visibility -ne 'Collapsed' -or $controls.WorkProgress.Value -eq 100){throw 'Unsuccessful apply did not release its overlay'}
+  if($mode -eq 'cancel' -and $script:notice -ne 'Info'){throw 'A cancelled apply became a false failure'}
+  if($mode -eq 'error' -and $script:notice -ne 'real failure'){throw 'Cancellation hid an actual worker error'}
+  if($mode -eq 'empty' -and (!$script:notice -or $script:notice -eq 'Info')){throw 'Unexplained worker errors must still fail'}
+}
+'PASS apply cancellation releases progress, preserving real errors'

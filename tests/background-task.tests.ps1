@@ -1,6 +1,37 @@
 ﻿$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../engine/scripts/background-task.ps1')
 function Assert($Condition,$Message){if(-not $Condition){throw $Message}}
+# Keep the scheduler deadline separate from the slow Windows PowerShell cold
+# start and Add-Type in the child. A later periodic trigger cannot rescue a
+# missed launch: the same task instance must produce the fixture PID.
+function Wait-FixtureMonitor {
+  param([int]$LaunchSeconds,[int]$PreviousLauncher=0,[int]$PreviousPid=0)
+  $deadline=[datetime]::UtcNow.AddSeconds($LaunchSeconds)
+  $name=[IO.Path]::GetFileNameWithoutExtension($spec.Executable)
+  do {
+    $running=@(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object {
+      $_.Id -ne $PreviousLauncher -and $_.Path -ieq $spec.Executable
+    })
+    if($running.Count){break}
+    Start-Sleep -Milliseconds 100
+  } while([datetime]::UtcNow -lt $deadline)
+  if($running.Count -ne 1){throw "Scheduler did not launch exactly one fixture within $LaunchSeconds seconds"}
+  $launcher=$running[0]
+  $null=$launcher.Handle
+  $deadline=[datetime]::UtcNow.AddSeconds(120)
+  $marker=Join-Path $root 'pid.txt'
+  do {
+    if($launcher.HasExited){throw 'Monitor launcher exited during fixture startup'}
+    if([IO.File]::Exists($marker)){
+      try{$value=[IO.File]::ReadAllText($marker).Trim()}catch [IO.IOException]{$value=''}
+      if($value -match '^[1-9]\d*$' -and [int]$value -ne $PreviousPid){
+        return @{Id=[int]$value;Launcher=$launcher.Id}
+      }
+    }
+    Start-Sleep -Milliseconds 250
+  } while([datetime]::UtcNow -lt $deadline)
+  throw 'Monitor PowerShell fixture startup timed out'
+}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('skin-task-'+[guid]::NewGuid().ToString('N'))
 $spec=Get-DreamSkinBackgroundTaskSpec $root
 try{
@@ -31,9 +62,8 @@ while($true){Start-Sleep -Seconds 1}
   Assert ($definition.Settings.MultipleInstances -eq 2 -and $definition.Settings.ExecutionTimeLimit -eq 'PT0S') 'Single instance and unlimited lifetime required'
   Assert (-not $definition.Settings.DisallowStartIfOnBatteries -and -not $definition.Settings.StopIfGoingOnBatteries) 'Battery power must not stop recovery'
   Assert ($definition.Triggers.Count -eq 2 -and $definition.Triggers.Item(2).Repetition.Interval -eq 'PT1M') 'Logon and repeating recovery required'
-  $deadline=[datetime]::UtcNow.AddSeconds(15)
-  while(-not (Test-Path (Join-Path $root 'pid.txt')) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
-  $first=[int](Get-Content (Join-Path $root 'pid.txt'))
+  $startup=Wait-FixtureMonitor 15
+  $first=$startup.Id
   Assert ([long](Get-Content (Join-Path $root 'console.txt')) -eq 0) 'Migrated task must start without a console'
   Assert ($task.Definition.Actions.Item(1).Arguments -ceq '--monitor') 'Task must use the GUI monitor launcher'
   $null=Enable-DreamSkinBackgroundTask $root -Start
@@ -44,8 +74,8 @@ while($true){Start-Sleep -Seconds 1}
   $definition.Triggers.Item(2).StartBoundary=[datetime]::Now.AddSeconds(8).ToString('yyyy-MM-ddTHH:mm:ss')
   $null=$folder.RegisterTaskDefinition($name,$definition,6,$spec.Sid,$null,3)
   Stop-Process -Id $first -Force
-  $deadline=[datetime]::UtcNow.AddSeconds(30)
-  do{Start-Sleep -Milliseconds 300;$next=[int](Get-Content (Join-Path $root 'pid.txt'))}while($next -eq $first -and [datetime]::UtcNow -lt $deadline)
+  $restarted=Wait-FixtureMonitor 30 $startup.Launcher $first
+  $next=$restarted.Id
   Assert ($next -ne $first -and (Get-Process -Id $next -ErrorAction SilentlyContinue)) 'Windows must restart the killed monitor without its parent'
   Disable-DreamSkinBackgroundTask $root
   $missing=$false;try{$null=$folder.GetTask($name)}catch{$missing=$true}

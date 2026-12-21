@@ -1,6 +1,7 @@
 ﻿$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/media.ps1')
 Initialize-DynamicMedia -InstallRoot (Join-Path $PSScriptRoot '..')
+. (Join-Path $PSScriptRoot 'support/isolated-media-locks.ps1')
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('背景 测试-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($root) | Out-Null

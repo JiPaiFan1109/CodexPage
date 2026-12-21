@@ -131,6 +131,49 @@ test('a missing renderer bundle disables works without throwing', { timeout: 100
   assert.match(logs[0], /renderer unavailable/);
 });
 
+test('a starting Codex gets its work before it has an interface, and the opening plays once per window', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'minecodex-early-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const name of ['bundle.js', 'selectors.json']) await writeFile(join(dir, name), '{}');
+  let selection = ID, clock = 0, fail = true;
+  const starts = [];
+  const controller = createWorkFollowerController({
+    stateRoot: dir, bundlePath: join(dir, 'bundle.js'), contractPath: join(dir, 'selectors.json'),
+    readSelection: async () => ({ id: selection }), readStamp: async () => selection,
+    follow: async (session, options) => {
+      starts.push([session.name, options.playOpening]);
+      if (fail) throw new Error('busy page');
+      session.drawn = options.onStarted;
+      return { dispose: async () => {}, updateWork: async () => {} };
+    },
+    log: () => {}, now: () => clock,
+  });
+  const sync = async (sessions, waiting, paused = false) => {
+    const before = starts.length;
+    await controller.sync(new Map(sessions), paused, waiting && new Map(waiting));
+    for (let i = 0; i < 50 && starts.length === before; i++) await new Promise(resolve => setTimeout(resolve, 2));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return starts.slice(before);
+  };
+  const page = { name: 'first', closed: false };
+  assert.deepEqual(await sync([], [['a', page]]), [['first', true]]);
+  clock = 2999;
+  assert.deepEqual(await sync([], [['a', page]]), []);
+  clock = 3000; fail = false;
+  assert.deepEqual(await sync([['a', page]]), [['first', true]], 'A failure while Codex starts must not cost half a minute');
+  assert.deepEqual(await sync([['a', page]]), []);
+  page.drawn();
+  const again = { name: 'second', closed: false };
+  assert.deepEqual(await sync([['a', again]]), [['second', false]], 'A repaired connection is no new start');
+  assert.deepEqual(await sync([['a', again]], [['b', { name: 'other', closed: false }]]), [['other', true]], 'Another window has its own opening');
+  selection = OTHER;
+  assert.deepEqual((await sync([['a', again]])).at(-1), ['second', true], 'Another work brings its own opening');
+  again.drawn();
+  await sync([['a', again]], undefined, true);
+  assert.deepEqual(await sync([['a', again]]), [['second', true]], 'So does a wallpaper that was switched on again');
+  await controller.disposeAll();
+});
+
 test('a follower that fails to start is retried after the back-off window', { timeout: 10000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'minecodex-retry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

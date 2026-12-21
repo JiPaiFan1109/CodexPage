@@ -26,16 +26,25 @@ html[data-dream-skin="active"] #codex-dream-skin-video-overlay {
   z-index: -1;
   background: rgb(3 8 18 / .58);
 }
+/* A video is dimmed by its overlay alone. Without a filter the graphics driver can show
+   it on its own plane, and the rest of the window is not drawn again for every frame.
+   Same picture: v*.8*(1-a)+o*a equals v*(1-A)+O*A with A = 1-.8*(1-a) and O = o*a/A. */
+html[data-dream-skin="active"][data-dream-video-state="playing"] #codex-dream-skin-video-frame {
+  filter: none;
+}
+html[data-dream-skin="active"][data-dream-video-state="playing"] #codex-dream-skin-video-overlay {
+  background: rgb(3 7 16 / .664);
+}
 /* Newer shells paint a separate backing behind both home and thread content. */
 html[data-dream-skin="active"] :is([data-app-shell-frame], [data-app-shell-surface-backing]),
 html[data-dream-skin="active"] :is(main.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"], [data-ds-part="main"], [data-ds-part="home"], .thread-scroll-container) {
   background-color: transparent !important;
   background-image: none !important;
 }
-html[data-dream-skin="active"] :is(aside.app-shell-left-panel, [data-ds-part="sidebar"]) {
+html[data-dream-skin="active"] :is(aside.app-shell-left-panel, [data-ds-part="sidebar"], aside[data-app-shell-focus-area="right-panel"]) {
   background: rgb(8 15 26 / .5) !important;
 }
-html[data-dream-skin="active"] :is([data-ds-part="header"], [class*="_ApplicationMenuTopBar_"], [data-app-shell-header-edge-scroll]) {
+html[data-dream-skin="active"] :is([data-ds-part="header"], [class*="_ApplicationMenuTopBar_"], [class*="h-(--app-shell-application-menu-height)"], [data-app-shell-header-edge-scroll]) {
   background: rgb(8 15 26 / .28) !important;
 }
 html[data-dream-skin="active"] :is([data-ds-part="composer"], .composer-surface-chrome, [class*="_ComposerLayoutRoot_"]) {
@@ -44,18 +53,71 @@ html[data-dream-skin="active"] :is([data-ds-part="composer"], .composer-surface-
 html[data-dream-skin="active"] :is(.group\/home-suggestions button, [data-ds-part="message"]) {
   background-color: rgb(8 15 26 / .34) !important;
 }
-/* Keep native dark text readable when Codex uses its light appearance. */
+/* Codex 26.1215 and later paint these with the plain window colour: fades above and below
+   a conversation, the heading of the summary panel, and a second surface inside the
+   composer of the start page, whose outer box has square corners. */
+html[data-dream-skin="active"] {
+  --dream-fog: rgb(8 15 26 / .6);
+  --dream-cover: rgb(17 25 37 / .93);
+}
+html[data-dream-skin="active"] [data-app-shell-fade] {
+  background-image: none !important;
+}
+html[data-dream-skin="active"] [class*="shiftWithTranscript"]::before {
+  background-image: linear-gradient(transparent, var(--dream-fog) calc(100% - 22px)) !important;
+  border-radius: 0 0 22px 22px;
+}
+html[data-dream-skin="active"] [class*="shiftWithTranscript"]::after {
+  background: linear-gradient(to right, transparent, var(--dream-fog) 40px calc(100% - 40px), transparent) !important;
+}
+html[data-dream-skin="active"] [data-composer-utility-rail] {
+  background-color: var(--dream-fog) !important;
+}
+html[data-dream-skin="active"] [data-ds-part="composer"][class*="HomeComposer"] {
+  border-radius: 22px;
+}
+html[data-dream-skin="active"] [data-ds-part="composer"] > [data-composer-body] {
+  background-color: transparent !important;
+}
+/* Text scrolls behind the composer of a conversation and behind the headings of the summary panel. */
+html[data-dream-skin="active"][data-dream-view="thread"] :is([data-ds-part="composer"], .composer-surface-chrome, [class*="_ComposerLayoutRoot_"]) {
+  background: var(--dream-cover) !important;
+}
+html[data-dream-skin="active"] aside[data-app-shell-focus-area="right-panel"] header.sticky,
+html[data-dream-skin="active"] aside[data-app-shell-focus-area="right-panel"] header.sticky::before {
+  background-color: var(--dream-cover) !important;
+}
+/* The light appearance has dark text, so its veil is white. It replaces the dimming above:
+   both together left a fifth of the wallpaper. The start page has little more than a
+   headline and shows most of it. */
+html[data-dream-skin="active"][data-dream-shell="light"] :is(#codex-dream-skin-video-frame, #codex-dream-skin-image) {
+  filter: none;
+}
 html[data-dream-skin="active"][data-dream-shell="light"] #codex-dream-skin-video-overlay {
-  background: rgb(255 255 255 / .76);
+  background: rgb(255 255 255 / .56);
+  transition: background-color .3s;
 }
-html[data-dream-skin="active"][data-dream-shell="light"] :is(aside.app-shell-left-panel, [data-ds-part="sidebar"]) {
-  background: rgb(255 255 255 / .5) !important;
+html[data-dream-skin="active"][data-dream-shell="light"][data-dream-view="home"] #codex-dream-skin-video-overlay {
+  background: rgb(255 255 255 / .4);
 }
-html[data-dream-skin="active"][data-dream-shell="light"] :is([data-ds-part="header"], [class*="_ApplicationMenuTopBar_"], [data-app-shell-header-edge-scroll]) {
-  background: rgb(255 255 255 / .28) !important;
+html[data-dream-skin="active"][data-dream-shell="light"][data-dream-view="home"] [role="main"] :is(p, .heading-xl) {
+  text-shadow: 0 0 9px rgb(255 255 255 / .9);
+}
+html[data-dream-skin="active"][data-dream-shell="light"] {
+  --dream-fog: rgb(255 255 255 / .6);
+  --dream-cover: rgb(226 230 235 / .93);
+}
+html[data-dream-skin="active"][data-dream-shell="light"] :is(aside.app-shell-left-panel, [data-ds-part="sidebar"], aside[data-app-shell-focus-area="right-panel"]) {
+  background: rgb(255 255 255 / .62) !important;
+}
+html[data-dream-skin="active"][data-dream-shell="light"] :is([data-ds-part="header"], [class*="_ApplicationMenuTopBar_"], [class*="h-(--app-shell-application-menu-height)"], [data-app-shell-header-edge-scroll]) {
+  background: rgb(255 255 255 / .46) !important;
 }
 html[data-dream-skin="active"][data-dream-shell="light"] :is([data-ds-part="composer"], .composer-surface-chrome, [class*="_ComposerLayoutRoot_"]) {
   background: rgb(255 255 255 / .7) !important;
+}
+html[data-dream-skin="active"][data-dream-shell="light"][data-dream-view="thread"] :is([data-ds-part="composer"], .composer-surface-chrome, [class*="_ComposerLayoutRoot_"]) {
+  background: rgb(255 255 255 / .93) !important;
 }
 html[data-dream-skin="active"][data-dream-shell="light"] :is(.group\/home-suggestions button, [data-ds-part="message"]) {
   background-color: rgb(255 255 255 / .34) !important;

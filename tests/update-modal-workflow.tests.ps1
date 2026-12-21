@@ -51,7 +51,10 @@ try{
   Assert ($controls.UpdateBanner.Visibility -eq 'Visible') 'Manual discovery must be able to show a skipped version'
   Complete-Fixture Check $true $null '' ''
   Assert ($controls.UpdateDialogHeading.Text -eq '已是最新版本' -and $controls.LaterUpdateButton.Visibility -eq 'Visible') 'Manual no-update must explain its result'
+  $controls.StatusText.Text='connection';$controls.StatusText.Visibility='Collapsed'
+  Set-DynamicUpdateProgress '正在检查更新…' 50
   Complete-Fixture Check $true $null '' 'offline fixture'
+  Assert ($controls.UpdateText.Text -notmatch '正在检查' -and $controls.StatusText.Text -eq 'connection' -and $controls.StatusText.Visibility -eq 'Collapsed') 'Failed update left progress or wrote to the connection badge'
   Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmationMessage.Text -match '请' -and $controls.ConfirmationMessage.Text -notmatch 'offline fixture' -and $controls.ConfirmAcceptButton.Content -eq '重新检查') 'Manual error must be actionable without exposing a raw exception'
   Complete-DynamicManagerConfirmation $false
   Complete-Fixture Check $false $null '' 'automatic offline fixture'

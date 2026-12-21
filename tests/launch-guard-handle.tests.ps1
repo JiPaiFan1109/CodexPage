@@ -8,7 +8,8 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('guard-probe-' + [guid]::NewGuid()
 $exe = Join-Path $root 'GuardFixture.exe'
 $script:fixture = $null
 $script:stops = 0
-function Get-DreamSkinLastInputUtc { return [datetime]::UtcNow.AddMinutes(-2) }
+# The mouse moves all the time.
+function Get-DreamSkinLastInputUtc { return [datetime]::UtcNow }
 function Stop-Process {
   param([Diagnostics.Process]$InputObject, [switch]$Force, $ErrorAction)
   if (!$script:fixture -or $script:fixture.HasExited -or $InputObject.Id -ne $script:fixture.Id -or
@@ -20,7 +21,33 @@ function Stop-Process {
 }
 try {
   Initialize-DreamSkinLaunchGuardProbe
-  Add-Type -TypeDefinition 'public static class GuardFixture { public static void Main() { System.Threading.Thread.Sleep(45000); } }' -OutputType WindowsApplication -OutputAssembly $exe
+  # Its window is one like that of Codex: never on screen, and made when a file asks for it.
+  Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Runtime.InteropServices; using System.Threading;
+public static class GuardFixture {
+  delegate IntPtr Procedure(IntPtr window, uint message, IntPtr a, IntPtr b);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Class { public uint Style; public Procedure Procedure; public int A, B; public IntPtr Instance, Icon, Cursor, Brush; public string Menu, Name; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref Class value);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(uint extended, string name, string title, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr value);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr a, IntPtr b);
+  [DllImport("user32.dll")] static extern bool PeekMessageW(byte[] message, IntPtr window, uint from, uint to, uint remove);
+  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandleW(IntPtr name);
+  static readonly Procedure Default = DefWindowProcW;
+  public static void Main() {
+    string folder = AppDomain.CurrentDomain.BaseDirectory; IntPtr window = IntPtr.Zero;
+    for (int i = 0; i < 1800; i++) {
+      if (window == IntPtr.Zero && File.Exists(Path.Combine(folder, "window"))) {
+        var kind = new Class { Procedure = Default, Instance = GetModuleHandleW(IntPtr.Zero), Name = "Chrome_WidgetWin_1" };
+        RegisterClassW(ref kind);
+        window = CreateWindowExW(0, kind.Name, "Codex", 0x00CF0000, 0, 0, 200, 100, IntPtr.Zero, IntPtr.Zero, kind.Instance, IntPtr.Zero);
+        File.WriteAllText(Path.Combine(folder, "made"), window == IntPtr.Zero ? "failed" : "ok");
+      }
+      var message = new byte[64]; while (PeekMessageW(message, IntPtr.Zero, 0, 0, 1)) { }
+      Thread.Sleep(25);
+    }
+  }
+}
+"@ -OutputType WindowsApplication -OutputAssembly $exe
   $before = [CodexPage.LaunchGuardProbe]::CurrentIds('GuardFixture')
   $script:fixture = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
   $null = $script:fixture.Handle
@@ -40,6 +67,26 @@ try {
     throw 'The owned hidden program was not identified and replaced correctly'
   }
   'PASS verified a real hidden Windows process handle, WMI birth time, stale identity refusal and owned exit'
+  # A window that nobody can see protects it as well: that is what a closed Codex looks like.
+  $script:fixture.Dispose()
+  $script:fixture = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+  $null = $script:fixture.Handle
+  $record = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId=" + $script:fixture.Id) -ErrorAction Stop
+  if (Test-DreamSkinProcessOwnsWindow $script:fixture.Id) { throw 'A program without a window was taken for one in use' }
+  [IO.File]::WriteAllText((Join-Path $root 'window'), '')
+  $limit = [datetime]::UtcNow.AddSeconds(8)
+  while (!(Test-Path -LiteralPath (Join-Path $root 'made')) -and [datetime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 30 }
+  if ([IO.File]::ReadAllText((Join-Path $root 'made')) -ne 'ok') { throw 'The fixture has no window' }
+  if ((Test-DreamSkinProcessHasVisibleWindow $script:fixture.Id) -or !(Test-DreamSkinProcessOwnsWindow $script:fixture.Id)) { throw 'The hidden window was not recognized' }
+  if ((Stop-DreamSkinUnconnectedCodex -Process $record -Processes @()) -or $script:fixture.HasExited -or $script:stops -ne 1) { throw 'A Codex with a hidden window was closed' }
+  $script:fixture.Kill(); $null = $script:fixture.WaitForExit(3000)
+  foreach ($name in 'window', 'made') { [IO.File]::Delete((Join-Path $root $name)) }
+  # So does every doubt.
+  $probe = ${function:Initialize-DreamSkinLaunchGuardProbe}
+  function Initialize-DreamSkinLaunchGuardProbe { throw 'blocked by security software' }
+  if (!(Test-DreamSkinProcessOwnsWindow $PID)) { throw 'Without an answer from Windows nothing may be closed' }
+  ${function:Initialize-DreamSkinLaunchGuardProbe} = $probe
+  'PASS a hidden window protects its program, input elsewhere does not'
   $script:fixture.Dispose()
   $script:fixture = $null
   $script:fixture = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru

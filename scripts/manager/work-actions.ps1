@@ -68,7 +68,7 @@ function Invoke-DynamicWorkAction {
   $hostView.State.lastError=$null
   $focusId=$Item.Id
   $workId=$Item.Work.Id
-  $failure=$message=$null
+  $failure=$message=$applyWorkId=$null
   $reopen=$runtime=$cancelled=$false
   $refresh=$false
   try{
@@ -137,7 +137,11 @@ function Invoke-DynamicWorkAction {
         $refresh=$true
         $reopen=$true
         Set-DynamicManagerProgress 20 '正在打开编辑器…'
-        $null=& $hostView.OpenEditor $workId
+        $opened=& $hostView.OpenEditor $workId
+        if($opened.ApplyWorkId -is [string] -and $opened.ApplyWorkId -cmatch '\A[a-f0-9]{32}\z'){
+          $applyWorkId=$opened.ApplyWorkId
+          $focusId='work:'+$applyWorkId
+        }
         $reopen=$false
         Show-DynamicManagerProgress '正在读取作品…'
       }
@@ -147,10 +151,12 @@ function Invoke-DynamicWorkAction {
     $runtime=[bool]$why.Data['MineCodexRuntime']
     $failure=if($runtime -or $why.Message -like '编辑器*'){$why.Message}
       elseif($reopen){'暂时无法打开编辑器，作品已保留，请重试。'}
-      elseif($Action -eq 'Download'){'主题下载失败，请检查网络后重试。'}
+      elseif($why.Data['MineCodexErrorCode'] -eq 'disk-full'){'磁盘空间不足，请释放空间后重试。'}
+      elseif($why.Data['MineCodexErrorCode'] -eq 'media-too-large'){'素材超过 128 MiB，请缩小文件后重试。'}
+      elseif($Action -eq 'Download'){'主题下载未完成，请稍后重试。'}
       elseif($Action -in 'Share','Adopt' -and $why.Message -match 'CodexPage|分享码|作品|素材|云端|图片|视频'){$why.Message}
       elseif($Action -eq 'Copy'){'无法用这项内容新建作品。请检查文件是否可用和格式是否受支持。'}
-      else{'操作未完成，请刷新后重试。'}
+      else{'操作未完成，请按 F5 刷新后重试。'}
     $hostView.State.lastError=$failure
   }finally{
     if($Action -eq 'Download'){
@@ -175,6 +181,9 @@ function Invoke-DynamicWorkAction {
       $target=@($ui.WorkItems|Where-Object Id -eq $focusId|Select-Object -First 1)[0]
       Show-DynamicManagerConfirmation -Title '未能打开作品' -Message $failure -AcceptText '重试' -Action {Invoke-DynamicWorkAction Edit $target}.GetNewClosure()
     }else{Show-DynamicManagerToast $failure Error}
+  }elseif($applyWorkId){
+    if($ui.PrepareOnly){Show-DynamicManagerToast '预览模式下不会更换 Codex 的背景。' Info}
+    else{Start-DynamicManagerWork ApplyWork $applyWorkId}
   }elseif($message -and !$ui.WorkError){Show-DynamicManagerToast $message Success}
   Invoke-DynamicManagerPending
 }

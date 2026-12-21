@@ -4,6 +4,7 @@ import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_WORK_JSON_BYTES, validateWork } from './schema.mjs';
+import { withoutThemeParticles } from './theme-particles.mjs';
 
 const idPattern = /^[a-f0-9]{32}$/;
 const dayPattern = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
@@ -21,7 +22,7 @@ class WorkError extends Error {
 function normalize(input) {
   const result = validateWork(input);
   if (!result.ok) throw new WorkError('validation-failed', result.errors[0]);
-  return result.work;
+  return withoutThemeParticles(result.work);
 }
 
 function fileFor(root, id) {

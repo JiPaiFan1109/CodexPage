@@ -64,6 +64,9 @@ try{
     Close-DynamicCodexPreview
     Assert ($ui.Filter -eq 'All' -and $ui.Source -eq 'Mine' -and $ui.Section -eq 'Themes' -and -not $ui.Worker -and $controls.PreviewOverlay.Visibility -eq 'Visible') 'Navigation or mutation bypasses pending save'
     Assert ($controls.PreviewNotice.Visibility -eq 'Visible' -and $controls.PreviewNotice.Text -match '未能保存') 'Save error is hidden'
+    Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmAcceptButton.Content -match '放弃.*返回') 'Failed return gave no explicit way out of preview'
+    Complete-DynamicManagerConfirmation $false
+    Assert ($ui.PendingOpacity.Value -eq 82 -and $controls.PreviewOverlay.Visibility -eq 'Visible') 'Continuing adjustment dropped the draft'
     Register-DynamicManagerClosingGuard $window
     $window.Close()
     Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $ui.PendingOpacity.Value -eq 82) 'Closing silently discards a failed save'
@@ -75,6 +78,14 @@ try{
   Assert ($controls.PreviewOverlay.Visibility -eq 'Collapsed') 'Successful retry cannot leave preview'
   $lock=[IO.File]::Open($path,'Open','Read','None')
   try{
+    $controls.PreviewOverlay.Visibility='Visible'
+    $ui.PendingOpacity=@{Id=$ids[0];Value=93}
+    $controls.WallpaperOpacitySlider.Value=93
+    $ui.OpacityTimer.Start()
+    Close-DynamicCodexPreview
+    Assert (!$ui.OpacityTimer.IsEnabled -and $controls.ConfirmationOverlay.Visibility -eq 'Visible') 'Automatic save can race the discard choice'
+    Complete-DynamicManagerConfirmation $true
+    Assert (!$ui.PendingOpacity -and $controls.PreviewOverlay.Visibility -eq 'Collapsed' -and $controls.WallpaperOpacitySlider.Value -eq 82) 'Preview discard failed to restore the last saved value'
     $ui.PendingOpacity=@{Id=$ids[0];Value=93}
     $window.Close();Complete-DynamicManagerConfirmation $true
     Assert (-not $ui.PendingOpacity) 'Explicit discard did not release the draft'

@@ -14,7 +14,7 @@ function mediaKeys(work) {
 }
 
 // The caller owns and validates the test browser target before supplying a session.
-export async function applyRendererWorkSession(session, { bundle, contract, prepared, playOpening = true, expectedFrame, onExpired, quality, worldName = newWorld() }) {
+export async function applyRendererWorkSession(session, { bundle, contract, prepared, playOpening = true, expectedFrame, onExpired, onStarted, quality, worldName = newWorld() }) {
   const loadedMedia = mediaKeys(prepared.work);
   const expectedUrl = expectedFrame && expectedFrame.url + (expectedFrame.urlFragment ?? '');
   await session.send('Runtime.enable');
@@ -52,6 +52,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
   let contextAlive = true;
   let heartbeat;
   let mounted = false;
+  let started = false;
   function contextLost() {
     contextAlive = false;
     clearTimeout(heartbeat);
@@ -77,6 +78,11 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         ? `globalThis.mineCodexRenew?.() ? (globalThis.mineCodexQuality?.(${JSON.stringify(pref)}) ?? true) : false`
         : 'globalThis.mineCodexRenew?.() ?? false');
       if (pref && renewed && !closing) void quality.report(renewed).catch(() => {});
+      // Prepared before Codex had an interface: find out when it was drawn.
+      if (mounted && renewed && !started) {
+        started = await evaluate('globalThis.mineCodexStarted?.() ?? false');
+        if (started) onStarted?.();
+      }
     }
     catch { /* Retry while the context is live. The page still enforces its expiry. */ }
     if (!contextAlive || closing) return;
@@ -121,6 +127,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
         delete globalThis.mineCodexRelease;
         delete globalThis.mineCodexRenew;
         delete globalThis.mineCodexQuality;
+        delete globalThis.mineCodexStarted;
         delete globalThis.mineCodexAcceptDocument;
         delete globalThis.mineCodexUpdate;
         globalThis.MineCodexRenderer = undefined;
@@ -141,6 +148,7 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
       };
       globalThis.mineCodexRenew();
       globalThis.mineCodexQuality = pref => entry.setQuality(pref);
+      globalThis.mineCodexStarted = () => entry.started;
       let stale = false;
       const applied = await entry.apply(${JSON.stringify(prepared.work)}, {
         quality: ${JSON.stringify(quality ? await quality.read() : null)},
@@ -154,17 +162,19 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
           return !stale;
         },
       });
-      return stale ? null : applied;
+      return stale ? null : { applied, started: entry.started };
     })()`, 60000);
     // Keep the renderer lease alive while the apply request is reading media.
     if (contextAlive) scheduleRenewal();
-    const applied = await applying;
-    if (applied === null) {
+    const outcome = await applying;
+    if (outcome === null) {
       await dispose();
       return null;
     }
-    if (!applied) throw new Error('MineCodex work did not apply');
+    if (!outcome.applied) throw new Error('MineCodex work did not apply');
     mounted = true;
+    started = outcome.started;
+    if (started) onStarted?.();
     return Object.freeze({
       dispose,
       async updateWork(next) {
@@ -182,15 +192,16 @@ export async function applyRendererWorkSession(session, { bundle, contract, prep
   }
 }
 
-// The owner supplies the document check for its already verified target.
-export async function followRendererWorkSession(session, { bundle, contract, prepare, acceptsDocument, onError, quality }) {
+// The owner supplies the document check for its already verified target. The opening
+// plays once: a later document or a repaired connection shows the work without it.
+export async function followRendererWorkSession(session, { bundle, contract, prepare, acceptsDocument, onError, quality, playOpening = true, onStarted }) {
   // Chromium reuses a named world in this document. The frame navigation
   // queue disposes the previous bindings before the name is used again.
   const worldName = newWorld();
   await session.send('Page.enable');
   let active;
   let activeLoader;
-  let applied = false;
+  let opened = !playOpening;
   let stopped = false;
   let generation = 0;
   let mainFrameId;
@@ -220,8 +231,9 @@ export async function followRendererWorkSession(session, { bundle, contract, pre
       if (!accepted) return;
       prepared ??= await prepare();
       if (stopped || generation !== next) return;
-      const current = await applyRendererWorkSession(session, { bundle, contract, prepared, quality, playOpening: !applied,
+      const current = await applyRendererWorkSession(session, { bundle, contract, prepared, quality, playOpening: !opened,
         expectedFrame: frame, worldName,
+        onStarted: () => { opened = true; onStarted?.(); },
         onExpired: () => {
           void queue.then(() => {
             if (!stopped && active === current) return connect(readCurrentFrame);
@@ -234,7 +246,6 @@ export async function followRendererWorkSession(session, { bundle, contract, pre
       else {
         active = current;
         activeLoader = frame.loaderId;
-        applied = true;
       }
     });
     queue = operation.catch(error => {

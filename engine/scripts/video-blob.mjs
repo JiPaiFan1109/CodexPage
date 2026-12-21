@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { restoreVideoCache, persistVideoCache } from './video-cache.mjs';
+import { attachVideoFile, restoreVideoCache, persistVideoCache } from './video-cache.mjs';
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
 const VERIFIED_BYTES_IDLE_MS = 5000;
+const READ_IDLE_MS = 30_000;
+const READ_LIMIT_MS = 120_000;
 let cached = null;
 let cachedExpiry = null;
 const pendingReads = new Map();
@@ -36,7 +38,7 @@ function validate(config) {
   return `${config.url}:${config.fileSize}:${config.fileSha256}`;
 }
 
-async function readVerified(config, key) {
+async function readVerified(config, key, report) {
   if (cached?.key === key) {
     retainVerifiedBytes(key, cached.bytes);
     return cached.bytes;
@@ -45,7 +47,7 @@ async function readVerified(config, key) {
   cachedExpiry = null;
   cached = null;
   if (pendingReads.has(key)) return pendingReads.get(key);
-  const pending = downloadVerified(config, key);
+  const pending = downloadVerified(config, key, report);
   pendingReads.set(key, pending);
   try {
     return await pending;
@@ -54,12 +56,19 @@ async function readVerified(config, key) {
   }
 }
 
-async function downloadVerified(config, key) {
-  const response = await fetch(config.url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
-  if (!response.ok || !response.body) throw Error(`Video download failed: HTTP ${response.status}`);
-  const reader = response.body.getReader();
+async function downloadVerified(config, key, report) {
+  // A large local file can take over 30 seconds on a busy machine. Renew the
+  // idle timer only on actual bytes, retaining a hard limit for trickle reads.
+  const controller = new AbortController();
+  const stalled = () => controller.abort(Error('Video read stalled'));
+  let idle = setTimeout(stalled, READ_IDLE_MS);
+  const limit = setTimeout(() => controller.abort(Error('Video read timed out')), READ_LIMIT_MS);
+  let reader;
   let length = 0;
   try {
+    const response = await fetch(config.url, { redirect: 'error', signal: controller.signal });
+    if (!response.ok || !response.body) throw Error(`Video download failed: HTTP ${response.status}`);
+    reader = response.body.getReader();
     const declared = response.headers.get('content-length');
     if (declared !== null && Number(declared) !== config.fileSize) throw Error('Video content length differs from expected size');
     // validate() bounded fileSize before the request. Fill one buffer directly
@@ -71,31 +80,47 @@ async function downloadVerified(config, key) {
       if (value.byteLength > bytes.length - length) throw Error('Video stream exceeds expected size');
       bytes.set(value, length);
       length += value.byteLength;
+      if (value.byteLength) {
+        clearTimeout(idle);
+        idle = setTimeout(stalled, READ_IDLE_MS);
+        report?.('read', length, bytes.length);
+      }
     }
     if (length !== config.fileSize) throw Error('Video stream size differs from expected size');
     if (createHash('sha256').update(bytes).digest('hex') !== config.fileSha256) throw Error('Video SHA256 mismatch');
     retainVerifiedBytes(key, bytes);
     return bytes;
   } catch (error) {
-    await reader.cancel().catch(() => {});
+    await reader?.cancel().catch(() => {});
     throw error;
   } finally {
-    reader.releaseLock();
+    clearTimeout(idle);
+    clearTimeout(limit);
+    reader?.releaseLock();
   }
 }
 
-export async function installVideoBlob(session, videoConfig) {
+export async function installVideoBlob(session, videoConfig, report, stageToken = null) {
   const key = validate(videoConfig);
+  const stateRef = stageToken ? 'window.__CODEX_DREAM_SKIN_STATE__?.pendingVideo' : 'window.__CODEX_DREAM_SKIN_STATE__';
   const initial = await session.evaluate(`(() => {
-    const s = window.__CODEX_DREAM_SKIN_STATE__;
+    const s = ${stateRef};
     if (window.__CODEX_DREAM_SKIN_DISABLED__ || !s || typeof s.attachVideoBlob !== 'function' ||
         !['string', 'number'].includes(typeof s.installToken)) throw Error('Video runtime is inactive');
     return { token: s.installToken, present: s.videoBlobKey === ${JSON.stringify(key)} && Boolean(s.videoBlobUrl) };
   })()`);
+  if (stageToken && stageToken !== initial.token) throw Error('Video replacement superseded');
   if (initial.present) return;
+  if (videoConfig.filePath && session.withFile) {
+    // The page opens the checked file itself: ready within a fraction of a second
+    // and without a copy in memory. A refusal of any kind falls back to the upload.
+    try {
+      if (await session.withFile(videoConfig.filePath, attachVideoFile, videoConfig.fileSize, key, initial.token, Boolean(stageToken))) return;
+    } catch { /* The upload below reports real problems. */ }
+  }
   const cacheConfig = { fileSize: videoConfig.fileSize, fileSha256: videoConfig.fileSha256 };
-  if (videoConfig.persistentCache !== false && await session.evaluate(`(${restoreVideoCache.toString()})(${JSON.stringify(cacheConfig)}, ${JSON.stringify(key)}, ${JSON.stringify(initial.token)})`)) return;
-  const bytes = await readVerified(videoConfig, key);
+  if (videoConfig.persistentCache !== false && await session.evaluate(`(${restoreVideoCache.toString()})(${JSON.stringify(cacheConfig)}, ${JSON.stringify(key)}, ${JSON.stringify(initial.token)}, 2000, ${Boolean(stageToken)})`)) return;
+  const bytes = await readVerified(videoConfig, key, report);
   const generation = randomUUID();
   const tokenLiteral = JSON.stringify(initial.token);
   const generationLiteral = JSON.stringify(generation);
@@ -103,7 +128,7 @@ export async function installVideoBlob(session, videoConfig) {
   const uploadCheck = `${activeCheck} && s.videoUpload?.generation === ${generationLiteral}`;
   try {
     const begun = await session.evaluate(`(() => {
-      const s = window.__CODEX_DREAM_SKIN_STATE__;
+      const s = ${stateRef};
       if (!(${activeCheck}) || typeof s.attachVideoBlob !== 'function') return false;
       s.videoUpload = { generation: ${generationLiteral}, chunks: [], size: 0 };
       return true;
@@ -115,7 +140,7 @@ export async function installVideoBlob(session, videoConfig) {
     const appendChunk = async offset => {
       const base64 = bytes.toString('base64', offset, offset + CHUNK_BYTES);
       const uploaded = await session.evaluate(`(() => {
-        const s = window.__CODEX_DREAM_SKIN_STATE__;
+        const s = ${stateRef};
         if (!(${uploadCheck})) return false;
         const encoded = ${JSON.stringify(base64)};
         let chunk;
@@ -135,9 +160,10 @@ export async function installVideoBlob(session, videoConfig) {
     for (let offset = 0; offset < bytes.length; offset += 2 * CHUNK_BYTES) {
       const next = offset + CHUNK_BYTES;
       await Promise.all([appendChunk(offset), next < bytes.length ? appendChunk(next) : undefined]);
+      report?.('upload', Math.min(next + CHUNK_BYTES, bytes.length), bytes.length);
     }
     const committed = await session.evaluate(`(async () => {
-      const s = window.__CODEX_DREAM_SKIN_STATE__;
+      const s = ${stateRef};
       if (!(${uploadCheck}) || s.videoUpload.size !== ${bytes.length}) return false;
       const previousUrl = s.videoBlobUrl;
       const previousKey = s.videoBlobKey;
@@ -148,7 +174,7 @@ export async function installVideoBlob(session, videoConfig) {
       s.videoBlobKey = ${JSON.stringify(key)};
       try {
         if (await s.attachVideoBlob(url) === false) throw Error('Video attachment refused: upload cancelled');
-        if (window.__CODEX_DREAM_SKIN_STATE__ !== s || !(${uploadCheck})) {
+        if (${stateRef} !== s || !(${uploadCheck})) {
           throw Error('Video upload cancelled: runtime changed during attachment');
         }
         delete s.videoUpload;
@@ -168,7 +194,7 @@ export async function installVideoBlob(session, videoConfig) {
     if (!committed) throw Error('Video upload cancelled: runtime changed');
   } catch (error) {
     await session.evaluate(`(() => {
-      const s = window.__CODEX_DREAM_SKIN_STATE__;
+      const s = ${stateRef};
       if (s?.installToken === ${tokenLiteral} && s.videoUpload?.generation === ${generationLiteral}) {
         delete s.videoUpload;
       }

@@ -122,7 +122,7 @@ function Update-DynamicManagerButtons {
   foreach($name in 'MineNavButton','FavoriteNavButton','DownloadedNavButton','ThemesTab','CreationsTab',
     'AllFilter','ThemeFilter','ImageFilter','VideoFilter','WallpaperList','WallpaperOpacitySlider',
     'ClosePreviewButton','SortButton','DensityButton','GallerySearch','ClearSearchButton','EmptyActionButton',
-    'FavoriteButton','PreviousItemButton','NextItemButton','ImportImageButton','ImportVideoButton'){
+    'FavoriteButton','PreviousItemButton','NextItemButton','ImportImageButton','ImportVideoButton','DropTile'){
     if($c[$name]){$c[$name].IsEnabled=$ready}
   }
   if($c.StudioNavigation){
@@ -224,7 +224,13 @@ function Update-DynamicManagerSelection {
     finally{$ui.RestoringSelection=$false}
     return
   }
-  Stop-DynamicManagerPreview
+  # A catalog or connection refresh replaces card objects. Keep a live decoder
+  # only while the same available video is still in the focused preview.
+  $view=$ui.Controls.WallpaperList.SelectedItem
+  $keepVideo=$ui.Playing -and $ui.Controls.PreviewOverlay.Visibility -eq 'Visible' -and
+    $view.Item.IsAvailable -and $view.Item.Kind -eq 'Video' -and $ui.Selected.Id -eq $view.Item.Id -and
+    $ui.Controls.PreviewVideo.Source -and $ui.Controls.PreviewVideo.Source.LocalPath -eq $view.Item.MediaPath
+  if(!$keepVideo){Stop-DynamicManagerPreview}
   $ui.Controls.PreviewPlaceholder.Visibility='Collapsed'
   $ui.Controls.OpacityPanel.Visibility='Collapsed'
   $ui.Controls.PreviewImage.Opacity=1
@@ -232,7 +238,6 @@ function Update-DynamicManagerSelection {
   $ui.Controls.PreviewImage.Source=$null
   $ui.Controls.PreviewNotice.Text=''
   $ui.Controls.PreviewNotice.Visibility='Collapsed'
-  $view=$ui.Controls.WallpaperList.SelectedItem
   $ui.Selected=$null
   if($view){$ui.Selected=$view.Item}
   $item=$ui.Selected
@@ -281,6 +286,7 @@ function Update-DynamicManagerSelection {
     elseif($item.Kind -eq 'Video'){
       $ui.Controls.PreviewImage.Source=Read-DynamicManagerBitmap $item.ThumbnailPath
       $ui.Controls.PreviewNotice.Text='静音循环预览，不会更换当前壁纸。'
+      Start-DynamicManagerVideoPreview
     }else{
       $ui.SyncOpacity=$true
       try{
@@ -331,11 +337,22 @@ function Get-DynamicWallpaperPage {
 }
 
 
+function Set-DynamicListFocus {
+  # New cards replace the focused one. Move the keyboard to the selected card, so
+  # arrow keys, Enter, F2 and Delete keep working.
+  $list=$script:SkinManager.Controls.WallpaperList
+  if($list -isnot [Windows.Controls.ListBox] -or !$list.IsVisible -or !$list.IsEnabled -or !$list.SelectedItem){return}
+  $list.UpdateLayout()
+  $card=$list.ItemContainerGenerator.ContainerFromItem($list.SelectedItem)
+  if($card){[void]$card.Focus()}
+}
+
 function Update-DynamicManagerList {
   param([string]$SelectedId)
   $ui=$script:SkinManager
   if(!(Test-DynamicManagerDraftSaved)){return}
   $c=$ui.Controls
+  $hadFocus=$c.WallpaperList.IsKeyboardFocusWithin
   if(!$ui.Section){$ui.Section='Themes'}
   if(!$ui.Source -or $ui.Source -eq 'Local'){$ui.Source='Mine'}
   if(!$ui.Favorites){$ui.Favorites=@{}}
@@ -345,17 +362,20 @@ function Update-DynamicManagerList {
   $columns=if($ui.Dense){if($small){4}else{5}}elseif($small){3}else{4}
   $rows=if($ui.Dense){3}else{2}
   $ui.PageSize=$columns*$rows
+  if(!$SelectedId -and $c.PreviewOverlay.Visibility -eq 'Visible'){$SelectedId=$ui.Selected.Id}
   $page=Get-DynamicWallpaperPage $visible ([int]$ui.PageIndex) $SelectedId $ui.PageSize
   $ui.PageIndex=$page.Index
   $ui.PageCount=$page.Count
   if(!$SelectedId -and $ui.Selected){$SelectedId=$ui.Selected.Id}
   $currentId=Get-DynamicCurrentStudioId $ui
+  # 1146 logical pixels, 20 px gaps, 4 px outer selection ring.
+  $cardWidth=[Math]::Floor(1166/$columns)-20
+  $cardHeight=if($ui.Dense){69}else{143}
   $views=@(foreach($item in $page.Items){
     $kind=switch($item.Kind){'Video'{'视频'}'Theme'{'主题'}'Image'{'图片'}default{'不可用'}}
     $card=[DynamicSkin.WallpaperCard]::new()
-    # 1146 logical pixels, 20 px gaps, 4 px outer selection ring.
-    $card.CardWidth=[Math]::Floor(1166/$columns)-20
-    $card.CardHeight=if($ui.Dense){69}else{143}
+    $card.CardWidth=$cardWidth
+    $card.CardHeight=$cardHeight
     $card.Id=$item.Id
     $card.Item=$item
     $card.Name=$item.Name
@@ -382,12 +402,13 @@ function Update-DynamicManagerList {
     $choice=@($views|Where-Object Id -eq $SelectedId|Select-Object -First 1)
     if($choice.Count){$c.WallpaperList.SelectedItem=$choice[0]}elseif($views.Count){$c.WallpaperList.SelectedIndex=0}
   }finally{$ui.RestoringSelection=$false}
+  Update-DynamicImportTip $columns $rows $views.Count $cardWidth $cardHeight
   $c.EmptyState.Visibility=if(!$views.Count){'Visible'}else{'Collapsed'}
   if(!$views.Count){
-    $title='这里还没有主题';$hint='导入图片、视频，或新建你的第一个作品。';$action='导入'
+    $title='这里还没有主题';$hint='把图片或视频拖进窗口即可导入，也可以点下面的按钮选择。';$action='导入'
     if($ui.Search){$title='没有匹配的内容';$hint='换个关键词，或清空搜索再看看。';$action='清空搜索'}
     elseif($ui.Source -eq 'Favorite' -and !$ui.FavoriteCount){$title='还没有收藏';$hint='选择喜欢的内容，点击大图上的心形按钮。';$action='查看全部'}
-    elseif($ui.Source -eq 'Downloaded' -or $ui.Filter -ne 'All'){$title='这个分类还没有内容';$hint='切换到全部主题，或从本机导入文件。';$action='查看全部'}
+    elseif($ui.Source -eq 'Downloaded' -or $ui.Filter -ne 'All'){$title='这个分类还没有内容';$hint=if($ui.Filter -eq 'Theme'){'切换到全部主题看看。'}else{'把图片或视频拖进窗口即可导入，也可以先看看全部主题。'};$action='查看全部'}
     elseif($ui.Section -eq 'Creations'){$title='还没有创作';$hint='新建作品，或从右上角导入 CodexPage 码。';$action='新建作品'}
     if($ui.WorkError -and ($ui.Section -eq 'Creations' -or $ui.Filter -eq 'Theme')){$title='暂时无法读取作品';$hint='文件仍保留在原位置，请重试。';$action='重新读取'}
     $c.EmptyTitle.Text=$title
@@ -396,4 +417,5 @@ function Update-DynamicManagerList {
   }
   Update-DynamicStudioNavigation
   Update-DynamicManagerSelection
+  if($hadFocus){Set-DynamicListFocus}
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
-import { parseArgs, verifySession } from '../engine/scripts/injector.mjs';
+import { parseArgs, verifySession, oneShotSucceeded } from '../engine/scripts/injector.mjs';
 
 // Run the production polling loop with deterministic CDP results and a virtual clock.
 const source = await fs.readFile(new URL('../engine/scripts/injector.mjs', import.meta.url), 'utf8');
@@ -44,6 +44,14 @@ async function run(results, returnOnHidden) {
   const result=await context.waitForVerifiedSession({},'target',30000,'custom','new',true,returnOnHidden);
   return {result,elapsed,calls};
 }
+test('confirmed native minimization does not consume the next visible window’s timeout',async()=>{
+  const minimized={...hidden,documentHidden:false,documentVisibility:'visible',failedChecks:['windowPass'],
+    nativeWindow:{bound:true,state:'minimized',reason:'window-not-visible'}};
+  const outcome=await run([minimized],true);
+  assert.equal(outcome.calls,1);
+  assert.equal(outcome.result.pass,false);
+  assert.equal((await run([{...minimized,failedChecks:['windowPass','imageReady']},{pass:true}],true)).calls,2);
+});
 test('hidden verified payload returns promptly to startup for activation, without claiming success',async()=>{
   const {result,elapsed,calls}=await run([hidden],true);
   assert.equal(result.pass,false);
@@ -75,7 +83,7 @@ test('an already-ready one-shot apply verifies immediately without a fixed sleep
   const body=source.slice(source.indexOf('async function runOneShot(options)'),source.indexOf('\nexport async function externalSourceUnavailable('));
   const session={close(){}};
   const context=vm.createContext({
-    setTimeout:fn=>{slept++;fn();},console:{log(){}},process:{exitCode:0},
+    oneShotSucceeded,setTimeout:fn=>{slept++;fn();},console:{log(){}},process:{exitCode:0},
     connectCodexTargets:async()=>[{target:{id:'fixture'},session,probe:{markers:{}}}],
     shouldShowOperationUi:()=>false,loadPayload:async()=>({payload:'fixture',theme:{id:'custom'},revision:'new'}),
     applyToSession:async()=>{applied++;},waitForVerifiedSession:async()=>{verified++;return {pass:true};},
@@ -188,7 +196,7 @@ test('one-shot target failures retain the error and add a classification, with c
     let printed, args;
     const body=source.slice(source.indexOf('async function runOneShot(options)'),source.indexOf('\nexport async function externalSourceUnavailable('));
     const context=vm.createContext({
-      console:{log:line=>{printed=JSON.parse(line);}},process:{exitCode:0},
+      oneShotSucceeded,console:{log:line=>{printed=JSON.parse(line);}},process:{exitCode:0},
       connectCodexTargets:async()=>[{target:{id:'fixture'},session:{close(){}},probe:{markers:{}}}],
       shouldShowOperationUi:()=>false,loadPayload:async()=>({payload:'fixture',theme:{id:'custom'},revision:'new'}),
       applyToSession:async()=>{},classifyVerifyError:classify,
@@ -207,7 +215,7 @@ test('only standalone verify can skip script construction, reload still installs
   const body = source.slice(source.indexOf('async function runOneShot(options)'), source.indexOf('\nexport async function externalSourceUnavailable('));
   const modes = [], applied = [];
   const context = vm.createContext({
-    console:{log(){}}, process:{exitCode:0},
+    oneShotSucceeded,console:{log(){}}, process:{exitCode:0},
     connectCodexTargets:async()=>[{target:{id:'fixture'},session:{close(){}},probe:{markers:{}}}],
     shouldShowOperationUi:()=>false,
     loadPayload:async (_dir, _candidate, _video, opts) => {

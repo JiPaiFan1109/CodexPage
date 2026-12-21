@@ -71,7 +71,7 @@ Open **••• → 管理与更新 → 动画与画质** in the manager. Your 
 
 - **自动 (Auto)** starts at Fine, tries a lower frame rate after sustained frame drops and tests a higher rate when playback stabilizes. Select 重新检测 to start again.
 - **精美 (Fine)** keeps the original animation rates.
-- **均衡 (Balanced)** slows down background particle updates while keeping companions at their original frame rate.
+- **均衡 (Balanced)** slows down background particle updates while keeping companions at their original frame rate. Official themes have no particles, so this only matters for works to which you added them.
 - **节能 (Energy Saver)** reduces updates for particles and idle companions. Companions return to their original frame rate during interaction.
 
 Manual presets stay in effect until you change them. Select 恢复原设置 to restore the choice you had when you opened the panel. All modes preserve video resolution.

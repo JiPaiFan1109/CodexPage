@@ -70,6 +70,7 @@
   };
 
   const previous = window[STATE_KEY];
+  let preparedFrame = VIDEO && previous?.preparedFrame;
   if (typeof previous?.cleanup === "function") previous.cleanup();
   window[DISABLED_KEY] = false;
 
@@ -103,6 +104,9 @@
     const root = document.documentElement;
     if (root?.classList?.contains("electron-dark")) return "dark";
     if (root?.classList?.contains("electron-light")) return "light";
+    // Codex 26.1215 and later name the appearance in an attribute instead.
+    const named = root?.getAttribute?.("data-theme");
+    if (named === "dark" || named === "light") return named;
     try { return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch {}
     return "light";
   };
@@ -338,6 +342,17 @@
     return tokens.some((token) => token !== "config" && active.has(token));
   };
 
+  // Codex keeps the last conversation in the document behind the start page, without a
+  // box. While a page fades in it has one, so this does not ask for the opacity.
+  const selectorShown = (key) => {
+    const selector = selectorByKey.get(key)?.selector;
+    if (!selector) return false;
+    try {
+      return Array.from(document.querySelectorAll(selector)).some((node) =>
+        typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
+    } catch { return false; }
+  };
+
   const detectScope = () => {
     const overlay = selectorVisibleHit("overlay-menu") || selectorVisibleHit("overlay-dialog") ||
       selectorVisibleHit("overlay-popper");
@@ -368,6 +383,11 @@
     const state = window[STATE_KEY];
     if (state?.installToken === installToken) state.scope = scope;
     if (VIDEO?.url) setAttribute(document.documentElement, "data-dream-video-scope", scope.baseState);
+    // The start page shows more of the wallpaper, a conversation scrolls behind its composer.
+    // In the ChatGPT mode that page has no home icon, only the element no other page has.
+    const view = selectorShown("thread-surface") ? "thread"
+      : scope.baseState !== "settings" && (selectorShown("home-route-css") || selectorShown("home-icon")) ? "home" : "page";
+    setAttribute(document.documentElement, "data-dream-view", view);
     return scope;
   };
 
@@ -388,7 +408,8 @@
   const ensureVideoLayer = () => {
     const config = validVideoConfig();
     if (!config || !document.body || videoFrame) return;
-    videoFrame = document.createElement("video");
+    videoFrame = preparedFrame ?? document.createElement("video");
+    preparedFrame = null;
     videoFrame.id = VIDEO_ID;
     videoFrame.muted = true;
     videoFrame.defaultMuted = true;
@@ -541,6 +562,7 @@
       try { state.videoFrame.load(); } catch {}
       state.videoFrame.remove?.();
     }
+    state.pendingVideo?.cancel();
     delete state.videoUpload;
     if (state.videoBlobUrl) URL.revokeObjectURL(state.videoBlobUrl);
     state.videoBlobUrl = null;
@@ -587,7 +609,11 @@
     };
     partScan = useIdle ? window.requestIdleCallback(scan, { timeout: 250 }) : setTimeout(scan, delay);
   };
-  const mutationSelector = SELECTOR_CONTRACT.selectors.map(({ selector }) => selector).concat([
+  // An answer grows by one of the unused elements after another. Look at the page
+  // again only for selectors that refreshParts() and detectScope() really read.
+  const unread = new Set(["markdown", "main-content-top-fade", "home-banners", "home-utility", "home-suggestions"]);
+  const mutationSelector = SELECTOR_CONTRACT.selectors.filter(({ key, tier, required }) =>
+    !unread.has(key) || (tier === "L1" && required)).map(({ selector }) => selector).concat([
     '[data-ds-part]', '[data-testid="theme-preview"]', 'main', 'aside', 'nav[aria-label]', '[aria-modal="true"]',
     'textarea', '[contenteditable="true"]', '[role="textbox"]',
     '[data-testid*="composer" i]', '[data-testid*="prompt" i]', '[class*="composer" i]', '[class*="prompt" i]',

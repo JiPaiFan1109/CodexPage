@@ -1,6 +1,8 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1')
 . (Join-Path $PSScriptRoot '../engine/scripts/multi-instance.ps1')
+# The fixture processes below stand in for the native process query.
+function Get-DreamSkinCodexSnapshot { return @(Get-CimInstance Win32_Process) }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('skin-host-monitor-'+[guid]::NewGuid().ToString('N'))
 $script:tick=0;$script:refreshes=0;$script:started=@();$script:stopped=0
 $old=[pscustomobject]@{Executable='C:\old\ChatGPT.exe';Version='1';PackageFamilyName='OpenAI.Codex_test'}

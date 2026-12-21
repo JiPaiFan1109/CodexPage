@@ -1,10 +1,12 @@
 // Exercise the shipped adapter with the real editor protocol, synthetic transport and throwaway store.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { createEditorSession } from '../../engine/minecodex/editor-session.mjs';
 import { createWorkStore } from '../../engine/minecodex/work-store.mjs';
+import { createAssetStore } from '../../engine/minecodex/asset-store.mjs';
+import { fileURLToPath } from 'node:url';
 
 const [playwright, executablePath, output] = process.argv.slice(2);
 const { chromium } = createRequire(import.meta.url)(resolve(playwright));
@@ -22,7 +24,10 @@ for (const [, name] of html.matchAll(/<script src="([a-z-]+\.js)"><\/script>/g))
 const store = createWorkStore(output);
 const { id } = await store.create({ v: 1, meta: { name: '文字测试' }, theme: {},
   layers: [{ type: 'text', id: 'title', name: '标题', region: 'main', x: 15, y: 28, w: 70, h: 14, props: { text: '草稿', color: '#ffffff', size: 18 } }] });
-const holds = new Map();
+const holds = new Map(), sent = [];
+const picture = fileURLToPath(new URL('../../engine/assets/demo-background.png', import.meta.url));
+const assets = createAssetStore(output);
+let copies = 0;
 function hold(name) {
   const gate = Promise.withResolvers();
   holds.set(name, gate.promise);
@@ -30,7 +35,7 @@ function hold(name) {
 }
 const session = createEditorSession({
   store, workId: id, getAppearance: () => ({ theme: 'day', reducedMotion: true }),
-  importAsset: () => { throw Object.assign(Error('已取消导入'), { code: 'cancelled' }); },
+  importAsset: (kinds, file) => file ? assets.importFile(file, kinds) : copies > 1 ? assets.importFile(picture, ['image']) : Promise.reject(Object.assign(Error('已取消导入'), { code: 'cancelled' })),
   getCatalog: () => ({ downloads: [{ key: 'bit', name: '研习室' }] }),
   async getPreset(key, report) {
     assert.equal(key, 'bit');
@@ -40,7 +45,7 @@ const session = createEditorSession({
   },
   library: {
     list: () => ({ items: [{ id: 'fixture', kind: 'image', size: 4096, name: '测试图片' }] }),
-    use: () => { throw Error('fixture copy failure'); },
+    use: () => { if (++copies === 1) throw Error('fixture copy failure'); return assets.importFile(picture, ['image']); },
   },
 });
 const browser = await chromium.launch({ executablePath, headless: true });
@@ -54,9 +59,10 @@ try {
     if (from !== 'https://minecodex.test' || !source) return route.abort();
     return route.fulfill({ body: source, contentType: pathname.endsWith('.ico') ? 'image/x-icon' : pathname.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
   });
-  await page.exposeFunction('sendToEditor', async message => {
+  await page.exposeFunction('sendToEditor', async (message, dropped) => {
+    sent.push(message);
     await holds.get(message.type);
-    return session.receive(origin, JSON.stringify(message), undefined, (id, { done, total }) =>
+    return session.receive(origin, JSON.stringify(message), dropped && join(output, dropped), (id, { done, total }) =>
       page.evaluate(payload => chrome.webview.dispatchEvent(new MessageEvent('message', {
         data: { v: 1, type: 'host.progress', payload },
       })), { id, percent: Math.floor(100 * done / total) }));
@@ -66,6 +72,12 @@ try {
     window.chrome.webview = new EventTarget();
     chrome.webview.postMessage = async message => {
       const data = await sendToEditor(message);
+      chrome.webview.dispatchEvent(new MessageEvent('message', { data }));
+    };
+    // The real host receives the path of each attached file. Here its name finds it again.
+    chrome.webview.postMessageWithAdditionalObjects = async (message, files) => {
+      if (files.length !== 1 || !(files[0] instanceof File)) throw Error('expected one file');
+      const data = await sendToEditor(message, files[0].name);
       chrome.webview.dispatchEvent(new MessageEvent('message', { data }));
     };
     ${await readFile(new URL('editor-adapter.js', host), 'utf8')}` });
@@ -111,14 +123,32 @@ try {
   copied();
   await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.libnote .cp-icon-progress').count(), 0);
-  await page.keyboard.press('Escape');
+  // Copying a large video can outlast the ten seconds that other requests may take.
+  const slow = hold('library.use');
+  await page.locator('.libcard').click({ timeout: 5000 });
+  await page.waitForTimeout(10600);
+  assert.equal(await page.locator('.libnote .cp-icon-progress').count(), 1, 'a slow copy was given up');
+  slow();
+  await page.waitForFunction(() => W().assets.length === 1 && !document.querySelector('.libdlg'), null, { timeout: 5000 });
   const imported = hold('asset.import');
-  await page.evaluate(() => { document.getElementById('fileIn').click(); });
-  await progress('.pending-asset', 50);
+  await page.evaluate(() => { window.landed = []; pickAsset(asset => window.landed.push('first')); });
+  // While the file dialog is open nothing has been copied yet.
+  await progress('.pending-asset', 0);
   assert.equal(await page.locator('#saved').isVisible(), false);
+  assert.match(await page.locator('.pending-asset').textContent(), /请选择图片或视频/);
+  // A second request must neither replace the first one nor fail silently.
+  await page.evaluate(() => { pickAsset(asset => window.landed.push('second')); });
+  assert.match(await page.locator('#toast').innerText(), /正在导入上一个素材/);
+  await page.evaluate(() => { openLib(asset => window.landed.push('library')); });
+  assert.equal(await page.locator('.libdlg').count(), 0);
+  assert.equal(sent.filter(message => message.type === 'asset.import').length, 1);
+  await page.evaluate(id => chrome.webview.dispatchEvent(new MessageEvent('message', { data: { v: 1, type: 'host.progress', payload: { id, percent: 50 } } })),
+    sent.findLast(message => message.type === 'asset.import').id);
+  await progress('.pending-asset', 50);
   assert.match(await page.locator('.pending-asset').textContent(), /正在导入素材/);
   imported();
-  await page.locator('.topl .cp-icon-progress').waitFor({ state: 'detached', timeout: 5000 });
+  await page.locator('.pending-asset').waitFor({ state: 'detached', timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => window.landed), ['first'], 'the imported file went to the wrong card');
   assert.equal(await page.locator('#saved').isVisible(), true);
   const transferred = hold('transfer');
   await page.evaluate(() => { S.qopen = 'theme'; renderQuick(); });
@@ -133,6 +163,138 @@ try {
   transferred();
   await page.locator('#quick [data-look="bit"]:enabled').waitFor({ timeout: 5000 });
   assert.equal(await page.locator('.install-mark .cp-icon-progress').count(), 0);
+
+  // The browser itself performs these drops, so the page receives genuine files.
+  const devtools = await page.context().newCDPSession(page);
+  await Promise.all([copyFile(fileURLToPath(new URL('../../appearance/minecodex-wordmark.png', import.meta.url)), join(output, '晨光 一.png')), writeFile(join(output, 'broken.png'), 'not a picture'), writeFile(join(output, 'notes.txt'), 'text'), writeFile(join(output, 'unknown.xyz'), 'data'),
+    copyFile(fileURLToPath(new URL('../../appearance/codexpage-wordmark.png', import.meta.url)), join(output, 'second.png'))]);
+  const drag = (type, names) => devtools.send('Input.dispatchDragEvent', { type, x: 620, y: 420,
+    data: { items: [], files: names.map(name => join(output, name)), dragOperationsMask: 1 } });
+  // Only entering tells the page what is being dragged.
+  const over = async names => { for (const type of ['dragEnter', 'dragOver']) await drag(type, names); };
+  const drop = async names => { await over(names); await drag('drop', names); };
+  const imports = () => sent.filter(message => message.type === 'asset.import').length;
+  const toast = text => page.waitForFunction(text => document.querySelector('#toast').textContent.includes(text), text, { timeout: 5000 });
+  const background = () => page.evaluate(() => W().assets.find(a => a.id === W().layers.find(l => l.part === 'bg')?.props.asset)?.name);
+  const hint = page.locator('.filedrop');
+  await page.evaluate(() => { S.qopen = 'bg'; renderQuick(); });
+  await over(['晨光 一.png']);
+  assert.match(await hint.innerText(), /换成背景/);
+  await page.screenshot({ path: join(output, 'editor-drop.png') });
+  await hint.waitFor({ state: 'detached', timeout: 3000 });   // the files left the window
+  // The browser refuses a file that the page marked as unusable. One of unknown type is refused after the drop.
+  await over(['notes.txt']);
+  assert.match(await hint.innerText(), /暂不支持这种文件\s*可以拖入 PNG/);
+  await drop(['unknown.xyz']);
+  await toast('暂不支持这种文件。可以拖入 PNG');
+  let before = imports();
+  await drop(['晨光 一.png', 'second.png']);
+  await toast('其余 1 个没有导入');
+  assert.equal(await hint.count(), 0);
+  assert.equal(await background(), '晨光 一.png');
+  assert.equal(imports(), before + 1);
+  await drop(['broken.png']);
+  await toast('「broken.png」');
+  assert.equal(await background(), '晨光 一.png', 'a damaged file replaced the background');
+  // While one file is being copied, or a dialog is open, nothing else may start.
+  const copying = hold('asset.import');
+  await drop(['second.png']);
+  await page.locator('.pending-asset').waitFor({ timeout: 5000 });
+  before = imports();
+  await over(['晨光 一.png']);
+  assert.match(await hint.innerText(), /正在导入上一个素材/);
+  await drop(['晨光 一.png']);
+  await page.waitForTimeout(300);
+  assert.equal(imports(), before);
+  copying();
+  await toast('已换成你的背景');
+  assert.equal(await background(), 'second.png');
+  await page.evaluate(() => window.mcOpenLibrary());
+  await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
+  await drop(['晨光 一.png']);
+  await page.waitForTimeout(300);
+  assert.equal(imports(), before, 'a file was imported behind a dialog');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { S.qopen = 'launch'; renderQuick(); });
+  await over(['second.png']);
+  assert.match(await hint.innerText(), /设为启动画面/);
+  await drop(['second.png']);
+  await page.waitForFunction(() => W().launch.style === 'video' && W().layers.some(l => l.name === '启动图片'), null, { timeout: 5000 });
+  assert.equal(await background(), 'second.png', 'the opening replaced the background');
+  await page.evaluate(() => { finishLaunchPreview(); S.qopen = 'theme'; renderQuick(); });
+
+  // Layers, pictures and templates also work without a mouse.
+  const focused = () => page.evaluate(() => document.activeElement?.dataset.key ?? document.activeElement?.tagName);
+  const layer = key => page.evaluate(key => { const l = W().layers.find(l => l.id === key); return l && { name: l.name, x: l.x, locked: l.locked }; }, key);
+  const selected = () => page.evaluate(() => S.sel);
+  assert.deepEqual(await page.evaluate(() => {
+    FEAT.add('layers'); setDepth(5);
+    edit(() => {
+      W().layers = [L('gradient', { id: 'back', name: '背景' }), L('shape', { id: 'glow', name: '光斑', x: 10 }), L('text', { id: 'words', name: '标题', x: 10, w: 40, h: 20 })];
+      S.sel = null;
+    }, null, { insp: true });
+    S.left = 'layers'; renderLeft();
+    return $$('#leftBody .lname').map(node => node.dataset.key);
+  }), ['words', 'glow', 'back']);
+  await page.locator('#leftTabs button').last().focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(), 'words');
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual([await focused(), await selected()], ['glow', null], 'moving through the list must not select or move a layer');
+  await page.keyboard.press('Enter');
+  assert.deepEqual([await focused(), await selected()], ['glow', 'glow'], 'the keyboard lost its place after selecting');
+  assert.equal(await page.locator('[data-key="glow"]').getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  assert.deepEqual([await focused(), (await layer('glow')).x], ['glow', 10], 'list keys moved the layer on the canvas');
+  await page.screenshot({ path: join(output, 'editor-layer-keys.png') });
+  await page.keyboard.press('F2');
+  await page.keyboard.type('微光');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.dataset.key === 'glow', null, { timeout: 2000 });
+  assert.equal((await layer('glow')).name, '微光');
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(), 'glow:lock');
+  const lock = await page.locator('[data-key="glow:lock"]').evaluate(node => [node.getBoundingClientRect().width, getComputedStyle(node).opacity]);
+  assert.ok(lock[0] > 15 && lock[1] === '1', 'the focused button is invisible ' + lock);
+  await page.keyboard.press('Space');
+  assert.deepEqual([await focused(), (await layer('glow')).locked], ['glow:lock', true]);
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Delete');
+  assert.deepEqual([await focused(), await layer('glow')], ['back', undefined], 'deleting must continue at the next layer');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([await focused(), (await layer('glow')).name], ['back', '微光'], 'undo must keep the keyboard in place');
+  // With the mouse nothing changes: after a click the arrow keys move the layer itself.
+  await page.locator('[data-key="words"]').click();
+  assert.deepEqual([await focused(), await selected()], ['BODY', 'words']);
+  await page.keyboard.press('ArrowRight');
+  assert.equal((await layer('words')).x, 10.5, 'arrow keys no longer move a layer chosen with the mouse');
+  await page.evaluate(() => { S.left = 'assets'; renderLeft(); });
+  const layers = await page.evaluate(() => W().layers.length);
+  await page.locator('.acard').first().focus();
+  const card = await focused();
+  // Dragging the thumbnail itself must not look like a file from outside. Layer rows can still be dragged.
+  assert.deepEqual(await page.evaluate(() => {
+    const starts = node => node.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() }));
+    const picture = starts(document.querySelector('.acard img'));
+    S.left = 'layers'; renderLeft();
+    const row = starts(document.querySelector('.lrow'));
+    S.left = 'assets'; renderLeft();
+    return [picture, row];
+  }), [false, true]);
+  await page.locator('.acard').first().focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => W().layers.length), layers + 1, 'Enter did not place the picture');
+  assert.equal(await focused(), card);
+  await page.evaluate(() => { S.left = 'templates'; renderLeft(); });
+  if (await page.locator('.tcard').count() > 1) {
+    await page.locator('.tcard').first().focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focused(), 'tpl1');
+    await page.keyboard.press('Space');
+    assert.match(await page.locator('#toast').innerText(), /已载入模板/);
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS editor readiness, save, normalization, library loading and retry, file cancellation, download progress and failed verification');
+  console.log('PASS editor readiness, save, normalization, library loading, retry and slow copies, one import at a time, dropped files, download progress, failed verification and keyboard use');
 } finally { await browser.close(); }

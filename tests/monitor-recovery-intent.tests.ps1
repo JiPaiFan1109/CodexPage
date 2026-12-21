@@ -1,6 +1,8 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1')
 . (Join-Path $PSScriptRoot '../engine/scripts/multi-instance.ps1')
+# The fixture processes below stand in for the native process query.
+function Get-DreamSkinCodexSnapshot { return @(Get-CimInstance Win32_Process) }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('skin-monitor-intent-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($root)|Out-Null
 $script:starts=0;$script:ordinary=$false
@@ -14,7 +16,7 @@ function Get-CimInstance {param($ClassName,$Filter)
 }
 function Get-DreamSkinVerifiedCdpIdentity {param($Port,$Codex);[pscustomobject]@{BrowserId='new-browser'}}
 function Get-Process {param($Id);return $null}
-function Get-DreamSkinProcessStartedAt {param($ProcessId);'fixture-start'}
+function Get-DreamSkinProcessStartedAt {param($ProcessId);'2026-10-02T01:02:03.0000000Z'}
 function Start-Process {param($FilePath,$ArgumentList,$WindowStyle,[switch]$PassThru,$RedirectStandardOutput,$RedirectStandardError)
   if($ArgumentList -notcontains 'new-browser'){throw 'Stale identity was reused'}
   $script:starts++;[pscustomobject]@{HasExited=$false;Id=333}
@@ -24,6 +26,12 @@ try {
   Write-DreamSkinRecoveryIntent $root ([pscustomobject]@{schemaVersion=1;port=9345;injectorPid=123;browserId='old-browser'})
   Invoke-DreamSkinInstanceMonitor $root -MaxCycles 2 -PollMilliseconds 0
   if($script:starts -ne 1){throw 'Missing state must recover exactly one worker using a freshly verified browser'}
+  $script:starts=0
+  [IO.File]::WriteAllText((Join-Path $root 'state.json'),'{"port":9')
+  [IO.File]::WriteAllText((Join-Path $root 'multi-instance-status.json'),'{"Workers":[')
+  Invoke-DreamSkinInstanceMonitor $root -MaxCycles 2 -PollMilliseconds 0
+  if(@(Get-ChildItem -LiteralPath $root -Filter '*.corrupt-*.json').Count -ne 2){throw 'Monitor did not archive both corrupt inputs'}
+  if($script:starts -ne 1){throw 'Corrupt state must recover exactly one worker using a freshly verified browser'}
   $script:ordinary=$true
   Invoke-DreamSkinInstanceMonitor $root -MaxCycles 1 -PollMilliseconds 0
   $status=Get-Content (Join-Path $root 'multi-instance-status.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -42,7 +50,7 @@ try {
   $script:observedIds=@()
   function Get-DreamSkinCodexProcessIds { $script:probes++;return @(222,333) }
   function Wait-DreamSkinCodexLaunch {
-    param([int[]]$KnownProcessIds,[int]$TimeoutMilliseconds)
+    param([int[]]$KnownProcessIds,[int]$TimeoutMilliseconds,$Known)
     $script:waits++
     $script:observedIds=@($KnownProcessIds)
   }

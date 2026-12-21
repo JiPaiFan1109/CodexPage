@@ -1,5 +1,5 @@
 import { createWorkStore } from './work-store.mjs';
-import { createEditorSession } from './editor-session.mjs';
+import { createEditorSession, backgroundLane } from './editor-session.mjs';
 import { importCompanion, listCompanions } from './companion-library.mjs';
 import { createAssetStore } from './asset-store.mjs';
 import { decodeWork } from './share-code.mjs';
@@ -153,7 +153,7 @@ async function dispatch(command, emit = () => {}) {
       return null;
     case 'web':
       if (!session) session = createEditorSession({
-        store, workId: selected, getAppearance: () => appearance,
+        store, workId: selected, managerApplies: command.managerApplies === true, getAppearance: () => appearance,
         library: {
           list(kind, page) {
             const filtered = libraryItems.filter(item => !kind || item.kind === kind);
@@ -177,7 +177,7 @@ async function dispatch(command, emit = () => {}) {
           return { ...catalog, companions };
         },
         getPreset: async (key, onProgress) => installPreset({ root, key, assets, store, entries: (await readReferences()).entries ?? [], onProgress }),
-        // Same file the library's “应用到 Codex” writes.
+        // Standalone and legacy hosts do not handle an activation request.
         applyWork: async id => {
           if (!/^[a-f0-9]{32}$/.test(id)) return;
           const { writeFile, rename, mkdir } = await import('node:fs/promises');
@@ -204,6 +204,24 @@ async function dispatch(command, emit = () => {}) {
   }
 }
 
+async function replyTo(command) {
+  let reply;
+  try {
+    const data = await dispatch(command, progress => process.stdout.write(JSON.stringify({ progress }) + '\n'));
+    if (command.kind === 'web' && data) {
+      const thumbnail = data.ok && Number.isSafeInteger(data.payload?.top) ? data.payload : undefined;
+      reply = { ok: true, post: JSON.stringify(data), closed: data.payload?.closed === true, thumbnail };
+      if (reply.closed) reply.applyWorkId = data.payload.applyWorkId;
+    } else reply = { ok: true, data };
+  } catch (error) {
+    reply = { ok: false, error: error.code === 'adoption-error' ? error.message : '无法处理编辑器请求。' };
+    if (error.code === 'ENOSPC' || error.code === 'EDQUOT' || error.reason === 'disk-full') reply.errorCode = 'disk-full';
+    if (command?.kind === 'create-from-media' && error.code === 'too-large') reply.errorCode = 'media-too-large';
+  }
+  process.stdout.write(JSON.stringify(reply) + '\n');
+}
+
+const downloading = new Set();
 let line = '';
 let discarded = false;
 process.stdin.setEncoding('utf8');
@@ -218,18 +236,19 @@ for await (let chunk of process.stdin) {
   for (let end; (end = chunk.indexOf('\n', start)) >= 0; start = end + 1) {
     const length = line.length + end - start;
     if (!discarded && length <= 2 * 1024 * 1024) {
-      let reply;
       try {
         const command = JSON.parse(line + chunk.slice(start, end));
-        const data = await dispatch(command, progress => process.stdout.write(JSON.stringify({ progress }) + '\n'));
-        if (command.kind === 'web' && data) {
-          const thumbnail = data.ok && Number.isSafeInteger(data.payload?.top) ? data.payload : undefined;
-          reply = { ok: true, post: JSON.stringify(data), closed: data.payload?.closed === true, thumbnail };
-        } else reply = { ok: true, data };
-      } catch (error) {
-        reply = { ok: false, error: error.code === 'adoption-error' ? error.message : '无法处理编辑器请求。' };
+        // Only hosts that correlate replies by id may receive them out of order.
+        const background = command.kind === 'web' && command.concurrentDownloads === true &&
+          backgroundLane(JSON.parse(command.message)?.type) !== undefined;
+        const task = replyTo(command);
+        if (background) {
+          downloading.add(task);
+          void task.finally(() => downloading.delete(task));
+        } else await task;
+      } catch {
+        process.stdout.write('{"ok":false,"error":"无法处理编辑器请求。"}\n');
       }
-      process.stdout.write(JSON.stringify(reply) + '\n');
     } else process.stdout.write('{"ok":false,"error":"编辑器请求过大。"}\n');
     line = '';
     discarded = false;
@@ -239,3 +258,4 @@ for await (let chunk of process.stdin) {
     discarded = true;
   } else if (!discarded) line += chunk.slice(start);
 }
+await Promise.all(downloading);

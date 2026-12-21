@@ -12,6 +12,19 @@ function Wait-VideoState([scriptblock]$Condition,[string]$Message){
   $videos|Select-Object Tag,Source,Opacity,Position,NaturalVideoWidth,IsLoaded,IsVisible,IsEnabled|Format-List|Out-String|Write-Host
   throw $Message
 }
+function Wait-Released([string]$Message,[string[]]$Paths=@(),$Players=$videos){
+  # A player that is still opening closes once it has opened. Opening its file from
+  # here would disturb that, so look at the files only after every player let go.
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  do{
+    Pump 50;$held=@($Players|Where-Object Source|ForEach-Object {$_.Source.LocalPath})
+    if(!$held.Count){
+      foreach($path in $Paths){try{[IO.File]::Open($path,'Open','ReadWrite','None').Dispose()}catch [IO.IOException]{$held+=$path}}
+      if(!$held.Count){Write-Host ($Message+' after '+$watch.ElapsedMilliseconds+' ms');return}
+    }
+  }while($watch.Elapsed.TotalSeconds -lt 25)
+  throw ($Message+' did not happen: '+(($held|Select-Object -Unique|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ', '))
+}
 function Videos($element){
   if($element -is [Windows.Controls.MediaElement] -and $element.Name -eq 'ThumbnailVideo'){$element}
   for($i=0;$i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($element);$i++){Videos ([Windows.Media.VisualTreeHelper]::GetChild($element,$i))}
@@ -106,27 +119,127 @@ try{
     $loop.Tag=$originalTag
     Wait-VideoState { $null -ne $loop.Source -and $loop.Source.LocalPath -eq $originalTag -and $loop.Opacity -eq 1 } 'Reused card reopened valid media'
   }else{foreach($video in $videos){Assert ($null -eq $video.Source) 'Reduced motion started autoplay'}}
-  $window.WindowState='Minimized';Pump 500
-  foreach($video in $videos){Assert ($null -eq $video.Source) 'Minimized window retained decoder'}
+  $window.WindowState='Minimized'
+  Wait-Released 'Minimized window released its decoders' $items.MediaPath
   $window.WindowState='Normal';Pump 1000
-  $controls.WallpaperList.SelectedItem=$controls.WallpaperList.Items[0];Update-DynamicManagerSelection;Show-DynamicCodexPreview;Pump 500
-  foreach($video in $videos){Assert ($null -eq $video.Source) 'Focus preview retained gallery decoders'}
+  $controls.WallpaperList.SelectedItem=$controls.WallpaperList.Items[0];Update-DynamicManagerSelection;Show-DynamicCodexPreview
+  Wait-Released 'Focus preview released the gallery decoders'
+  # Exercise both completion paths with the real MediaElement, never a live Codex instance.
+  $ui=$script:SkinManager;$ui.StateRoot=$fixture
+  $focus=$controls.PreviewVideo
+  Wait-VideoState { $focus.Source -and $focus.Position.TotalMilliseconds -gt 0 } 'Focused preview began playback'
+  $opened=$focus.Source
+  $script:sourceChanges=0
+  $descriptor=[ComponentModel.DependencyPropertyDescriptor]::FromProperty([Windows.Controls.MediaElement]::SourceProperty,[Windows.Controls.MediaElement])
+  $listener=[EventHandler]{$script:sourceChanges++}
+  $descriptor.AddValueChanged($focus,$listener)
+  try{
+    $ui.Timer=[Windows.Threading.DispatcherTimer]::new()
+    $ui.CloudTimer=[Windows.Threading.DispatcherTimer]::new()
+    $ui.CloudQueue=[Collections.Generic.List[string]]::new()
+    $ui.CloudReady=[Collections.Generic.Queue[object]]::new()
+    foreach($channel in 'catalog','connection'){
+      $result=if($channel -eq 'catalog'){@{Entries=@(@{Id=$items[0].Id})}}
+        else{@{Items=$items;Status=$ui.Status;Connection=$ui.Connection;Message='checked'}}
+      $space=[RunspaceFactory]::CreateRunspace();$space.Open()
+      $worker=[PowerShell]::Create();$worker.Runspace=$space
+      $null=$worker.AddScript('param($reply) $reply').AddArgument($result)
+      $pending=$worker.BeginInvoke()
+      Assert ($pending.AsyncWaitHandle.WaitOne(30000)) 'Fixture result timed out'
+      $job=@{Worker=$worker;Runspace=$space;Async=$pending;Queue=[Collections.Concurrent.ConcurrentQueue[string]]::new();Kind='Refresh'}
+      if($channel -eq 'catalog'){$ui.CloudJob=$job;Complete-DynamicCloudWork}
+      else{
+        foreach($k in 'Worker','Runspace','Async','Queue'){$ui[$k]=$job[$k]}
+        $ui.PendingOperation='Refresh';$ui.Busy=$true;Complete-DynamicManagerWork
+      }
+      Assert ($ui.Playing -and $focus.IsVisible -and $focus.Source -eq $opened -and !$script:sourceChanges) ("Focused video was replaced by a poster during "+$channel)
+      $before=$focus.Position
+      Wait-VideoState { $focus.Position -ne $before } ('Focused preview advances after '+$channel)
+    }
+  }finally{$descriptor.RemoveValueChanged($focus,$listener)}
+  Stop-DynamicManagerPreview
+  Update-DynamicManagerList $items[0].Id
+  Wait-VideoState { $ui.Playing -and $focus.Source -eq $opened -and $focus.Position.TotalMilliseconds -gt 0 } 'Reopened preview after releasing a file for a write'
   Close-DynamicCodexPreview;Pump 1000
-  $script:SkinManager.Busy=$true;Update-DynamicManagerButtons;Pump 300
-  foreach($video in $videos){Assert ($null -eq $video.Source) 'Write operation retained video handles'}
+  Assert (!$focus.Source -and !$ui.Playing) 'Focused decoder did not close'
+  # Leave the preview, or browse on, before its video has opened. Closing a player at
+  # that moment can lock the file until the manager exits.
+  $script:loaded=@()
+  $focus.Add_MediaOpened({$script:loaded+=$focus.Source.LocalPath})
+  $early=@(foreach($n in 1..3){$file=Join-Path $fixture "early-$n.mp4";Copy-Item -LiteralPath (Join-Path $repo 'docs/media/earth-demo.mp4') -Destination $file;$file})
+  $original=$ui.Selected.MediaPath;$ui.Selected.MediaPath=$early[0]
+  Show-DynamicCodexPreview
+  Assert ($ui.Playing -and $focus.Source.LocalPath -eq $early[0]) 'Preview did not start'
+  Close-DynamicCodexPreview
+  Assert (!$ui.Playing -and !$focus.IsVisible -and $focus.Source) 'A preview that was still opening was closed at once'
+  $ui.Selected.MediaPath=$early[1];Show-DynamicCodexPreview
+  Stop-DynamicManagerPreview;$ui.Selected.MediaPath=$early[2];Start-DynamicManagerVideoPreview
+  Wait-VideoState { $focus.Source -and $focus.Source.LocalPath -eq $early[2] -and $focus.Position.TotalMilliseconds -gt 0 } 'Preview continued with the last requested video'
+  Assert (($script:loaded -join '|') -eq $early[2]) ('The preview reported a video nobody asked for any more: '+($script:loaded -join ', '))
+  Close-DynamicCodexPreview;$ui.Selected.MediaPath=$original
+  Wait-Released 'Preview released every requested video' $early $focus
+  if($ui.ProgressDismiss){$ui.ProgressDismiss.Stop()}
+  # Catalog/connection refresh realized new cards. Check the current players.
+  $videos=@(Videos $controls.WallpaperList)
+  Assert ($videos.Count -eq 3) 'Refresh lost the gallery cards'
+  $rapidPaths=@()
+  if([Windows.SystemParameters]::ClientAreaAnimation){
+    # The same moment in the gallery: catch a thumbnail that has a source but has not opened yet.
+    $opening=@();$watch=[Diagnostics.Stopwatch]::StartNew()
+    while(!$opening.Count -and $watch.Elapsed.TotalSeconds -lt 60){
+      $controls.GalleryViewport.Visibility='Hidden';Wait-Released 'Gallery released its files' $items.MediaPath
+      $controls.GalleryViewport.Visibility='Visible';$turn=[Diagnostics.Stopwatch]::StartNew()
+      do{Pump 5;$opening=@($videos|Where-Object {$_.Source -and $_.Opacity -eq 0})}while(!$opening.Count -and $turn.ElapsedMilliseconds -lt 3000)
+    }
+    Assert ($opening.Count) 'No thumbnail was caught while opening'
+    $controls.GalleryViewport.Visibility='Hidden'
+    Assert (@($opening|Where-Object {$_.Source -and $_.Opacity -eq 0}).Count -eq $opening.Count) 'A thumbnail that was still opening was closed at once'
+    Wait-Released 'Hidden gallery released thumbnails that were still opening' $items.MediaPath
+    $controls.GalleryViewport.Visibility='Visible'
+  }
+  if([Windows.SystemParameters]::ClientAreaAnimation){
+    Wait-VideoState { @($videos|Where-Object Source).Count -eq 3 } 'Thumbnails restarted after preview'
+    # Leave a page during preroll. Use distinct files so opening a later
+    # thumbnail cannot silently release an earlier player's handle for us.
+    $skipped=@()
+    foreach($turn in 1..3){
+      $ui.Items=@(foreach($original in $items){
+        $copy=$original.PSObject.Copy()
+        $copy.MediaPath=Join-Path $fixture ("switch-$turn-"+$copy.Id+'.mp4')
+        Copy-Item -LiteralPath (Join-Path $repo 'docs/media/earth-demo.mp4') -Destination $copy.MediaPath
+        $rapidPaths+=$copy.MediaPath
+        $copy
+      })
+      Update-DynamicManagerList
+      $window.UpdateLayout()
+      $videos=@(Videos $controls.WallpaperList)
+      Wait-VideoState { @($videos|Where-Object {$_.Source -and $_.Source.LocalPath -in $ui.Items.MediaPath}).Count -eq 3 } "Page $turn opened its own sources"
+      $controls.GalleryViewport.Visibility='Hidden';Pump 150
+      $controls.GalleryViewport.Visibility='Visible'
+      if($turn -lt 3){$skipped+=$videos}
+    }
+    # The gallery stays open: none of the skipped pages may keep its files.
+    Wait-Released 'Skipped pages released their files' @($rapidPaths|Where-Object {$_ -notin $ui.Items.MediaPath}) $skipped
+    $ui.Items=$items
+    Update-DynamicManagerList
+    $window.UpdateLayout()
+    $videos=@(Videos $controls.WallpaperList)
+    Wait-VideoState { @($videos|Where-Object {$_.Source -and $_.Source.LocalPath -in $items.MediaPath}).Count -eq 3 } 'Original thumbnails restarted'
+  }
+  $script:SkinManager.Busy=$true;Update-DynamicManagerButtons
+  Wait-Released 'Write operation released the video handles' $items.MediaPath
   $script:SkinManager.Busy=$false;Update-DynamicManagerButtons
   Switch-DynamicManagerFilter Image;Pump 500
   Assert ($controls.WallpaperList.Items.Count -eq 0 -and $controls.ImageFilter.Foreground -eq $window.Resources['StudioActive']) 'Image filter has wrong behavior'
-  foreach($video in $videos){Assert ($null -eq $video.Source) 'Filter unload retained media'}
+  Wait-Released 'Filter change released the unloaded media' $items.MediaPath
   Switch-DynamicManagerFilter Video;Pump 1200
   Assert ($controls.WallpaperList.Items.Count -eq 3 -and $controls.VideoFilter.Foreground -eq $window.Resources['StudioActive']) 'Video filter has wrong behavior'
   Switch-DynamicManagerFilter Video;Pump 500
   Assert ($script:SkinManager.Filter -eq 'All' -and $controls.AllFilter.Foreground -eq $window.Resources['StudioActive']) 'Repeated click did not clear filter'
   $parent=[Windows.Media.VisualTreeHelper]::GetParent($controls.ImageFilter)
   Assert ($parent.Children[0] -eq $controls.AllFilter -and $parent.Children[1] -eq $controls.ThemeFilter -and $parent.Children[2] -eq $controls.VideoFilter -and $parent.Children[3] -eq $controls.ImageFilter) 'Visual order differs from filter behavior'
-  $remaining=@(Videos $controls.WallpaperList);$window.Close();Pump 500
-  foreach($video in $remaining){Assert ($null -eq $video.Source) 'Closed window retained decoder'}
-  foreach($item in $items){$handle=[IO.File]::Open($item.MediaPath,'Open','ReadWrite','None');$handle.Dispose()}
+  $videos=@(Videos $controls.WallpaperList);$window.Close()
+  Wait-Released 'Closed window released its decoders' (@($items.MediaPath)+$rapidPaths)
   'PASS real video thumbnails, mute, minimization, focus preview, busy, filters, close and exclusive media access'
 }finally{
   if($script:SkinManager){Stop-DynamicManagerPreview}

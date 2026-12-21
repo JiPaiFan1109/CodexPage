@@ -16,9 +16,14 @@ function textAdjustments(input, saved) {
   return textChanges.length ? { textChanges } : {};
 }
 
+// Requests that never touch the open work, by the queue they share.
+export const backgroundLane = type => ({ 'theme.install': 'download', 'asset.import': 'import', 'library.use': 'import' })[type];
+
 export function createEditorSession({ store, workId, library, importAsset, resolveAssets = () => ({}), getAppearance, now = Date.now,
-  getCatalog = async () => ({}), getPreset = null, importCompanion = null, applyWork = null }) {
+  getCatalog = async () => ({}), getPreset = null, importCompanion = null, applyWork = null, managerApplies = false }) {
   let pending = Promise.resolve();
+  let downloads = Promise.resolve();
+  let imports = Promise.resolve();
   let opened = false;
   let closed = false;
   let dirty = false;
@@ -64,18 +69,30 @@ export function createEditorSession({ store, workId, library, importAsset, resol
           return success(id);
         case 'editor.close':
           if (dirty && payload.discard !== true) return fail(id, 'conflict', '作品还有未保存的更改。');
-          if (payload.apply === true && typeof applyWork === 'function') await applyWork(activeWorkId);
+          // A timed-out preparation must have no side effects. Legacy hosts
+          // still send one final close without the prepare flag.
+          if (payload.prepare === true) return success(id, { prepared: true });
+          if (managerApplies && payload.apply === true && payload.discard !== true) {
+            // Only the owning manager can resume a paused connection or roll back a cancelled restart.
+            closed = true;
+            return success(id, { closed, applied: false, applyWorkId: activeWorkId });
+          }
+          if (!managerApplies && payload.apply === true && typeof applyWork === 'function') await applyWork(activeWorkId);
           closed = true;
-          return success(id, { closed, applied: payload.apply === true });
+          return success(id, { closed, applied: !managerApplies && payload.apply === true });
         case 'theme.install': {
           if (typeof getPreset !== 'function' || typeof payload.key !== 'string' ||
               !/^(?:gallery-)?[a-z]{3,15}$/.test(payload.key)) return invalid(id);
           try {
             const theme = await getPreset(payload.key, onProgress && (update => onProgress(id, update)));
             const assetUrls = await resolveAssets(theme.work.assets.map(a => a.id));
+            if (closed) return fail(id, 'cancelled', '编辑器已关闭。');
             return success(id, { theme, assetUrls });
           } catch (error) {
-            return fail(id, 'io-failed', error.code === 'adoption-error' ? error.message : '主题下载失败，请检查网络后重试。');
+            if (error.code === 'ENOSPC' || error.code === 'EDQUOT') {
+              return fail(id, 'io-failed', '磁盘空间不足，请释放空间后重试。');
+            }
+            return fail(id, 'io-failed', error.code === 'adoption-error' ? error.message : '主题下载未完成，请稍后重试。');
           }
         }
         case 'asset.import':
@@ -129,8 +146,16 @@ export function createEditorSession({ store, workId, library, importAsset, resol
     if (requests.length >= MAX_REQUESTS || queued >= MAX_REQUESTS) return Promise.resolve(fail(message.id, 'busy', '编辑器正在处理请求。'));
     requests.push(time);
     queued++;
-    const result = pending.then(() => handle(message, selectedFile, onProgress)).finally(() => queued--);
-    pending = result.then(() => {}, () => {});
+    // Downloads and copied media only create library entries and files. Each kind
+    // waits for its own predecessor, so neither a slow network nor a large video
+    // delays a save. Active-work mutations and revision checks stay in FIFO.
+    const lane = opened ? backgroundLane(message.type) : undefined;
+    const before = lane === 'download' ? downloads : lane === 'import' ? imports : pending;
+    const result = before.then(() => handle(message, selectedFile, onProgress)).finally(() => queued--);
+    const done = result.then(() => {}, () => {});
+    if (lane === 'download') downloads = done;
+    else if (lane === 'import') imports = done;
+    else pending = done;
     return result;
   }
 

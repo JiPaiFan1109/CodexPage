@@ -1891,12 +1891,20 @@ var MineCodexRenderer = (() => {
       "image-rendering": sprite && p.pixel ? "pixelated" : "auto"
     });
     if (!sprite) style(canvas, {
-      filter: `brightness(${p.bright}) saturate(${p.sat}) hue-rotate(${p.hue}deg) blur(${p.blur}px)`,
+      filter: mediaFilter(p),
       "border-radius": `${p.radius}%`,
       "mask-image": mediaMasks[p.mask]
     });
     layer.append(canvas);
     if (sprite && (p.frames > 1 || p.face)) return paint;
+  }
+  function mediaFilter({ bright, sat, hue, blur }) {
+    return [
+      bright !== 1 && `brightness(${bright})`,
+      sat !== 1 && `saturate(${sat})`,
+      hue !== 0 && `hue-rotate(${hue}deg)`,
+      blur !== 0 && `blur(${blur}px)`
+    ].filter(Boolean).join(" ") || "none";
   }
   function releaseCanvases(canvases) {
     for (const canvas of canvases) {
@@ -1922,7 +1930,7 @@ var MineCodexRenderer = (() => {
       height: "100%",
       display: "block",
       "object-fit": props.fit,
-      filter: `brightness(${props.bright}) saturate(${props.sat}) hue-rotate(${props.hue}deg) blur(${props.blur}px)`,
+      filter: mediaFilter(props),
       "border-radius": `${props.radius}%`,
       "mask-image": mediaMasks[props.mask]
     });
@@ -5899,6 +5907,7 @@ var MineCodexRenderer = (() => {
     const selectors = new Map(contract.selectors.map(({ key, selector }) => [key, selector]));
     const shellSelector = selectors.get("shell-main");
     const homeSelector = selectors.get("home-route");
+    const homeElement = selectors.get("home-route-css") || homeSelector;
     const chatSelector = selectors.get("thread-surface");
     const settingsSelector = selectors.get("settings-panel");
     const readChatKey = options.getChatKey ?? (() => readActiveChatKey(doc));
@@ -5915,12 +5924,12 @@ var MineCodexRenderer = (() => {
     root.setAttribute("data-minecodex-overlay", "");
     root.style.pointerEvents = "none";
     const overlay = "[data-minecodex-overlay]";
-    const background = '[data-minecodex-plane="background"]';
-    const withLayers = `:has(> ${overlay} > ${background} > [data-minecodex-region])`;
-    const shellWithBackground = `:is(${shellSelector})${withLayers}`;
+    const layered = "[data-minecodex-host][data-minecodex-layered]";
+    const shellWithBackground = `:is(${shellSelector})${layered}`;
     const withoutWallpaper = `:root:not([data-dream-skin="active"]) ${shellWithBackground}`;
-    const framed = `:is([data-app-shell-frame], body)${withLayers}`;
-    const greeting = ':is([class*="Greeting-"], [class*="_Greeting_"]):has([data-testid="home-icon"])';
+    const framed = `:is([data-app-shell-frame], body)${layered}`;
+    const framedIn = (scene) => `${framed}[data-minecodex-host="${scene}"]`;
+    const greeting = "[data-minecodex-greeting]";
     const rail = Math.min(0.62, Math.max(0, (work.theme?.sideA ?? 0.7) * 0.66));
     const lightArtwork = work.theme?.ink === "light";
     const styles = doc.createElement("style");
@@ -5940,11 +5949,11 @@ var MineCodexRenderer = (() => {
       --mc-ink-base: 251 252 255;
       --mc-rail-tint: ${lightArtwork ? rail : Math.max(0.61, rail + 0.09)};
     }
-    :is(${contract.appearanceSignal.dark}, html[data-theme="dark"], html[data-dream-shell="dark"]) ${framed} {
+    :is(${contract.appearanceSignal.dark}, html[data-dream-shell="dark"]) ${framed} {
       --mc-ink-base: 9 12 24;
       --mc-rail-tint: ${lightArtwork ? Math.max(0.63, rail) : rail};
     }
-    ${framed} :is([data-app-shell-surface-backing], ${shellSelector}, ${homeSelector}, ${chatSelector},
+    ${framed} :is([data-app-shell-surface-backing], ${shellSelector}, ${homeElement}, ${chatSelector},
                  [class*="WorkspaceContent-"], [class*="_WorkspaceContent_"]) {
       background: transparent !important;
     }
@@ -5957,29 +5966,43 @@ var MineCodexRenderer = (() => {
     ${framed} > [class*="--header-tint"] {
       background: rgb(var(--mc-ink-base) / .55) !important;
     }
-    ${framed}:has(> ${overlay}[data-minecodex-scene="chat"]) :is(${shellSelector}) {
+    ${framedIn("chat")} :is(${shellSelector}) {
       background: rgb(var(--mc-ink-base) / .56) !important;
     }
     ${withoutWallpaper},
-    ${withoutWallpaper} :is(${homeSelector}, ${chatSelector}),
+    ${withoutWallpaper} :is(${homeElement}, ${chatSelector}),
     ${shellWithBackground} :is([class*="WorkspaceContent-"], [class*="_WorkspaceContent_"]) {
       background-color: transparent !important;
       background-image: none !important;
     }
   `;
-    const welcome = `${framed}:has(> ${overlay}[data-minecodex-scene="home"]) ${greeting}`;
+    const welcome = `${framedIn("home")} ${greeting}`;
     const icon = selectors.get("home-icon") || '[data-testid="home-icon"]';
+    const onArtwork = `color: ${lightArtwork ? "#352d26" : "#f9fbff"}; text-shadow: 0 1px 5px ${lightArtwork ? "#fff9" : "#000d"};`;
+    const suggestions = selectors.get("home-suggestions") || ".home-suggestions";
+    styles.textContent += `
+    ${framedIn("home")} [data-minecodex-plain-home] :is(.heading-xl, .heading-xl ~ p, ${suggestions}) {
+      ${onArtwork}
+      --color-text: ${lightArtwork ? "#352d26" : "#f9fbff"};
+      --color-text-secondary: var(--color-text);
+      --color-text-tertiary: var(--color-text);
+      --color-codex-description: var(--color-text);
+    }
+    ${framedIn("home")} [data-minecodex-plain-home] ${suggestions} button {
+      background-color: rgb(${lightArtwork ? "255 255 255" : "8 15 26"} / .58) !important;
+    }
+  `;
     if (work.theme?.hideGreeting) {
-      const parent = `:is([data-app-shell-frame], body, ${shellSelector}):has(> ${overlay}[data-minecodex-scene="home"])`;
-      const route = `:is(${parent} ${homeSelector}, ${parent}:is(${homeSelector}))`;
+      const parent = `:is([data-app-shell-frame], body, ${shellSelector})[data-minecodex-host="home"]`;
+      const route = `:is(${parent} ${homeElement}, ${parent}:is(${homeElement}))`;
       const action = ':is(button, a, input, select, textarea, summary, [role="button"], [role="link"], [aria-haspopup], [onclick], [contenteditable="true"])';
       const decorative = `${icon}:not(${action}, [tabindex], ${action} *, :has(${action}, [tabindex]))`;
-      const controls = `${welcome} div:has(> ${icon} + .heading-xl)`;
+      const controls = `${welcome} [data-minecodex-greeting-row]`;
       const project = `${controls}:has(> .heading-xl ${action})`;
       styles.textContent += `
       ${route} ${decorative}:not(:is(aside, dialog, [role="dialog"], [role="menu"], ${composerSelector}) *) { display: none !important; }
-      ${welcome}:has(${icon} + .heading-xl):not(:has(section:not(:empty))) { padding-bottom: 24px !important; }
-      ${welcome}:not(:has(section:not(:empty))) div:has(> ${icon} + .heading-xl) {
+      ${welcome}[data-minecodex-greeting="bare-row"] { padding-bottom: 24px !important; }
+      ${welcome}[data-minecodex-greeting^="bare"] [data-minecodex-greeting-row] {
         translate: 0 clamp(24px, 5vh, 56px);
       }
       ${project} {
@@ -5996,10 +6019,7 @@ var MineCodexRenderer = (() => {
     `;
     } else {
       styles.textContent += `
-      ${welcome} :is(${icon}, ${icon} + .heading-xl) {
-        color: ${lightArtwork ? "#352d26" : "#f9fbff"};
-        text-shadow: 0 1px 5px ${lightArtwork ? "#fff9" : "#000d"};
-      }
+      ${welcome} :is(${icon}, ${icon} + .heading-xl) { ${onArtwork} }
     `;
     }
     if (sendButton) styles.textContent += sendButtonStyles;
@@ -6015,9 +6035,35 @@ var MineCodexRenderer = (() => {
     let hiddenRefresh = null;
     let disposed = false;
     let mountedShell;
+    let homeArea;
     let resize;
     let observedComposer;
     let observedTitlebar;
+    const marks = /* @__PURE__ */ new Map();
+    function mark(name, element, value = "") {
+      const previous = marks.get(name);
+      if (previous && previous !== element) previous.removeAttribute(name);
+      if (!element) {
+        marks.delete(name);
+        return;
+      }
+      marks.set(name, element);
+      if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+    }
+    function markHost(scene) {
+      const parent = root.parentElement;
+      mark("data-minecodex-host", parent, scene);
+      mark("data-minecodex-layered", [...root.children].some((plane) => plane.dataset.minecodexPlane === "background" && plane.querySelector(":scope > [data-minecodex-region]")) ? parent : null);
+      const start = scene === "home" && homeArea?.isConnected ? homeArea : null;
+      const nativeIcon = start?.querySelector(icon) ?? null;
+      const area = nativeIcon?.closest('[class*="Greeting-"], [class*="_Greeting_"]') ?? null;
+      const row = area && nativeIcon.nextElementSibling?.matches(".heading-xl") && nativeIcon.parentElement.matches("div") && nativeIcon.parentElement !== area ? nativeIcon.parentElement : null;
+      const bare = area && ![...area.querySelectorAll("section")].some((section) => [...section.childNodes].some((node) => node.nodeType !== 8));
+      const heading = area && nativeIcon.nextElementSibling?.matches(".heading-xl");
+      mark("data-minecodex-greeting", area, bare ? heading ? "bare-row" : "bare" : "full");
+      mark("data-minecodex-greeting-row", row);
+      mark("data-minecodex-plain-home", nativeIcon ? null : start);
+    }
     function measure() {
       if (!mountedShell || !root.isConnected) return;
       const { left, top } = mountedShell.getBoundingClientRect();
@@ -6034,7 +6080,7 @@ var MineCodexRenderer = (() => {
       root.toggleAttribute("data-compact-widgets", safeBottom - safeTop < 380);
     }
     function observeBounds() {
-      const titlebar = root.parentElement.querySelector("[data-app-shell-titlebar], [data-app-shell-header-edge-scroll]");
+      const titlebar = findVisible(root.parentElement, "[data-app-shell-titlebar], [data-app-shell-header-edge-scroll]");
       const input = composerSelector && findVisible(mountedShell, composerSelector);
       const composer = input?.closest('[class*="ComposerChrome-"], [class*="_ComposerChrome_"]') ?? input;
       if (composer === observedComposer && titlebar === observedTitlebar && root.style.getPropertyValue("--minecodex-widget-top")) return;
@@ -6052,6 +6098,7 @@ var MineCodexRenderer = (() => {
       observedComposer = observedTitlebar = void 0;
       for (const name of ["sidebar-width", "widget-top", "widget-bottom"]) root.style.removeProperty("--minecodex-" + name);
       root.removeAttribute("data-compact-widgets");
+      for (const name of [...marks.keys()]) mark(name, null);
       mountedShell = void 0;
       sendButton?.reset();
       try {
@@ -6081,8 +6128,9 @@ var MineCodexRenderer = (() => {
     function refresh() {
       const shell = findVisible(doc, shellSelector);
       const route = (selector) => shell?.matches(selector) ? shell : shell && findVisible(shell, selector);
-      const home = Boolean(route(homeSelector));
       const chat = route(chatSelector);
+      homeArea = route(homeSelector) || !chat && route(homeElement) || void 0;
+      const home = Boolean(homeArea);
       if (!shell || home === Boolean(chat) || findVisible(doc, settingsSelector)) {
         clear();
         failedStart = void 0;
@@ -6122,6 +6170,7 @@ var MineCodexRenderer = (() => {
         }
       }
       if (drawn && root.dataset.minecodexScene !== context.scene) root.dataset.minecodexScene = context.scene;
+      markHost(root.dataset.minecodexScene);
       observeBounds();
       if (changedScope && chat) {
         const scope = { node: chat, key, observe: observeDesktopChat && key && composerSelector ? createChatStateObserver() : null };
@@ -6159,6 +6208,34 @@ var MineCodexRenderer = (() => {
         else sendButton.refresh(shell, chat, composerSelector, visible);
       }
     }
+    const signals = [
+      shellSelector,
+      homeElement,
+      chatSelector,
+      settingsSelector,
+      composerSelector,
+      sideSelector,
+      "[data-app-shell-frame]",
+      "[data-app-shell-titlebar]",
+      "[data-app-shell-header-edge-scroll]",
+      icon,
+      "[data-app-action-sidebar-thread-id]",
+      "[data-local-conversation-final-assistant]",
+      "[data-local-conversation-user-anchor]",
+      "[data-message-author-role]",
+      '[role="alert"]'
+    ].filter(Boolean).join(", ");
+    const carries = (node) => node.nodeType === 1 && (node.matches(signals) || node.querySelector(signals) !== null);
+    function affectsHost({ type, target, attributeName, addedNodes, removedNodes }) {
+      if (root.contains(target) || !target.isConnected) return false;
+      if (type === "characterData") return Boolean(target.parentElement?.closest('[role="alert"]'));
+      const typing = target.closest('[contenteditable="true"], textarea');
+      const chat = chatScope?.node;
+      const answer = chat && target !== chat && target.parentElement !== chat && chat.contains(target) && !target.closest('[role="alert"]') && !(composerSelector && target.closest(composerSelector));
+      if (!typing && !answer) return true;
+      if (type === "attributes") return attributeName.startsWith("data-") || !typing && carries(target);
+      return [...addedNodes, ...removedNodes].some(carries);
+    }
     function flushRefresh() {
       frame = hiddenRefresh = null;
       if (disposed) return;
@@ -6173,18 +6250,21 @@ var MineCodexRenderer = (() => {
       if (hiddenRefresh !== null) view.clearTimeout(hiddenRefresh);
       frame = hiddenRefresh = null;
     }
-    function scheduleRefresh() {
+    function scheduleRefresh(hiddenDelay) {
       if (frame !== null || hiddenRefresh !== null || disposed) return;
-      if (doc.hidden) hiddenRefresh = view.setTimeout(flushRefresh, 0);
+      if (doc.hidden) hiddenRefresh = view.setTimeout(flushRefresh, hiddenDelay === 0 ? 0 : 200);
       else frame = view.requestAnimationFrame(flushRefresh);
     }
     function onVisibility() {
       if (frame === null && hiddenRefresh === null) return;
       cancelRefresh();
-      scheduleRefresh();
+      scheduleRefresh(0);
     }
     const observer = new view.MutationObserver((records) => {
-      if (records.some(({ type, target }) => !root.contains(target) && (type !== "characterData" || target.parentElement?.closest('[role="alert"]')))) scheduleRefresh();
+      if (mountedShell && records.some(({ type, target }) => type === "childList" && (target === root || target.parentElement === root))) {
+        markHost(root.dataset.minecodexScene);
+      }
+      if (records.some(affectsHost)) scheduleRefresh();
     });
     try {
       refresh();
@@ -6194,6 +6274,7 @@ var MineCodexRenderer = (() => {
         characterData: detectQuota,
         attributeFilter: [
           "class",
+          "data-theme",
           "role",
           "hidden",
           "aria-hidden",
@@ -6226,7 +6307,9 @@ var MineCodexRenderer = (() => {
       scheduleRefresh();
       return true;
     }
-    return Object.freeze({ refresh: scheduleRefresh, updateLayers, dispose() {
+    return Object.freeze({ refresh: scheduleRefresh, updateLayers, get started() {
+      return started;
+    }, dispose() {
       if (disposed) return;
       disposed = true;
       observer.disconnect();
@@ -6587,9 +6670,17 @@ var MineCodexRenderer = (() => {
         dispose();
         signal.throwIfAborted();
       }
-      return Object.freeze({ refresh: () => host.refresh(), update, dispose, get quality() {
-        return quality;
-      } });
+      return Object.freeze({
+        refresh: () => host.refresh(),
+        update,
+        dispose,
+        get quality() {
+          return quality;
+        },
+        get started() {
+          return host.started;
+        }
+      });
     } catch (error) {
       release();
       throw error;
@@ -6666,6 +6757,10 @@ var MineCodexRenderer = (() => {
       },
       refresh() {
         active?.refresh();
+      },
+      // Whether the work was drawn, and with it its opening. Before that it only waits for the page.
+      get started() {
+        return active?.started ?? false;
       },
       setQuality(preference) {
         if (!active) return null;

@@ -32,9 +32,9 @@ $controls=@{}
 foreach($name in @('ConnectionBadge','ConnectionBadgeText','ConnectionLabel','ConnectionDetail','OpenButton')){$controls[$name]=[pscustomobject]@{Visibility='';Text='';Background=$null;ToolTip=''}}
 $script:SkinManager=@{Controls=$controls;Connection=$connection;PrepareOnly=$false}
 Update-DynamicManagerConnectionBadge
-Assert ($controls.ConnectionLabel.Text -eq '已找到Codex' -and $controls.ConnectionDetail.Text -eq '连接未建立') 'Installed Codex must not be labelled as missing'
+Assert ($controls.ConnectionLabel.Text -eq '已找到 Codex' -and $controls.ConnectionDetail.Text -eq '连接未建立') 'Installed Codex must not be labelled as missing'
 Assert ($controls.OpenButton.ToolTip -like '*点击图标建立连接*') 'Disconnected status must describe the actual connection action'
 $script:SkinManager.Connection=[pscustomobject]@{Available=$false;Connected=$false;Message='未找到可用的 Codex。'}
 Update-DynamicManagerConnectionBadge
-Assert ($controls.ConnectionLabel.Text -replace "`n",'' -eq '未找到Codex，请点击图标' -and $controls.ConnectionDetail.Text -eq '手动指定 Codex') 'Missing Codex must explain that the icon opens manual selection'
+Assert ($controls.ConnectionLabel.Text -replace "`n",'，' -eq '未找到 Codex，请点击图标' -and $controls.ConnectionDetail.Text -eq '手动指定 Codex') 'Missing Codex must explain that the icon opens manual selection'
 'PASS installation/connection distinction, diagnostic errors, stale sessions and badge copy'

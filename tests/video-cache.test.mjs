@@ -24,6 +24,21 @@ test('reopens verified media across session URL changes without another upload',
   assert.equal(f.state.videoBlobKey,'new-server-key');
   assert.deepEqual(Buffer.from(await f.blobs[0].arrayBuffer()),bytes);
 });
+test('cached replacement targets only the staged frame and ignores superseded transfers', async () => {
+  const f=fixture();
+  await f.run(persistVideoCache,[new Blob([bytes]),config]);
+  Object.assign(f.state,{videoBlobUrl:'blob:old',videoBlobKey:'old'});
+  const pending=f.state.pendingVideo={installToken:'next',attachVideoBlob(url){this.attached=url;return true;}};
+  assert.equal(await f.run(restoreVideoCache,[config,'staged','next',2000,true]),true);
+  assert.equal(pending.attached,'blob:1');
+  assert.equal(pending.videoBlobKey,'staged');
+  pending.attachVideoBlob=async()=>{ delete f.state.pendingVideo; return true; };
+  assert.equal(await f.run(restoreVideoCache,[config,'abandoned','next',2000,true]),false);
+  assert.deepEqual(f.revoked,['blob:2']);
+  assert.equal(f.state.videoBlobUrl,'blob:old');
+  assert.equal(f.state.videoBlobKey,'old');
+  assert.equal(f.state.attached,undefined);
+});
 test('corrupt cache with matching metadata is rejected and evicted', async () => {
   const f=fixture();
   await f.run(persistVideoCache,[new Blob([Buffer.alloc(bytes.length)]),config]);

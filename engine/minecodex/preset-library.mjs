@@ -7,6 +7,7 @@ import { validateWork } from './schema.mjs';
 import { createCloudClient, downloadWork, isCloudCode, readCloudConfig } from './cloud-share.mjs';
 import sendArtwork from './send-marks.cjs';
 import summary from './work-summary.cjs';
+import { withoutThemeParticles } from './theme-particles.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const digest = text => typeof text === 'string' && /^[a-f0-9]{64}$/.test(text);
@@ -63,7 +64,7 @@ export async function loadPreset(root, entry, assets) {
     const work = validatePreset(entry, JSON.parse(await readFile(file, 'utf8')));
     const ids = work.assets.filter(a => !a.builtin).map(a => a.id);
     const local = await assets.resolve(ids);
-    return ids.every(id => local[id]) ? work : null;
+    return ids.every(id => local[id]) ? withoutThemeParticles(work) : null;
   } catch { return null; }
 }
 
@@ -90,6 +91,8 @@ export async function installPreset({ root, key, entries, assets, store, onProgr
       await writeFile(temp, JSON.stringify(work), { flag: 'wx', mode: 0o600 });
       await rename(temp, file);
     } finally { await rm(temp, { force: true }).catch(() => {}); }
+    // The file keeps what was published. Its hash is checked again on every start.
+    withoutThemeParticles(work);
   }
   // A repeated click never overwrites a previously edited copy.
   if (!(await store.load(id).catch(() => null))) {

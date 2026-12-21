@@ -1,5 +1,6 @@
 import { isDownload, loadPreset } from './preset-library.mjs';
 import { MAX_WORK_JSON_BYTES, validateWork } from './schema.mjs';
+import { withoutThemeParticles } from './theme-particles.mjs';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -66,7 +67,7 @@ async function readTheme(file, assets, entry) {
   for (const layer of work.layers) {
     if (replacements.has(layer.props.asset)) layer.props.asset = replacements.get(layer.props.asset);
   }
-  return work;
+  return withoutThemeParticles(work);
 }
 
 export async function loadThemes(root, assets, directory) {

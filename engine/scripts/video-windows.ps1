@@ -87,15 +87,16 @@ function Read-DreamSkinVideoReadiness {
   return $value
 }
 
-function Start-DreamSkinVideoServer {
+# Starts the server and returns without waiting until it has checked its file. The
+# readiness file then carries the ID of this process.
+function Open-DreamSkinVideoServer {
   param(
     [Parameter(Mandatory = $true)][string]$NodePath,
     [Parameter(Mandatory = $true)][string]$ServerScript,
     [Parameter(Mandatory = $true)][string]$ConfigPath,
     [Parameter(Mandatory = $true)][string]$ReadyPath,
     [Parameter(Mandatory = $true)][string]$StdoutPath,
-    [Parameter(Mandatory = $true)][string]$StderrPath,
-    [ValidateRange(1, 120)][int]$TimeoutSeconds = 60
+    [Parameter(Mandatory = $true)][string]$StderrPath
   )
   $node = [System.IO.Path]::GetFullPath($NodePath)
   $serverScriptPath = [System.IO.Path]::GetFullPath($ServerScript)
@@ -118,7 +119,22 @@ function Start-DreamSkinVideoServer {
     RedirectStandardOutput = $StdoutPath
     RedirectStandardError = $StderrPath
   }
-  $process = Start-Process @processArgs
+  return Start-Process @processArgs
+}
+
+function Start-DreamSkinVideoServer {
+  param(
+    [Parameter(Mandatory = $true)][string]$NodePath,
+    [Parameter(Mandatory = $true)][string]$ServerScript,
+    [Parameter(Mandatory = $true)][string]$ConfigPath,
+    [Parameter(Mandatory = $true)][string]$ReadyPath,
+    [Parameter(Mandatory = $true)][string]$StdoutPath,
+    [Parameter(Mandatory = $true)][string]$StderrPath,
+    [ValidateRange(1, 120)][int]$TimeoutSeconds = 60
+  )
+  $serverScriptPath = [System.IO.Path]::GetFullPath($ServerScript)
+  $process = Open-DreamSkinVideoServer -NodePath $NodePath -ServerScript $ServerScript -ConfigPath $ConfigPath -ReadyPath $ReadyPath `
+    -StdoutPath $StdoutPath -StderrPath $StderrPath
   try {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $ready = $null

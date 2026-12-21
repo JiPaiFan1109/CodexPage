@@ -112,3 +112,44 @@ test('a transient read lock keeps the last good backdrop without exposing file n
   blocked.mock.restore();
   assert.equal(await refreshWallpaperPayload(dir, original, null, true), original);
 });
+
+test('of several full pictures the one people see becomes the backdrop', async t => {
+  const { dir, root, wall, work, save, data } = await fixture(t);
+  const store = createAssetStore(root);
+  // An opaque RGB picture and one with holes, both real PNG files of another size.
+  const { default: zlib } = await import('node:zlib');
+  const png = color => {
+    const chunk = (name, body) => { const b = Buffer.alloc(12 + body.length); b.writeUInt32BE(body.length); b.write(name, 4, 'latin1'); body.copy(b, 8); b.writeUInt32BE(zlib.crc32(b.subarray(4, 8 + body.length)), 8 + body.length); return b; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(8, 0); head.writeUInt32BE(8, 4); head[8] = 8; head[9] = color;
+    const channels = color === 6 ? 4 : 3;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.alloc(8 * (1 + 8 * channels), color))), chunk('IEND', Buffer.alloc(0))]);
+  };
+  const add = async color => {
+    const text = 'data:image/png;base64,' + png(color).toString('base64');
+    const stored = await store.importEmbedded(text, `color-${color}.png`);
+    work.assets.push({ ...work.assets[0], id: stored.id, name: stored.name ?? `color-${color}.png`, size: stored.size ?? png(color).length, data: undefined });
+    return { id: stored.id, text };
+  };
+  const solid = await add(2), holes = await add(6);
+  const layer = (id, asset, fit, part = wall.part) => ({ ...wall, id, part, props: { ...wall.props, asset, fit } });
+  const shown = async () => { const { payload, video: kept } = await loadPayload(dir, null, video); return kept ? 'wallpaper' : payload.includes(data) ? 'wall' : payload.includes(solid.text) ? 'solid' : payload.includes(holes.text) ? 'holes' : 'unknown'; };
+  let revision = 1;
+  for (const [layers, expected, why] of [
+    [[layer('a', solid.id, 'fill'), wall], 'wall', 'a stretched picture below the visible one'],
+    [[wall, layer('a', solid.id, 'fill')], 'solid', 'a stretched picture on top'],
+    [[wall, layer('a', holes.id, 'fill')], 'wall', 'a frame on top'],
+    [[wall, layer('a', holes.id, 'cover')], 'wall', 'a cropped cutout on top'],
+    [[layer('a', holes.id, 'cover')], 'holes', 'the only cropped picture, as before'],
+    [[layer('a', solid.id, 'fill'), layer('b', holes.id, 'cover', 'bg')], 'holes', 'a background somebody chose, although its file has an alpha channel'],
+    [[layer('a', holes.id, 'fill')], 'wallpaper', 'a frame alone needs the wallpaper behind it'],
+  ]) {
+    work.layers = layers;
+    await save(++revision);
+    assert.equal(await shown(), expected, why);
+  }
+  const lost = 'a' + '0'.repeat(16);
+  work.layers = [wall, layer('a', lost, 'fill')];
+  work.assets.push({ ...work.assets[0], id: lost, data: undefined });
+  await save(++revision);
+  assert.equal(await shown(), 'wall', 'a missing decoration must not take the backdrop with it');
+});

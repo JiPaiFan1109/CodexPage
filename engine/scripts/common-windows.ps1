@@ -210,6 +210,37 @@ function Test-DreamSkinPendingVerificationOutput {
   } catch { return $false }
 }
 
+function Read-DreamSkinProgressMarker {
+  param([string]$Path, [string]$Pattern)
+  # Redirected output is open for writing. Only inspect complete ASCII records
+  # from the last 4 KiB. A missing, rotating or locked log is not an apply error.
+  try {
+    if (![IO.File]::Exists($Path) -or ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try {
+      $stream.Position = [Math]::Max([long]0, $stream.Length - 4096)
+      $buffer = [byte[]]::new(4096)
+      $count = $stream.Read($buffer, 0, $buffer.Length)
+      $records = [regex]::Matches([Text.Encoding]::ASCII.GetString($buffer, 0, $count), "(?m)^$Pattern\r?\n")
+      if ($records.Count) { return $records[$records.Count - 1] }
+    } finally { $stream.Dispose() }
+  } catch { }
+}
+
+function Read-DreamSkinVideoProgress {
+  param([string]$Path, [string]$WatcherId)
+  if ($WatcherId -cnotmatch '\A[0-9]{1,10}\z') { return }
+  $record = Read-DreamSkinProgressMarker $Path "@video:${WatcherId}:(read|upload|attached):([0-9]{1,2}|100)"
+  if ($record) {
+    return [pscustomobject]@{ Phase=$record.Groups[1].Value; Percent=[int]$record.Groups[2].Value }
+  }
+}
+
+function Get-DreamSkinMediaManagerMutexName {
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  return "Local\CodexDynamicSkin.$sid.MediaManager"
+}
+
 function Enter-DreamSkinOperationLock {
   param(
     [ValidateRange(0, 300000)]
@@ -303,6 +334,22 @@ function Get-DreamSkinCodexInstanceStatus {
     Managed = @($managed)
     Foreign = @($foreign)
     IsExclusive = ($managed.Count -eq 1 -and $foreign.Count -eq 0)
+  }
+}
+
+# The main process of the Codex that belongs to this installation, by its
+# command line: loopback address, a port and the wallpaper profile.
+function Get-DreamSkinManagedMain {
+  param([string]$StateRoot, [AllowEmptyCollection()][object[]]$Processes)
+  $profile = [IO.Path]::GetFullPath((Join-Path $StateRoot 'cdp-profile'))
+  foreach ($process in @(Get-DreamSkinCodexMainProcesses $Processes)) {
+    $line = "$($process.CommandLine)"
+    if ($line -match '(?:^|\s)"?--type=') { continue }
+    $match = [regex]::Match($line, '(?:^|[\s"])--remote-debugging-port=(\d{4,5})(?=$|[\s"])')
+    if (!$match.Success -or !(Test-DreamSkinCommandLineToken $line '--remote-debugging-address=127.0.0.1') -or
+        !(Test-DreamSkinCommandLineToken $line "--user-data-dir=$profile")) { continue }
+    $port = [int]$match.Groups[1].Value
+    if ($port -ge 1024 -and $port -le 65535) { [pscustomobject]@{ Process = $process; Port = $port } }
   }
 }
 
@@ -524,7 +571,15 @@ function Get-DreamSkinNodeRuntime {
   $runtimeRoot = Split-Path -Parent $PSScriptRoot
   $bundledNode = Join-Path $runtimeRoot 'runtime\node\node.exe'
   if (Test-Path -LiteralPath $bundledNode -PathType Leaf) {
-    return Get-DreamSkinValidatedNodeRuntime -Path $bundledNode -MinimumMajor $MinimumMajor
+    # One start asks three times and applying a wallpaper more often. Each answer
+    # hashes 90 MB and runs Node, 2 to 3 s. Reuse it within this process while the
+    # file is still the one that was checked. Nothing is remembered on disk.
+    $file = [IO.FileInfo]::new($bundledNode)
+    $stamp = "$($file.FullName)|$($file.Length)|$($file.CreationTimeUtc.Ticks)|$($file.LastWriteTimeUtc.Ticks)|$MinimumMajor"
+    if ($script:DreamSkinCheckedNode -and $script:DreamSkinCheckedNode.Stamp -ceq $stamp) { return $script:DreamSkinCheckedNode.Runtime }
+    $runtime = Get-DreamSkinValidatedNodeRuntime -Path $bundledNode -MinimumMajor $MinimumMajor
+    $script:DreamSkinCheckedNode = @{ Stamp = $stamp; Runtime = $runtime }
+    return $runtime
   }
 
   $command = Get-Command node.exe -ErrorAction SilentlyContinue
@@ -555,6 +610,13 @@ function ConvertTo-DreamSkinCodexInstall {
     $applications = @($Manifest.Package.Applications.Application | Where-Object {
       "$($_.Executable)".Replace('/', '\') -ieq 'app\ChatGPT.exe'
     })
+    # Codex 26.1215.5372 registers a second entry point (Skydive) on the same
+    # executable, distinguished only by a fixed startup argument. Codex itself is
+    # the entry without one. Never guess when that does not single out one entry.
+    if ($applications.Count -gt 1) {
+      $applications = @($applications | Where-Object { [string]::IsNullOrWhiteSpace("$($_.Parameters)") })
+      if ($applications.Count -gt 1) { $applications = @($applications | Where-Object { "$($_.Id)" -ceq 'App' }) }
+    }
     if ($applications.Count -ne 1) { return $null }
     $applicationId = "$($applications[0].Id)"
   } catch {
@@ -841,6 +903,17 @@ function Wait-DreamSkinCodexDebugArgumentStatus {
     if ((Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
   } while ((Get-Date) -lt $deadline)
   return $lastStatus
+}
+
+function Write-DreamSkinActivationNote {
+  # The launcher opens Codex by activation. Where that loses the connection
+  # arguments, it leaves the start to these scripts, until an update helps.
+  param([Parameter(Mandatory = $true)][string]$StateRoot, $Launch, [string]$Executable)
+  $note = Join-Path $StateRoot 'activation-arguments-dropped.txt'
+  try {
+    if ($Launch.Strategy -eq 'direct-store-executable') { [IO.File]::WriteAllText($note, $Executable) }
+    elseif ($Launch.ArgumentStatus -eq 'forwarded') { [IO.File]::Delete($note) }
+  } catch { }
 }
 
 function Start-DreamSkinCodexForDebugging {
@@ -1257,11 +1330,69 @@ function Wait-DreamSkinPortAvailable {
 
 function Read-DreamSkinState {
   param([Parameter(Mandatory = $true)][string]$Path)
-  if (-not (Test-Path -LiteralPath $Path)) { return $null }
+  Read-DreamSkinStateDocument -Path $Path
+}
+
+function ConvertTo-DreamSkinHelperStartTime {
+  param($Value)
+  # Windows PowerShell returns ISO strings. Newer PowerShell can materialize
+  # a DateTime instead. Compare both to the UTC identity recorded at launch.
+  if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('o') }
+  $stamp = [datetime]::MinValue
+  if ($Value -isnot [string] -or $Value -notmatch '^\d{4}-\d{2}-\d{2}T' -or
+      ![datetime]::TryParse($Value,[Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind,[ref]$stamp) -or $stamp.Kind -eq 'Unspecified') {
+    throw 'Invalid helper start time.'
+  }
+  return $stamp.ToUniversalTime().ToString('o')
+}
+
+function Read-DreamSkinStateDocument {
+  param([string]$Path,[switch]$InstanceStatus)
+  # Keep I/O outside the validation catch. Sharing violations, ACLs and
+  # unsafe path types say nothing about the contents of the document.
   try {
-    $state = (Read-DreamSkinUtf8File -Path $Path) | ConvertFrom-Json -ErrorAction Stop
-    if ($null -eq $state -or $state -is [string] -or $state -is [array]) { throw 'State root must be an object.' }
+    $attributes = [IO.File]::GetAttributes($Path)
+    if ($attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) {
+      throw 'Unsafe Dream Skin state path.'
+    }
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+    try {
+      $size = $stream.Length
+      if ($size -le 1MB) {
+        $reader = [IO.BinaryReader]::new($stream)
+        try { $bytes = $reader.ReadBytes([int]$size) } finally { $reader.Dispose() }
+        if ($bytes.Length -ne $size) { throw 'Incomplete read of Dream Skin state.' }
+      }
+    } finally { $stream.Dispose() }
+  } catch [IO.FileNotFoundException] { return $null }
+    catch [IO.DirectoryNotFoundException] { return $null }
+  try {
+    if ($size -gt 1MB) { throw 'Oversized state document.' }
+    $text = ConvertFrom-DreamSkinUtf8Bytes -Bytes $bytes -Path $Path
+    if (!$text.TrimStart().StartsWith('{')) { throw 'State root must be an object.' }
+    $state = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+    if ($state -isnot [pscustomobject]) { throw 'Invalid state object.' }
+    if ($InstanceStatus) {
+      if ($state.Workers -isnot [array]) { throw 'Invalid worker list.' }
+      foreach ($worker in $state.Workers) {
+        if ($worker.Id -notmatch '^[1-9]\d{0,9}$' -or [long]$worker.Id -gt [int]::MaxValue -or
+            !$worker.StartedAt -or !(Test-DreamSkinBrowserId "$($worker.BrowserId)")) { throw 'Invalid worker identity.' }
+        $worker.StartedAt = ConvertTo-DreamSkinHelperStartTime $worker.StartedAt
+        Assert-DreamSkinPort $worker.Port
+      }
+      return $state
+    }
     $properties = @($state.PSObject.Properties.Name)
+    # Legacy records may lack a version but must identify some part of a
+    # session. An empty object would hide a usable recovery intent.
+    if (!($state.port -or $state.browserId -or $state.injectorPid -or $state.videoPid -or
+          $state.codexExe -or $state.profilePath -or $state.codexPackageRoot)) {
+      throw 'Missing session identity.'
+    }
+    foreach ($field in 'injectorStartedAt','videoStartedAt') {
+      if ($null -ne $state.$field) { $state.$field = ConvertTo-DreamSkinHelperStartTime $state.$field }
+    }
     if ($properties -contains 'platform' -and "$($state.platform)" -ine 'windows') {
       throw 'State platform is not Windows.'
     }
@@ -1294,13 +1425,27 @@ function Read-DreamSkinState {
         throw 'State injector PID is invalid.'
       }
     }
+    if ($null -ne $state.videoPid) {
+      $videoPid = 0
+      if (![int]::TryParse("$($state.videoPid)", [ref]$videoPid) -or $videoPid -le 0) { throw 'State video PID is invalid.' }
+      if ($schemaVersion -ge 3 -and (!$state.videoStartedAt -or !$state.videoScript -or !$state.videoReadyPath)) {
+        throw 'State video identity is incomplete.'
+      }
+    }
     if ($properties -contains 'browserId' -and $state.browserId -and
       -not (Test-DreamSkinBrowserId -Value "$($state.browserId)")) {
       throw 'State browser ID is invalid.'
     }
     return $state
   } catch {
-    throw "Dream Skin state is unreadable; it was preserved for inspection: $Path"
+    if ($size -gt 1MB) {
+      if ([IO.FileInfo]::new($Path).Length -ne $size) { throw 'State changed during inspection.' }
+    } else {
+      Assert-DreamSkinFileUnchanged -Path $Path -ExpectedBytes $bytes
+    }
+    $archive = Archive-DreamSkinStateFile -Path $Path -Corrupt
+    Write-Warning "Invalid Dream Skin state archived for inspection: $archive"
+    return $null
   }
 }
 
@@ -1308,6 +1453,68 @@ function Write-DreamSkinState {
   param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][object]$State)
   $json = $State | ConvertTo-Json -Depth 6
   Write-DreamSkinUtf8FileAtomically -Path $Path -Content ($json + "`r`n")
+}
+
+# One definition of the session record. The start script and the background monitor
+# both write it; the manager, restore and upgrades depend on every field.
+function New-DreamSkinSessionState {
+  param(
+    [Parameter(Mandatory = $true)][string]$StateRoot,
+    [Parameter(Mandatory = $true)][object]$Codex,
+    [Parameter(Mandatory = $true)][int]$Port,
+    [Parameter(Mandatory = $true)][string]$BrowserId,
+    [Parameter(Mandatory = $true)][int]$InjectorId,
+    [Parameter(Mandatory = $true)][string]$InjectorPath,
+    [Parameter(Mandatory = $true)][string]$NodePath,
+    [string]$NodeVersion,
+    [string]$ProfilePath = (Join-Path $StateRoot 'cdp-profile'),
+    [string]$ThemeDirectory = (Join-Path $StateRoot 'active-theme'),
+    [string]$PauseFile = (Join-Path $StateRoot 'paused'),
+    [bool]$AttachedExisting,
+    # videoPid, videoStartedAt, videoScript and videoReadyPath, or nothing for a picture.
+    [AllowNull()][object]$Video
+  )
+  $injectorStartedAt = Get-DreamSkinProcessStartedAt -ProcessId $InjectorId
+  if (-not $injectorStartedAt) { throw 'The injector process identity could not be recorded safely.' }
+  return [pscustomobject]@{
+    schemaVersion = 3
+    platform = 'windows'
+    port = $Port
+    injectorPid = $InjectorId
+    injectorStartedAt = $injectorStartedAt
+    injectorPath = $InjectorPath
+    nodePath = $NodePath
+    nodeVersion = $NodeVersion
+    codexExe = $Codex.Executable
+    codexPackageRoot = $Codex.PackageRoot
+    codexPackageFullName = $Codex.PackageFullName
+    codexPackageFamilyName = $Codex.PackageFamilyName
+    codexVersion = $Codex.Version
+    browserId = $BrowserId
+    attachedExisting = $AttachedExisting
+    profilePath = $ProfilePath
+    themeDir = $ThemeDirectory
+    pauseFile = $PauseFile
+    videoPid = $Video.videoPid
+    videoStartedAt = $Video.videoStartedAt
+    videoScript = $Video.videoScript
+    videoReadyPath = $Video.videoReadyPath
+    createdAt = (Get-Date).ToUniversalTime().ToString('o')
+  }
+}
+
+# The verified Store entry point of Codex. The shortcut launcher opens Codex with
+# it before any script runs, also after both session records were removed.
+function Write-DreamSkinEntryReceipt {
+  param([Parameter(Mandatory = $true)][string]$StateRoot, [Parameter(Mandatory = $true)][object]$Codex)
+  try {
+    if ("$($Codex.PackageFamilyName)" -cnotmatch '\AOpenAI\.Codex_[A-Za-z0-9]{1,64}\z' -or "$($Codex.ApplicationId)" -cnotmatch '\A[A-Za-z0-9._-]{1,64}\z' -or
+        -not (Test-Path -LiteralPath (Join-Path $StateRoot 'installed-files.json') -PathType Leaf)) { return }
+    $path = Join-Path $StateRoot 'codex-entry.json'
+    $content = [ordered]@{ PackageFamilyName = "$($Codex.PackageFamilyName)"; ApplicationId = "$($Codex.ApplicationId)" } | ConvertTo-Json -Compress
+    if ([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path).Trim() -ceq $content) { return }
+    Write-DreamSkinUtf8FileAtomically -Path $path -Content ($content + "`r`n")
+  } catch { }
 }
 
 function Write-DreamSkinRecoveryIntent {
@@ -1330,13 +1537,77 @@ function Clear-DreamSkinRecoveryIntent {
 }
 
 function Archive-DreamSkinStateFile {
-  param([Parameter(Mandatory = $true)][string]$Path)
+  param([Parameter(Mandatory = $true)][string]$Path,[switch]$Corrupt)
   if (-not (Test-Path -LiteralPath $Path)) { return $null }
   $directory = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Path))
   $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff')
   $archivePath = Join-Path $directory "state.stale-$stamp-$([guid]::NewGuid().ToString('N')).json"
+  if ($Corrupt) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($Path)
+    $archivePath = Join-Path $directory "$name.corrupt-pending-$([datetime]::UtcNow.Ticks)-$([guid]::NewGuid().ToString('N')).json"
+  }
   Move-Item -LiteralPath $Path -Destination $archivePath -ErrorAction Stop
   return $archivePath
+}
+
+# Only called under the existing operation lock. A read-only connection probe
+# can quarantine a file, but must never terminate a process. The archive itself
+# records that reconciliation is still needed across retries and restarts.
+function Resolve-DreamSkinArchivedHelpers {
+  param([string]$StateRoot,[int]$TargetPort,[string]$TargetBrowserId,[hashtable]$Workers)
+  if (![IO.Directory]::Exists($StateRoot)) { return }
+  $archives = @([IO.Directory]::GetFiles($StateRoot,'*.corrupt-pending-*.json') | Where-Object {
+    [IO.Path]::GetFileName($_) -cmatch '^(state|recovery-intent|multi-instance-status)\.corrupt-pending-\d{18}-[0-9a-f]{32}\.json$'
+  })
+  if (!$archives.Count) { return }
+  $cutoff = ($archives | ForEach-Object { [long]([IO.Path]::GetFileName($_) -split '-pending-')[-1].Split('-')[0] } |
+    Measure-Object -Maximum).Maximum
+  $node=Join-Path $StateRoot 'engine/runtime/node/node.exe'
+  $remaining=$false
+  if ([IO.File]::Exists($node)) {
+    $primary=Read-DreamSkinState (Join-Path $StateRoot 'state.json')
+    # Match the complete command emitted by this install. Merely mentioning
+    # a helper path, --watch, or a recycled PID is never sufficient.
+    $arg={param($path) '"?'+[regex]::Escape((Join-Path $StateRoot $path))+'"?'}
+    $prefix='^\s*"?'+[regex]::Escape($node)+'"?\s+'
+    $watch=$prefix+(& $arg 'engine/scripts/injector.mjs')+'\s+--watch\s+--port\s+(\d{4,5})\s+--browser-id\s+([A-Za-z0-9._-]{1,200})'+
+      '\s+--theme-dir\s+'+(& $arg 'active-theme')+'\s+--pause-file\s+'+(& $arg 'paused')+'(?:\s+--video-state\s+'+(& $arg 'video-ready.json')+')?\s*$'
+    $video=$prefix+(& $arg 'engine/scripts/video-server.mjs')+'\s+--config\s+'+(& $arg 'video-theme.json')+'\s+--ready\s+'+(& $arg 'video-ready.json')+'\s*$'
+    foreach ($row in Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction Stop) {
+      if (!(Test-DreamSkinPathEqual $row.ExecutablePath $node)) { continue }
+      if (!$row.CommandLine) { throw 'Cannot identify a running local Node helper.' }
+      if ($row.CommandLine -match $watch) {
+        $port=[int]$Matches[1];$browser=$Matches[2]
+        if ($port -lt 1024 -or $port -gt 65535) { continue }
+        if ($TargetPort -and ($port -ne $TargetPort -or $browser -cne $TargetBrowserId)) { $remaining=$true;continue }
+      } elseif ($row.CommandLine -notmatch $video) { continue }
+      $handle=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
+      if (!$handle) { continue }
+      try {
+        $null=$handle.Handle
+        if ($handle.HasExited) { continue }
+        $started=$handle.StartTime.ToUniversalTime()
+        if ($started.Ticks -gt $cutoff -or !(Test-DreamSkinPathEqual $handle.Path $node)) { continue }
+        if ($row.CreationDate -isnot [datetime] -or
+            [Math]::Abs(($started-$row.CreationDate.ToUniversalTime()).TotalMilliseconds) -ge 1) {
+          throw 'Could not confirm the start time of a local wallpaper helper.'
+        }
+        if (($primary.injectorPid -eq $handle.Id -and $primary.injectorStartedAt -eq $started.ToString('o')) -or
+            ($primary.videoPid -eq $handle.Id -and $primary.videoStartedAt -eq $started.ToString('o'))) { continue }
+        if ($Workers -and @($Workers.Values | Where-Object { $_.Process.Id -eq $handle.Id -and !$_.Process.HasExited }).Count) { continue }
+        if (!$handle.HasExited) {
+          Stop-Process -InputObject $handle -Force -ErrorAction Stop
+          if (!$handle.WaitForExit(15000)) { throw 'Wallpaper helper did not stop after state recovery.' }
+        }
+      } finally { $handle.Dispose() }
+    }
+  }
+  if (!$remaining) {
+    foreach ($archive in $archives) {
+      $name=[IO.Path]::GetFileName($archive).Replace('.corrupt-pending-','.corrupt-')
+      [IO.File]::Move($archive,(Join-Path $StateRoot $name))
+    }
+  }
 }
 
 function Get-DreamSkinProcessStartedAt {

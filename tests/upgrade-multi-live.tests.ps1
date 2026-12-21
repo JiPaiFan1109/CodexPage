@@ -9,7 +9,7 @@ try{
   [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'engine/runtime/node'))|Out-Null
   [IO.Directory]::CreateDirectory((Join-Path $fixtureRoot 'engine/scripts'))|Out-Null
   $runtime=Join-Path $fixtureRoot 'engine/runtime/node/node.exe'
-  Add-Type -TypeDefinition 'using System.Threading; class WaitingUpdateFixture { static void Main(string[] args) { Thread.Sleep(60000); } }' -OutputAssembly $runtime -OutputType ConsoleApplication
+  Add-Type -TypeDefinition 'using System.Threading; class WaitingUpdateFixture { static void Main(string[] args) { Thread.Sleep(300000); } }' -OutputAssembly $runtime -OutputType ConsoleApplication
   $scriptText=@'
 param([string]$StateRoot)
 $node=Join-Path $StateRoot 'engine/runtime/node/node.exe'
@@ -18,14 +18,14 @@ if(-not(Test-Path $node)){
   $self=[Diagnostics.Process]::GetCurrentProcess()
   $status=@{UpdatedAt=[datetime]::UtcNow.ToString('o');Enabled=$false;VerifiedConnections=0;AdditionalWatchers=0;Monitor=@{Id=$PID;StartedAt=$self.StartTime.ToUniversalTime().ToString('o');Executable=$self.MainModule.FileName;Script=$PSCommandPath;StateRoot=$StateRoot};Workers=@()}
   [IO.File]::WriteAllText((Join-Path $StateRoot 'multi-instance-status.json'),($status|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
-  Start-Sleep -Seconds 60
+  Start-Sleep -Seconds 300
   exit
 }
 $worker=Start-Process $node -ArgumentList @(('"'+$injector+'"'),'--watch') -WindowStyle Hidden -PassThru
 $self=[Diagnostics.Process]::GetCurrentProcess()
 $status=@{Monitor=@{Id=$PID;StartedAt=$self.StartTime.ToUniversalTime().ToString('o');Executable=$self.MainModule.FileName;Script=$PSCommandPath;StateRoot=$StateRoot};Workers=@(@{Id=$worker.Id;StartedAt=$worker.StartTime.ToUniversalTime().ToString('o')})}
 [IO.File]::WriteAllText((Join-Path $StateRoot 'multi-instance-status.json'),($status|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
-Start-Sleep -Seconds 60
+Start-Sleep -Seconds 300
 '@
   $monitorPath=Join-Path $fixtureRoot 'engine/scripts/multi-instance.ps1'
   [IO.File]::WriteAllText($monitorPath,$scriptText,[Text.UTF8Encoding]::new($true))
@@ -35,7 +35,7 @@ Start-Sleep -Seconds 60
   $before=(Get-FileHash (Join-Path $fixtureRoot $savedName)).Hash
   $argsText='-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$monitorPath+'" -StateRoot "'+$fixtureRoot+'"'
   $supervisor=Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argsText -WindowStyle Hidden -PassThru
-  $deadline=[datetime]::UtcNow.AddSeconds(15)
+  $deadline=[datetime]::UtcNow.AddSeconds(120)
   while(-not(Test-Path (Join-Path $fixtureRoot 'multi-instance-status.json'))){
     if($supervisor.HasExited -or [datetime]::UtcNow -gt $deadline){throw 'Fixture supervisor startup failed'}
     Start-Sleep -Milliseconds 100
@@ -45,7 +45,7 @@ Start-Sleep -Seconds 60
   if($LegacyIdleDuplicate){
     $legacyArgs='-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$monitorPath+'" -StateRoot "'+$fixtureBase+'"'
     $legacySupervisor=Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $legacyArgs -WindowStyle Hidden -PassThru
-    $deadline=[datetime]::UtcNow.AddSeconds(15)
+    $deadline=[datetime]::UtcNow.AddSeconds(120)
     while(-not(Test-Path (Join-Path $fixtureBase 'multi-instance-status.json'))){
       if($legacySupervisor.HasExited -or [datetime]::UtcNow -gt $deadline){throw 'Legacy duplicate startup failed'}
       Start-Sleep -Milliseconds 100
@@ -61,5 +61,12 @@ Start-Sleep -Seconds 60
   if($legacySupervisor){if(-not $legacySupervisor.HasExited){$legacySupervisor.Kill();$legacySupervisor.WaitForExit()};$legacySupervisor.Dispose()}
   if($supervisor){if(-not $supervisor.HasExited){$supervisor.Kill();$supervisor.WaitForExit()};$supervisor.Dispose()}
   if($childId){$child=Get-Process -Id $childId -ErrorAction SilentlyContinue;if($child -and $child.Path -eq (Join-Path $fixtureRoot 'engine/runtime/node/node.exe')){Stop-Process -InputObject $child -Force}}
-  if([IO.Path]::GetFullPath($fixtureBase).StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))){Remove-Item -LiteralPath $fixtureBase -Recurse -Force}
+  $basePath=[IO.Path]::GetFullPath($fixtureBase)
+  if([IO.Path]::GetDirectoryName($basePath) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+     [IO.Path]::GetFileName($basePath) -cmatch '^skin-upgrade-live-[0-9a-f]{32}$'){
+    for($attempt=0;[IO.Directory]::Exists($basePath);$attempt++){
+      try{Remove-Item -LiteralPath $basePath -Recurse -Force -ErrorAction Stop;break}
+      catch{if($attempt -ge 20){throw};Start-Sleep -Milliseconds 250}
+    }
+  }
 }

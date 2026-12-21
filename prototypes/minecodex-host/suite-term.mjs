@@ -23,8 +23,6 @@ export async function term({ embedded, launch, track, todo, send, HOME_CHAT }) {
       media('night','夜空',sky),
       {...media('sun','荧光落日',sun,orb,'contain'),kf:{y:track([0,27.16],[4,25.9],[8,27.16])},react:{thinking:'pulse',error:'tint'}},
       {...media('city','像素海港',city),react:{done:'glow',error:'dim'}},
-      {id:'stream',type:'particles',name:'数据流',scenes:HOME_CHAT,y:0,h:66,opacity:.74,
-        props:{kind:'star',color:'@mint',count:32,speed:.49,size:.64,wind:.03},react:{thinking:'speed',done:'glow'}},
       {id:'chat',type:'gradient',name:'对话衬底',region:'main',scenes:['chat'],opacity:.7,
         props:{kind:'linear',c1:'#021116',c2:'#021116',c3:'#03222b',angle:105}},
       {...prompt('shell','终端标识','JH  /  CLASSROOM  03',6.5,10,44,4,14,'@aqua',{spacing:3}),...home},

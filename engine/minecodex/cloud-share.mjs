@@ -321,6 +321,7 @@ export async function downloadWork({ client, code, store, onProgress = () => {} 
       saved = await store.importChunks(parts(), asset.type, String(names.get(asset.id) ?? '素材'), asset.sha256, asset.size);
     } catch (error) {
       if (error.code === 'adoption-error') throw error;
+      if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw fail('磁盘空间不足，请释放空间后重试。', 'disk-full');
       throw fail(error.code === 'validation-failed' ? '下载的图片或视频校验失败，请重新导入。' : '无法保存下载的图片或视频。', 'asset');
     }
     if (!streamed) advance(asset.size);

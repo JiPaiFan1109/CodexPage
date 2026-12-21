@@ -205,6 +205,9 @@ function Move-DynamicStudioSelection {
     $position=($ui.PageIndex*$ui.PageSize+[Math]::Max(0,$ui.Controls.WallpaperList.SelectedIndex)+$Delta+$count)%$count
   }
   $index=[Math]::Floor($position/$ui.PageSize)
-  if($index -eq $ui.PageIndex){$ui.Controls.WallpaperList.SelectedIndex=$position%$ui.PageSize}
+  if($index -eq $ui.PageIndex){
+    $ui.Controls.WallpaperList.SelectedIndex=$position%$ui.PageSize
+    if($ui.Controls.WallpaperList.IsKeyboardFocusWithin){Set-DynamicListFocus}
+  }
   else{Update-DynamicManagerList $ui.VisibleItems[$position].Id}
 }

@@ -31,6 +31,13 @@ $script:watcherStopped=$true;$ResultToken='123';$script:result=$null
 if($script:result -eq 'success'){throw 'Exited watcher must fall back instead of reporting success'}
 if($script:monitorStarts -ne 2){throw 'Failed fast path must not start another monitor'}
 if($script:intentWrites -ne 2){throw 'Only successful fast paths must retain recovery intent'}
+$script:watcherStopped=$false
+$fastState.videoPid=700;$fastState.videoReadyPath='fixture-ready.json'
+& ([scriptblock]::Create($branch[0].Extent.Text.Replace('exit 0','return')))
+if($script:observed -notcontains '--verify' -or $script:observed -notcontains '--video-state' -or $script:observed -contains '--once'){
+  throw 'A matching live video watcher must verify without a competing upload'
+}
+$fastState.videoPid=$null;$fastState.videoReadyPath=$null
 $script:watcherStopped=$false;$ConnectionOnly=$true;$script:result=$null
 function Invoke-DreamSkinNative {
   param($FilePath,$ArgumentList)

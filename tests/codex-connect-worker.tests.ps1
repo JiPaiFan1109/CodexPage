@@ -65,10 +65,21 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
       Assert (-not $script:SkinManager.Busy -and $null -eq $script:SkinManager.Worker -and $window.FindName('GalleryCount').Text -eq '未加载') 'Library failure must release work and must not report an empty collection'
       Assert ($controls.EmptyTitle.Text -ceq '暂时无法读取壁纸库') 'Library failure must retain a readable title'
       if($controls.EmptyHint){
-        Assert ($controls.EmptyHint.Text -ceq '请关闭并重新打开 CodexPage 后再试') 'Library failure must explain how to retry'
+        Assert ($controls.EmptyHint.Text -match '重试' -and $controls.EmptyActionButton.Content -eq '重新读取壁纸库' -and $controls.EmptyActionButton.Visibility -eq 'Visible') 'Library failure must leave a retry option without restarting'
       }
       Assert (-not $script:SkinManager.StartupConnectionPending) 'Library failure must stop automatic connection'
-      Complete-DynamicManagerConfirmation $false
+      Assert ($controls.ConfirmAcceptButton.Content -eq '重新读取') 'No explicit library retry'
+      $script:SkinManager.Connection=@{Available=$false;Connected=$false}
+      [IO.File]::WriteAllText((Join-Path $fixture 'mode'),'restored')
+      Complete-DynamicManagerConfirmation $true
+      Assert ($script:SkinManager.PendingOperation -eq 'LibraryLoad' -and $script:SkinManager.Busy) 'Retry did not read the library first'
+      Assert ($script:SkinManager.Async.AsyncWaitHandle.WaitOne(30000)) 'Retry timed out'
+      Complete-DynamicManagerWork
+      Assert ($script:SkinManager.PendingOperation -eq 'Refresh' -and $script:SkinManager.Busy) 'Successful retry skipped Codex detection for paused users'
+      Assert ($script:SkinManager.Async.AsyncWaitHandle.WaitOne(30000)) 'Retry detection timed out'
+      Complete-DynamicManagerWork
+      Assert ($script:SkinManager.Connection.Available -and !$script:SkinManager.Busy -and !$script:SkinManager.StartupConnectionPending) 'Codex was not rediscovered exactly once'
+      Assert (!(Test-Path (Join-Path $fixture 'connected'))) 'Retry resumed a paused session'
       if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()}
       continue
     }
@@ -120,7 +131,7 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
       Assert ($controls.ConfirmationOverlay.Visibility -eq 'Collapsed') 'Confirmed rendering must dismiss the waiting prompt'
       Assert ([object]::ReferenceEquals($savedItems,$script:SkinManager.Items)) 'Read-only connection probe replaced gallery items'
     }elseif($mode -eq 'failure'){
-      Assert (-not $script:SkinManager.Connection.Connected -and $controls.ConnectionLabel.Text -eq '已找到Codex') 'Failure reverted to misleading missing-install state'
+      Assert (-not $script:SkinManager.Connection.Connected -and $controls.ConnectionLabel.Text -eq '已找到 Codex') 'Failure reverted to misleading missing-install state'
       $expectedFailure='暂时无法连接 Codex。请确认 Codex 已打开，再点击左下角 Codex 图标重试。'
       Assert ($controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $controls.ConfirmationTitle.Text -ceq '连接 Codex未完成') 'Connection failure details were not displayed'
       Assert ($controls.ConfirmationMessage.Text -ceq $expectedFailure -and $controls.ConfirmAcceptButton.Content -ceq '重新连接') 'Connection failure must explain how to retry'

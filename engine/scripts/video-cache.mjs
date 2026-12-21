@@ -1,10 +1,45 @@
+// Self-contained, runs in the renderer with a file input as its receiver.
+export async function attachVideoFile(size, key, token, staged) {
+  const file = this.files?.[0];
+  const current = () => staged ? window.__CODEX_DREAM_SKIN_STATE__?.pendingVideo : window.__CODEX_DREAM_SKIN_STATE__;
+  const s = current();
+  const active = () => !window.__CODEX_DREAM_SKIN_DISABLED__ && s &&
+    current() === s && s.installToken === token && typeof s.attachVideoBlob === 'function';
+  if (!file || file.size !== size || !active()) return false;
+  const previousUrl = s.videoBlobUrl, previousKey = s.videoBlobKey;
+  const url = URL.createObjectURL(file.slice(0, size, 'video/mp4'));
+  s.videoBlobUrl = url; s.videoBlobKey = key;
+  try {
+    if (await s.attachVideoBlob(url) === false || !active()) throw Error('Local video attachment cancelled');
+    const frame = staged ? null : s.videoFrame;
+    if (frame && frame.readyState < 2 && !frame.error) {
+      // Antivirus software or a removed file shows up as a media error, not here.
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 4000);
+        for (const name of ['loadeddata', 'error']) frame.addEventListener(name, () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+    }
+    if (frame?.error || !active()) throw Error('Local video is not readable');
+    if (previousUrl && previousUrl !== url) URL.revokeObjectURL(previousUrl);
+    return true;
+  } catch {
+    URL.revokeObjectURL(url);
+    if (s.videoBlobUrl === url) {
+      if (previousUrl) s.videoBlobUrl = previousUrl; else delete s.videoBlobUrl;
+      if (previousKey) s.videoBlobKey = previousKey; else delete s.videoBlobKey;
+    }
+    return false;
+  }
+}
+
 // These self-contained functions execute in the renderer. Cache API keys are
 // identifiers only: no request is sent to this reserved .invalid domain.
-export async function restoreVideoCache(config, key, token, timeoutMs = 2000) {
+export async function restoreVideoCache(config, key, token, timeoutMs = 2000, staged = false) {
   if (typeof caches === 'undefined' || typeof crypto === 'undefined' || !crypto.subtle) return false;
-  const s = window.__CODEX_DREAM_SKIN_STATE__;
+  const current = () => staged ? window.__CODEX_DREAM_SKIN_STATE__?.pendingVideo : window.__CODEX_DREAM_SKIN_STATE__;
+  const s = current();
   const active = () => !window.__CODEX_DREAM_SKIN_DISABLED__ && s &&
-    window.__CODEX_DREAM_SKIN_STATE__ === s && s.installToken === token && typeof s.attachVideoBlob === 'function';
+    current() === s && s.installToken === token && typeof s.attachVideoBlob === 'function';
   if (!active()) return false;
   let timer;
   let abandoned = false;

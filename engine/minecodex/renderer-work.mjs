@@ -146,7 +146,8 @@ export async function openRendererWork(input, root, contract, options = {}) {
       dispose();
       signal.throwIfAborted();
     }
-    return Object.freeze({ refresh: () => host.refresh(), update, dispose, get quality() { return quality; } });
+    return Object.freeze({ refresh: () => host.refresh(), update, dispose, get quality() { return quality; },
+      get started() { return host.started; } });
   } catch (error) {
     release();
     throw error;

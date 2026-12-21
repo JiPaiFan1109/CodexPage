@@ -505,6 +505,11 @@
     "night": "#344358"
   },
   {
+    "key": "StudioBranch",
+    "day": "#C9D8EC",
+    "night": "#3E506A"
+  },
+  {
     "key": "StudioImport",
     "day": "#E2ECFF",
     "night": "#263B5A"

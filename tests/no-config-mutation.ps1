@@ -13,6 +13,7 @@ function Test-DreamSkinPortAvailable {param($Port) return $true}
 function Select-DreamSkinRandomPort {return 45678}
 function Get-DreamSkinCodexProcesses {param($Codex) return @()}
 function Start-DreamSkinCodexForDebugging {param($Codex,$Arguments,$Port,$PreserveProcessIds) return @{Strategy='package-activation'}}
+function Write-DreamSkinActivationNote {param($StateRoot,$Launch,$Executable)}
 $codex=@{};$Port=9345;$PortExplicit=$false;$ProfilePathExplicit=$false;$ProfilePath='C:\fixture\cdp-profile';$themePaths=@{Active='fixture'}
 $forwardArguments=@();$ConfigPath='untouched-config';$BackupPath='untouched-backup'
 & ([scriptblock]::Create($branch[0].Extent.Text))

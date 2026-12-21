@@ -20,10 +20,155 @@ function Switch-DynamicStudioMenu {
   if($ui.Window.IsActive){[void]$panel.MoveFocus([Windows.Input.TraversalRequest]::new('First'))}
 }
 
-function Get-DynamicStudioImportFilter {
+function Get-DynamicImportExtensions {
   param([ValidateSet('Image','Video')][string]$Kind)
-  if($Kind -eq 'Video'){return '动图和视频|*.gif;*.apng;*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv;*.webm;*.flv;*.mpg;*.mpeg;*.ts;*.m2ts;*.ogv'}
-  return '图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.avif'
+  if($Kind -eq 'Video'){return '.gif','.apng','.mp4','.mov','.m4v','.wmv','.avi','.mkv','.webm','.flv','.mpg','.mpeg','.ts','.m2ts','.ogv'}
+  return '.png','.jpg','.jpeg','.webp','.bmp','.tif','.tiff','.avif'
+}
+
+function Get-DynamicImportKind {
+  param([string]$Path)
+  $extension=[IO.Path]::GetExtension($Path).ToLowerInvariant()
+  foreach($kind in 'Image','Video'){if($extension -in (Get-DynamicImportExtensions $kind)){return $kind}}
+}
+
+function Get-DynamicStudioImportFilter {
+  param([ValidateSet('Image','Video','Any')][string]$Kind)
+  $kinds=if($Kind -eq 'Any'){'Image','Video'}else{,$Kind}
+  $label=@{Image='图片';Video='动图和视频';Any='图片和视频'}[$Kind]
+  return $label+'|'+(($kinds|ForEach-Object {Get-DynamicImportExtensions $_}|ForEach-Object {'*'+$_}) -join ';')
+}
+
+function Get-DynamicImportFiles {
+  # Files keep the order in which they were selected. A folder stands for the
+  # pictures and videos directly inside it.
+  param([string[]]$Paths)
+  $seen=@{};$files=[Collections.Generic.List[string]]::new();$ignored=0
+  foreach($path in $Paths){
+    if(!$path){continue}
+    $folder=[IO.Directory]::Exists($path)
+    $candidates=@($path)
+    if($folder){
+      try{$candidates=@([IO.Directory]::GetFiles($path)|Sort-Object {[IO.Path]::GetFileName($_)})}catch{$ignored++;continue}
+    }
+    foreach($file in $candidates){
+      if(!(Get-DynamicImportKind $file)){if(!$folder){$ignored++};continue}
+      if(!$seen.ContainsKey($file)){$seen[$file]=$true;$files.Add($file)}
+    }
+  }
+  return [pscustomobject]@{Files=$files.ToArray();Ignored=$ignored}
+}
+
+function Test-DynamicImportReady {
+  $ui=$script:SkinManager
+  if(!$ui -or $ui.Busy -or $ui.UpdateClosing){return $false}
+  foreach($name in 'ConfirmationOverlay','AboutOverlay','UpdateBanner'){
+    if($ui.Controls[$name] -and $ui.Controls[$name].Visibility -eq 'Visible'){return $false}
+  }
+  return $true
+}
+
+function Start-DynamicManagerImport {
+  # Every way to add wallpapers ends here: the file dialogs, dropping and pasting.
+  param([string[]]$Paths,[switch]$Temporary)
+  $ui=$script:SkinManager
+  if(!(Test-DynamicImportReady)){
+    # Something else can start while a file dialog is open. Never drop the choice silently.
+    if($ui){Show-DynamicManagerToast '这次没有导入。请先完成当前操作，再重新选择文件。' Info}
+    return $false
+  }
+  $limit=100
+  $selection=Get-DynamicImportFiles $Paths
+  if(!$selection.Files.Count){
+    Show-DynamicManagerToast '没有可以导入的图片或视频。支持 JPG、PNG、WebP、MP4、MOV、GIF 等格式。' Info
+    return $false
+  }
+  if($selection.Files.Count -gt $limit){
+    Show-DynamicManagerToast ('一次最多导入 {0} 个文件，这次有 {1} 个。请分批导入。' -f $limit,$selection.Files.Count) Info
+    return $false
+  }
+  Close-DynamicStudioMenus
+  if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Close-DynamicCodexPreview}
+  $ui.ImportIgnored=$selection.Ignored
+  Start-DynamicManagerWork Import $selection.Files[0] $(if($Temporary){'temporary'}) -Files $selection.Files
+  return [bool]$ui.Busy
+}
+
+function Save-DynamicPastedImage {
+  # Keep the bytes a browser or a screenshot tool already encoded. A plain bitmap
+  # often carries an empty alpha channel, so it is stored without transparency.
+  param([Windows.IDataObject]$Data)
+  $folder=Join-Path ([IO.Path]::GetTempPath()) ('codexpage-paste-'+[guid]::NewGuid().ToString('N'))
+  $path=Join-Path $folder ('粘贴的图片 '+(Get-Date -Format 'M-d HH.mm.ss')+'.png')
+  $null=[IO.Directory]::CreateDirectory($folder)
+  $write={param($Encoder,$Picture)
+    $Encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($Picture))
+    $file=[IO.File]::Create($path)
+    try{$Encoder.Save($file)}finally{$file.Dispose()}
+  }
+  try{
+    $encoded=if($Data.GetDataPresent('PNG')){$Data.GetData('PNG')}
+    if($encoded -is [IO.Stream]){
+      $file=[IO.File]::Create($path)
+      try{$encoded.Position=0;$encoded.CopyTo($file)}finally{$file.Dispose()}
+      if((Get-Item -LiteralPath $path).Length -le 10MB){return $path}
+      $encoded.Position=0
+      $bitmap=[Windows.Media.Imaging.BitmapFrame]::Create($encoded,'PreservePixelFormat','OnLoad')
+    }else{
+      $bitmap=$Data.GetData([Windows.DataFormats]::Bitmap,$true)
+      if($bitmap -isnot [Windows.Media.Imaging.BitmapSource]){throw '剪贴板里没有可用的图片。'}
+    }
+    $opaque=[Windows.Media.Imaging.FormatConvertedBitmap]::new($bitmap,[Windows.Media.PixelFormats]::Bgr24,$null,0)
+    if(!$encoded){
+      & $write ([Windows.Media.Imaging.PngBitmapEncoder]::new()) $opaque
+      if((Get-Item -LiteralPath $path).Length -le 10MB){return $path}
+    }
+    # Pictures are limited to 10 MB. A large photo fits as a high quality JPEG.
+    [IO.File]::Delete($path)
+    $path=[IO.Path]::ChangeExtension($path,'.jpg')
+    $jpeg=[Windows.Media.Imaging.JpegBitmapEncoder]::new();$jpeg.QualityLevel=93
+    & $write $jpeg $opaque
+    return $path
+  }catch{
+    Remove-DynamicPastedFile $path
+    throw
+  }
+}
+
+function Remove-DynamicPastedFile {
+  param([string[]]$Paths)
+  foreach($path in $Paths){
+    $folder=Split-Path $path -Parent
+    if((Split-Path $folder -Leaf) -cmatch '\Acodexpage-paste-[0-9a-f]{32}\z' -and [IO.Directory]::Exists($folder)){
+      try{[IO.Directory]::Delete($folder,$true)}catch{}
+    }
+  }
+}
+
+function Invoke-DynamicManagerPaste {
+  param([Windows.IDataObject]$Data)
+  if(!(Test-DynamicImportReady)){return $false}
+  if(!$Data){try{$Data=[Windows.Clipboard]::GetDataObject()}catch{$Data=$null}}
+  if(!$Data){return $false}
+  if($Data.GetDataPresent([Windows.DataFormats]::FileDrop)){
+    return (Start-DynamicManagerImport ([string[]]$Data.GetData([Windows.DataFormats]::FileDrop)))
+  }
+  if(!$Data.GetDataPresent('PNG') -and !$Data.GetDataPresent([Windows.DataFormats]::Bitmap)){
+    Show-DynamicManagerToast '剪贴板里没有图片。可以先复制图片，或在文件夹里复制图片和视频文件。' Info
+    return $false
+  }
+  try{$path=Save-DynamicPastedImage $Data}
+  catch{Show-DynamicManagerToast '无法读取剪贴板里的图片，请保存成文件后再导入。' Error;return $false}
+  if(Start-DynamicManagerImport $path -Temporary){return $true}
+  Remove-DynamicPastedFile $path
+  return $false
+}
+
+function Update-DynamicManagerLibrary {
+  $ui=$script:SkinManager
+  if($ui.Section -eq 'Creations'){Invoke-DynamicWorkAction Refresh;return}
+  $ui.ManualSync=$true
+  Start-DynamicManagerWork LibrarySync
 }
 
 function Show-DynamicStudioImport {
@@ -32,12 +177,60 @@ function Show-DynamicStudioImport {
   if($ui.Busy){return}
   Close-DynamicStudioMenus
   $dialog=New-Object Microsoft.Win32.OpenFileDialog
-  $dialog.Title=if($Kind -eq 'Image'){'导入图片'}else{'导入视频'}
+  $dialog.Title=@{Image='导入图片';Video='导入视频';Any='导入图片和视频'}[$Kind]
   $dialog.Filter=Get-DynamicStudioImportFilter $Kind
-  if($dialog.ShowDialog($ui.Window)){
-    if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Close-DynamicCodexPreview}
-    Start-DynamicManagerWork Import $dialog.FileName
+  $dialog.Multiselect=$true
+  if($dialog.ShowDialog($ui.Window)){$null=Start-DynamicManagerImport $dialog.FileNames}
+}
+
+function Update-DynamicImportTip {
+  # Tell people that files can simply be dropped. A page with a free place shows
+  # it as a card there, a full page as one line beside the filters.
+  param([int]$Columns,[int]$Rows,[int]$Count,[double]$CardWidth,[double]$CardHeight)
+  $ui=$script:SkinManager
+  $c=$ui.Controls
+  if(!$c.DropTile){return}
+  # Dropped files join the wallpapers. Favourites, works and search results would
+  # not show them, and an empty page explains itself.
+  $useful=$Count -gt 0 -and $ui.Section -eq 'Themes' -and $ui.Source -ne 'Favorite' -and !$ui.Search
+  $free=$useful -and $ui.Filter -ne 'Theme' -and $Count -lt $Columns*$Rows
+  if($free){
+    # The same steps as the cards: 20 px between columns, 73 px between covers.
+    $c.DropTile.Width=$CardWidth
+    $c.DropTile.Height=$CardHeight
+    $c.DropTile.Margin=[Windows.Thickness]::new(($Count%$Columns)*($CardWidth+20),[Math]::Floor($Count/$Columns)*($CardHeight+73),0,0)
+    $c.DropTileDetail.Visibility=if($CardHeight -lt 100){'Collapsed'}else{'Visible'}
   }
+  $c.DropTile.Visibility=if($free){'Visible'}else{'Collapsed'}
+  $c.DropTip.Visibility=if($useful -and !$free){'Visible'}else{'Collapsed'}
+}
+
+function Get-DynamicImportMessage {
+  param($Outcome,[int]$Ignored)
+  $done=$Outcome.Added+$Outcome.Known
+  if($Outcome.Total -eq 1){
+    if($Outcome.Known){return '这张壁纸已在库中，已为你选中。'}
+    return '已导入壁纸。选中后点击“应用到 Codex”即可使用。'
+  }
+  $parts=@()
+  if($Outcome.Added){$parts+='已导入 {0} 张壁纸' -f $Outcome.Added}
+  if($Outcome.Known){$parts+='{0} 张已在库中' -f $Outcome.Known}
+  if(!$done){$parts+='没有导入新的壁纸'}
+  if($Outcome.Skipped){$parts+='{0} 个未处理' -f $Outcome.Skipped}
+  if($Ignored){$parts+='{0} 个文件的格式不支持' -f $Ignored}
+  return ($parts -join '，')+'。'
+}
+
+function Show-DynamicImportIssues {
+  param($Outcome,[string]$Message)
+  $lines=@($Message,'')
+  foreach($issue in @($Outcome.Failed|Select-Object -First 5)){
+    $name=$issue.Name
+    if($name.Length -gt 40){$name=$name.Substring(0,24)+'…'+$name.Substring($name.Length-12)}
+    $lines+=$name+'：'+$issue.Message
+  }
+  if($Outcome.Failed.Count -gt 5){$lines+='另有 {0} 个文件未能导入。' -f ($Outcome.Failed.Count-5)}
+  Show-DynamicManagerConfirmation -Title ('{0} 个文件未能导入' -f $Outcome.Failed.Count) -Message ($lines -join "`n") -AcceptText '知道了' -NoticeOnly
 }
 
 function Request-DynamicStudioDownload {
@@ -76,6 +269,31 @@ function Request-DynamicStudioDelete {
   }
 }
 
+function Invoke-DynamicStudioShortcut {
+  # Returns whether the key was used. Editing keys stay with the search box, and
+  # keys that change an item need the keyboard to be in the gallery.
+  param([string]$Key,[string]$Modifiers,[bool]$Typing,[bool]$InGallery)
+  $c=$script:SkinManager.Controls
+  if($Modifiers -eq 'Control'){
+    if($Key -eq 'F'){
+      Close-DynamicStudioMenus
+      [void]$c.GallerySearch.Focus();$c.GallerySearch.SelectAll()
+      return $true
+    }
+    if($Key -eq 'V' -and !$Typing){$null=Invoke-DynamicManagerPaste;return $true}
+    return $false
+  }
+  if($Modifiers -ne 'None'){return $false}
+  if($Key -eq 'F5'){Update-DynamicManagerLibrary;return $true}
+  if($Key -in 'F2','Delete' -and $InGallery -and !$Typing){
+    Update-DynamicManagerButtons
+    $item=if($Key -eq 'F2'){$c.RenameButton}else{$c.DeleteButton}
+    if($item.IsEnabled){$item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))}
+    return $true
+  }
+  return $false
+}
+
 function Initialize-DynamicStudioControls {
   $ui=$script:SkinManager
   $c=$ui.Controls
@@ -94,10 +312,31 @@ function Initialize-DynamicStudioControls {
   $c.PreviousPageButton.Add_Click({Move-DynamicStudioSelection -1 -Page})
   $c.NextPageButton.Add_Click({Move-DynamicStudioSelection 1 -Page})
   $c.WallpaperList.Add_PreviewMouseWheel({param($sender,$e)
-    if($e.Delta -and $script:SkinManager.PageCount -gt 1){
-      $e.Handled=$true
-      Move-DynamicStudioSelection (-[Math]::Sign($e.Delta)) -Page
+    $model=$script:SkinManager
+    if(!$e.Delta -or $model.PageCount -le 1){return}
+    $e.Handled=$true
+    if($model.Busy){$model.PageWheel=$null;return}
+    $direction=-[Math]::Sign($e.Delta)
+    $distance=[Math]::Abs($e.Delta)
+    # A wheel sends whole detents of 120. A touchpad sends a stream of other sizes,
+    # in a quick swipe also above 120. Such a stream turns one page, until it pauses
+    # or changes direction.
+    $gesture=$model.PageWheel
+    $gap=[long]$e.Timestamp-[long]$gesture.Time
+    $same=$gesture -and $gesture.Direction -eq $direction -and $gap -ge 0 -and $gap -le 250
+    if(!$same -and $distance%120 -eq 0){$model.PageWheel=$null}
+    else{
+      if(!$same){
+        $gesture=@{Direction=$direction;Distance=0;Turned=$false}
+        $model.PageWheel=$gesture
+      }
+      $gesture.Time=$e.Timestamp
+      if($gesture.Turned){return}
+      $gesture.Distance+=$distance
+      if($gesture.Distance -lt 120){return}
+      $gesture.Turned=$true
     }
+    Move-DynamicStudioSelection $direction -Page
   })
   foreach($kind in 'All','Theme','Video','Image'){
     $c[($kind+'Filter')].Add_Click({param($sender,$e) Switch-DynamicManagerFilter ($sender.Name -replace 'Filter$','')})
@@ -129,6 +368,14 @@ function Initialize-DynamicStudioControls {
   $c.ImportImageButton.Add_Click({Show-DynamicStudioImport Image})
   $c.ImportVideoButton.Add_Click({Show-DynamicStudioImport Video})
   $c.ImportCodeButton.Add_Click({Invoke-DynamicWorkAction Adopt})
+  $c.DropTile.Add_Click({Show-DynamicStudioImport Any})
+  # The card covers part of the list. Keep turning pages with the wheel there.
+  $c.DropTile.Add_PreviewMouseWheel({param($sender,$e)
+    $turn=[Windows.Input.MouseWheelEventArgs]::new($e.MouseDevice,$e.Timestamp,$e.Delta)
+    $turn.RoutedEvent=[Windows.UIElement]::PreviewMouseWheelEvent
+    $script:SkinManager.Controls.WallpaperList.RaiseEvent($turn)
+    $e.Handled=$true
+  })
   $c.NewWorkButton.Add_Click({Invoke-DynamicWorkAction New})
   $c.EditWorkButton.Add_Click({Invoke-DynamicWorkAction Edit})
   $c.ContextEditButton.Add_Click({Invoke-DynamicWorkAction Edit})
@@ -147,6 +394,7 @@ function Initialize-DynamicStudioControls {
     switch($ui.Controls.EmptyActionButton.Content){
       '清空搜索'{$ui.Controls.GallerySearch.Clear()}
       '查看全部'{Set-DynamicStudioLocation $ui.Section}
+      '重新读取壁纸库'{Start-DynamicManagerWork LibraryLoad}
       '重新读取'{Invoke-DynamicWorkAction Refresh}
       '新建作品'{Invoke-DynamicWorkAction New}
       default{Switch-DynamicStudioMenu Import}
@@ -190,9 +438,10 @@ function Initialize-DynamicStudioControls {
       return
     }
     if($ui.Busy -or $c.PreviewOverlay.Visibility -eq 'Visible'){return}
-    if($e.Key -eq 'F' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control'){
-      Close-DynamicStudioMenus
-      [void]$c.GallerySearch.Focus();$c.GallerySearch.SelectAll();$e.Handled=$true
+    $typing=$c.GallerySearch.IsKeyboardFocusWithin
+    $inGallery=$c.WallpaperList.IsKeyboardFocusWithin -or $c.Hero.IsKeyboardFocusWithin
+    if(Invoke-DynamicStudioShortcut ([string]$e.Key) ([string][Windows.Input.Keyboard]::Modifiers) $typing $inGallery){
+      $e.Handled=$true
     }elseif($e.Key -in 'Left','Right'){
       if($c.ThemesTab.IsKeyboardFocused -or $c.CreationsTab.IsKeyboardFocused){
         $section=if($e.Key -eq 'Right'){'Creations'}else{'Themes'}

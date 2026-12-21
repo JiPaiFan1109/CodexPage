@@ -1,5 +1,29 @@
 (() => {
   const api = window.chrome.webview;
+  // The page never stores a dropped File itself. Oversized data and transient blob
+  // URLs must stay out of saved work, including drops on layer rows. WebView2 gives
+  // the host the path of a file the user dropped, so it is copied like a chosen one.
+  window.mcNativeImport = true;
+  const acceptsFiles = window.mcFileDrop = typeof api.postMessageWithAdditionalObjects === 'function';
+  let dropHint, dropTimer;
+  for (const type of ['dragover','drop']) addEventListener(type, event => {
+    const transfer = event.dataTransfer;
+    if (!transfer?.types.includes('Files') && !transfer?.files.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (acceptsFiles && window.minecodexHostReady) {
+      if (type === 'dragover') transfer.dropEffect = showDropHint(transfer) ? 'copy' : 'none';
+      else {
+        hideDropHint();
+        void importDropped([...transfer.files]);
+      }
+      return;
+    }
+    if (type === 'drop' && typeof toast === 'function') {
+      toast('请点击「导入素材」选择文件。');
+      if (window.minecodexHostReady && persisted === change) setEditorStatus('文件未导入，请使用「导入素材」。');
+    }
+  }, true);
   const pending = new Map();
   let id = 0;
   let revision;
@@ -9,15 +33,18 @@
   let persisted = 0;
   let timer;
   let closing = false;
+  let windowClosing = false;
   let motionReduced = false;
   let previousLoopPlay = false;
   let saving = Promise.resolve(true);
   const thumbnailKey = 'work-thumbnail';
 
-  function request(type, payload = {}, onProgress) {
+  function request(type, payload = {}, onProgress, files) {
     const key = `editor-${++id}`;
     return new Promise(resolve => {
-      const indefinite = ['asset.import', 'work.save', 'work.saveAsCopy', 'theme.install'].includes(type);
+      // Copying a large video or downloading can take longer than any fixed limit.
+      const indefinite = ['asset.import', 'library.use', 'work.save', 'work.saveAsCopy', 'theme.install'].includes(type)
+        || (type === 'editor.close' && !payload.prepare);
       // Initial load also validates the bundled theme media on a cold start.
       const waitMs = type === 'editor.ready' ? 60000 : 10000;
       const timeout = setTimeout(() => {
@@ -30,11 +57,15 @@
       }, waitMs);
       pending.set(key, { onProgress, finish(response) { clearTimeout(timeout); resolve(response); } });
       try {
-        api.postMessage({ v: 1, id: key, type, payload });
+        const message = { v: 1, id: key, type, payload };
+        if (files) api.postMessageWithAdditionalObjects(message, files);
+        else api.postMessage(message);
       } catch {
         pending.delete(key);
         clearTimeout(timeout);
-        resolve({ ok: false, error: { code: 'unavailable', message: '编辑器通信失败，请重试。' } });
+        // WebView2 refuses a picture that only exists in another program, such as one dragged out of a web page.
+        resolve({ ok: false, error: files ? { code: 'invalid', message: '读不到原文件。请先把它保存到电脑上，再拖进来或点「导入素材」。' }
+          : { code: 'unavailable', message: '编辑器通信失败，请重试。' } });
       }
     });
   }
@@ -64,7 +95,9 @@
   async function saveForWindowClose(token) {
     const started = performance.now();
     let saved = false;
+    windowClosing = true;
     try {
+      await commitInlineEditor();
       saved = await flush() && persisted === change;
       // The host waits for this reply, so the library thumbnail gets a short time budget.
       const budget = 1400 - (performance.now() - started);
@@ -73,10 +106,12 @@
         // distinguish a saved work from an unfinished optional thumbnail.
         api.postMessage({ v: 1, id: token, type: 'editor.closeResult', payload: { saved: true, pendingThumbnail: true } });
         await Promise.race([refreshThumbnail(), new Promise(resolve => setTimeout(resolve, budget))]);
-        saved = persisted === change;
+        await commitInlineEditor();
+        saved = persisted === change || (await flush() && persisted === change);
       }
     }
     finally {
+      windowClosing = false;
       api.postMessage({ v: 1, id: token, type: 'editor.closeResult', payload: { saved } });
     }
   }
@@ -207,6 +242,7 @@
     if (closing) return;
     closing = true;
     try {
+      await commitInlineEditor();
       let discard = false;
       if (await flush() && persisted === change) await refreshThumbnail();
       if (persisted !== change) {
@@ -234,8 +270,20 @@
           await refreshThumbnail();
         } else discard = true;
       }
-      const reply = await request('editor.close', { reason: 'return', discard, apply: apply === true && !discard });
-      if (!reply.ok) setEditorStatus(reply.error.message);
+      const generation = change;
+      const payload = { reason: 'return', discard, apply: apply === true && !discard };
+      const ready = await request('editor.close', { ...payload, prepare: true });
+      if (!ready.ok) { setEditorStatus(ready.error.message); return; }
+      await commitInlineEditor();
+      if (!ready.payload.prepared || generation !== change) return;
+      // Only a live preparation may commit. Don't abandon an irreversible
+      // close in the queue or accept fresh edits while it is being committed.
+      document.body.inert = true;
+      const reply = await request('editor.close', payload);
+      if (!reply.ok) {
+        document.body.inert = false;
+        setEditorStatus(reply.error.message);
+      }
     } finally {
       closing = false;
     }
@@ -272,6 +320,83 @@
     // A quick-settings card (background, launch video, sticker) may be waiting for this item.
     assetAdded(asset);
     return true;
+  }
+
+  // Shows one import next to the save state until the host has answered.
+  async function importAsset(label, payload, files) {
+    const meter = createCodexPageProgress('导入素材');
+    const text = h('span', {}, label);
+    const notice = h('span', { class: 'pending-asset', role: 'status' }, meter, text);
+    $('#saved').before(notice);
+    // Nothing is copied while the file dialog is open. The host reports the choice.
+    const result = await request('asset.import', payload, percent => {
+      if (!files) text.textContent = '正在导入素材…';
+      meter.setProgress(percent);
+    }, files);
+    if (result.ok) meter.setProgress(100);
+    notice.remove();
+    return result;
+  }
+
+  // Dropped files follow the page being edited: the workspace collects them, and
+  // elsewhere one picture or video becomes the opening or the background.
+  function dropUse() {
+    if (feat('layers')) return { text: '松开鼠标，放进素材库' };
+    if (S.qopen === 'launch' || S.scene === 'launch') return { text: '松开鼠标，设为启动画面', place: setLaunchMedia };
+    return { text: '松开鼠标，换成背景', place: setBackground };
+  }
+  const dropBlocked = () => closing || windowClosing || S.preview || document.querySelector('dialog[open]');
+  const usableType = /^(?:image\/(?:png|jpeg|gif|webp)|video\/(?:mp4|webm))$/;
+  const usableName = /\.(?:png|jpe?g|gif|webp|mp4|webm)$/i;
+  const usableNote = '可以拖入 PNG、JPG、WebP、GIF 图片，或 MP4、WebM 视频。';
+
+  function hideDropHint() {
+    clearTimeout(dropTimer);
+    dropHint?.remove();
+    dropHint = null;
+  }
+  // Returns whether these files can be used. The browser repeats dragover while
+  // files are over the page, so the hint disappears on its own when they leave.
+  function showDropHint(transfer) {
+    clearTimeout(dropTimer);
+    dropTimer = setTimeout(hideDropHint, 400);
+    if (dropBlocked()) { dropHint?.remove(); dropHint = null; return false; }
+    const types = [...transfer.items].filter(item => item.kind === 'file').map(item => item.type);
+    const usable = !types.length || types.some(type => !type || usableType.test(type));
+    const waiting = importPending();
+    if (!dropHint) document.body.append(dropHint = h('div', { class: 'filedrop' }, h('b', {}), h('span', {})));
+    dropHint.firstChild.textContent = waiting ? '正在导入上一个素材' : usable ? dropUse().text : '暂不支持这种文件';
+    dropHint.lastChild.textContent = waiting ? '请等它完成后再拖进来。' : usable ? '文件会复制一份到作品里，原文件不变。' : usableNote;
+    return usable && !waiting;
+  }
+
+  async function importDropped(files) {
+    if (dropBlocked()) return;
+    if (importPending()) { toast('正在导入上一个素材，请稍候再试。'); return; }
+    const usable = files.filter(file => usableName.test(file.name));
+    if (!usable.length) { toast('暂不支持这种文件。' + usableNote, 4200); return; }
+    const { place } = dropUse();
+    const batch = place ? usable.slice(0, 1) : usable;
+    const added = [], failed = [];
+    S.assetCb = null;
+    for (const [index, file] of batch.entries()) {
+      const count = batch.length > 1 ? `（${index + 1}/${batch.length}）` : '';
+      const result = await importAsset('正在导入素材…' + count, { kinds: ['image', 'video'], dropped: true }, [file]);
+      if (!result.ok) { failed.push(`「${file.name}」${result.error.message}`); continue; }
+      // The work holds a limited number of items. edit() has already explained that.
+      if (!addAsset(result.payload.asset)) return;
+      added.push(result.payload.asset);
+    }
+    if (added.length && place) {
+      place(added[0]);
+      if (usable.length > 1) toast(`已使用「${added[0].name}」。这里一次只能放一个，其余 ${usable.length - 1} 个没有导入。`, 4800);
+    } else if (added.length) {
+      S.left = 'assets';
+      segSet('#leftTabs', 'assets');
+      renderLeft();
+      toast(`已导入 ${added.length} 个素材，点击素材即可加到当前场景。`);
+    }
+    if (failed.length) toast((added.length ? `已导入 ${added.length} 个。` : '') + failed[0] + (failed.length > 1 ? `另有 ${failed.length - 1} 个未能导入。` : ''), 6000);
   }
 
   const fileSize = bytes => bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} MB`;
@@ -389,10 +514,11 @@
     window.mcImportCompanion = () => request('asset.import', { kinds: ['image'], purpose: 'companion' });
     setLocalThemes(reply.payload.themes,reply.payload.limits?.assets,reply.payload.openingTimings);
     setDownloadThemes(reply.payload.downloads, async (key, onProgress) => {
+      const generation = change;
       const reply = await request('theme.install', { key }, onProgress);
-      if (!reply.ok) throw new Error(reply.error.message);
+      if (!reply.ok) return { error: reply.error.message };
       for (const [id,url] of Object.entries(reply.payload.assetUrls ?? {})) ASSET_URL.set(id,url);
-      return reply.payload.theme;
+      return { ...reply.payload.theme, libraryOnly: closing || windowClosing || generation !== change };
     });
     S.sel = null;
     S.undo.length = S.redo.length = 0;
@@ -421,15 +547,8 @@
     done.title = '保存这个作品并应用到 Codex，然后回到作品库';
     done.onclick = () => close(true);
     $('#fileIn').click = async () => {
-      if ($('.topl .pending-asset')) return;
-      const meter = createCodexPageProgress('导入素材');
-      const notice = h('span', { class: 'pending-asset', role: 'status' }, meter, h('span', {}, '正在导入素材…'));
-      $('#saved').before(notice);
-      const reading = request('asset.import', { kinds: ['image', 'video'] });
-      meter.setProgress(50);
-      const result = await reading;
-      if (result.ok) meter.setProgress(100);
-      notice.remove();
+      if (importPending()) return;
+      const result = await importAsset('请选择图片或视频…', { kinds: ['image', 'video'] });
       if (!result.ok) {
         S.assetCb = null;
         if (result.error.code !== 'cancelled') toast(result.error.message);

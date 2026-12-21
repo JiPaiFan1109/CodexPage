@@ -8,6 +8,7 @@
   [string]$WorkRoot,
   [string]$WorkId,
   $ManagerWindow,
+  [hashtable]$ManagerResult,
   [switch]$ReuseEditorFiles,
   [ValidateRange(0,20000)][int]$FixturePickerDelayMs,
   [switch]$FixtureSaveConflict,
@@ -17,6 +18,9 @@
   [switch]$FixtureMessageSize,
   [switch]$FixtureStartupFrames,
   [switch]$FixturePresetCatalog,
+  [switch]$FixtureBlockedDownload,
+  [switch]$FixtureManagerApply,
+  [switch]$FixtureFileDrop,
   [switch]$StartPresetGallery,
   [ValidateSet('gallery-giyu','gallery-shinobu','gallery-rengoku','gallery-mitsuri','gallery-muichiro',
     'gallery-obanai','gallery-sanemi','gallery-tengen','gallery-gyomei','bit','term','fortune','gallery-paddock',
@@ -29,6 +33,7 @@
   [hashtable]$ExitTrace
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'worker-proxy.ps1')
 if([bool]$SdkPackage -eq [bool]$SdkDirectory){throw 'Pass either the WebView2 SDK package or an extracted SDK directory.'}
 if($WorkId -and $WorkId -cnotmatch '^[a-f0-9]{32}$'){throw 'Invalid editor work ID.'}
 if([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'){throw 'Run with Windows PowerShell -STA.'}
@@ -46,12 +51,18 @@ if($FixturePresetCatalog -and (!$Smoke -or !$NodeRuntime -or $InManager -or $Man
 if($StartPresetGallery -and ($Smoke -or !$NodeRuntime -or $InManager -or $ManagerWindow)){throw 'The preset gallery starts in a visible standalone editor.'}
 $testingWindowClose=$FixtureWindowClose -ne 'none'
 if($testingWindowClose -and (!$Smoke -or !$NodeRuntime)){throw 'Window close fixture requires an editor smoke run.'}
+if($FixtureManagerApply){
+  if(!$Smoke -or !$NodeRuntime -or $WorkRoot -or $ReuseEditorFiles){throw 'Use a fresh managed-apply fixture.'}
+  $ManagerResult=@{}
+}
+if($FixtureFileDrop -and (!$Smoke -or !$NodeRuntime -or $WorkRoot -or $ReuseEditorFiles)){throw 'Use a fresh editor smoke run for dropped files.'}
+if($FixtureBlockedDownload -and ($FixtureWindowClose -ne 'saved' -or $WorkRoot -or $ReuseEditorFiles)){throw 'Use the saved window-close fixture with a fresh profile.'}
 if($FixtureRuntime -and (!$Smoke -or $FixtureRuntime -cnotin 'missing','old')){throw 'Use missing or old runtime fixtures in a smoke run.'}
 if($FixtureSaveConflict -and (!$Smoke -or !$NodeRuntime -or $WorkId)){throw 'Conflict injection requires a fresh fixture work.'}
 $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $page=Join-Path $PSScriptRoot 'editor.html'
 if(!(Test-Path -LiteralPath $page -PathType Leaf)){
-  $page=Join-Path (Split-Path $repo -Parent) 'previews/minecodex-20261113/index.html'
+  $page=Join-Path $repo 'previews/minecodex-20261113/index.html'
 }
 $app=Join-Path $StateRoot 'editor';$store=Join-Path $StateRoot 'files'
 $dll=if($SdkDirectory){(Resolve-Path -LiteralPath $SdkDirectory).Path}else{Join-Path $StateRoot 'sdk'}
@@ -144,7 +155,12 @@ function Start-EditorWorker {
       $WorkId=$created.data.id
     }finally{$creation.StandardInput.Close();$creation.Dispose()}
   }
+  Set-MineCodexWorkerProxy $psi $workerFile $WorkRoot
   $psi.Arguments+=' '+$WorkId
+  if($FixtureBlockedDownload){
+    $stub=Join-Path $repo 'tests/fixtures/blocked-preset.mjs'
+    $psi.Arguments='--import "'+([Uri]$stub).AbsoluteUri+'" '+$psi.Arguments
+  }
   if($Smoke -and $FixturePresetCatalog -and (Test-Path -LiteralPath (Join-Path $repo 'engine/minecodex/themes') -PathType Container)){
     $psi.Arguments+=' --fixture-source-themes'
   }
@@ -448,7 +464,7 @@ chrome.webview.addEventListener('message', event => {
       $adapter=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'editor-adapter.js'))
       $setup=$core.AddScriptToExecuteOnDocumentCreatedAsync($adapter);Wait-UI {$setup.IsCompleted};$null=$setup.GetAwaiter().GetResult()
     }
-    $replies=@{read=$null;write=$null;capture=$null;queue=[Collections.Generic.Queue[string]]::new()}
+    $replies=@{read=$null;write=$null;capture=$null;outstanding=0;queue=[Collections.Generic.Queue[string]]::new()}
     $thumbnailRoot=Join-Path $WorkRoot 'minecodex/works'
     $saveThumbnail={
       param($result,$id)
@@ -480,9 +496,17 @@ chrome.webview.addEventListener('message', event => {
     $replyTimer=[Windows.Threading.DispatcherTimer]::new()
     $replyTimer.Interval=[TimeSpan]::FromMilliseconds(25)
     $startNext={
-      if(!$replies.queue.Count){$replyTimer.Stop();return}
-      $replies.write=$workerInput.WriteLineAsync($replies.queue.Dequeue())
-      $replies.read=$worker.StandardOutput.ReadLineAsync()
+      # StreamWriter supports one write at a time. The pending stdout read
+      # may belong to a long-running download and must never gate a save.
+      if($replies.queue.Count -and (!$replies.write -or $replies.write.Status -eq 'RanToCompletion')){
+        $replies.write=$workerInput.WriteLineAsync($replies.queue.Dequeue())
+        $replies.outstanding++
+      }
+      if(!$replies.outstanding){
+        if(!$replies.queue.Count){$replyTimer.Stop()}
+        return
+      }
+      if(!$replies.read){$replies.read=$worker.StandardOutput.ReadLineAsync()}
       $replyTimer.Start()
     }.GetNewClosure()
     $replyTimer.Add_Tick({
@@ -507,10 +531,11 @@ chrome.webview.addEventListener('message', event => {
         & $startNext
         return
       }
-      if(!$replies.read){$replyTimer.Stop();return}
+      if($replies.queue.Count){& $startNext}
+      if(!$replies.read -and !$replies.write.IsFaulted -and !$replies.write.IsCanceled){return}
       if(!$replies.read.IsCompleted -and !$replies.write.IsFaulted -and !$replies.write.IsCanceled){return}
       $line=try{
-        $null=$replies.write.GetAwaiter().GetResult()
+        if($replies.write.IsCompleted){$null=$replies.write.GetAwaiter().GetResult()}
         $replies.read.GetAwaiter().GetResult()
       }catch{$null}
       $replies.read=$null
@@ -528,6 +553,7 @@ chrome.webview.addEventListener('message', event => {
         $core.PostWebMessageAsJson((@{v=1;type='host.progress';payload=$answer.progress}|ConvertTo-Json -Compress -Depth 3))
         return
       }
+      $replies.outstanding--
       if($answer.thumbnail.workId -cmatch '^[a-f0-9]{32}$'){
         $dpi=[Windows.Media.VisualTreeHelper]::GetDpi($view).DpiScaleX
         $clip=@{x=0;y=[int]$answer.thumbnail.top;width=384;height=240;scale=(1/$dpi)}
@@ -542,6 +568,9 @@ chrome.webview.addEventListener('message', event => {
       if(!$answer.ok -or !$answer.post){return}
       $core.PostWebMessageAsJson($answer.post)
       if($answer.closed){
+        if($null -ne $ManagerResult -and $answer.applyWorkId -is [string] -and $answer.applyWorkId -cmatch '\A[a-f0-9]{32}\z'){
+          $ManagerResult.ApplyWorkId=$answer.applyWorkId
+        }
         $report.editorClosed=$true
         if(!$Smoke){$layout.Close()}
       }
@@ -595,9 +624,9 @@ chrome.webview.addEventListener('message', event => {
         $sender.PostWebMessageAsJson('{"v":1,"type":"host.failed","payload":{}}')
         return
       }
-      $command=@{kind='web';source=$source;message=$message;selectedFile=$file;reportProgress=$true}
+      $command=@{kind='web';source=$source;message=$message;selectedFile=$file;reportProgress=$true;concurrentDownloads=$true;managerApplies=($null -ne $ManagerResult)}
       $replies.queue.Enqueue(($command|ConvertTo-Json -Compress))
-      if(!$replies.read -and !$replies.capture){& $startNext}
+      if(!$replies.capture){& $startNext}
     }.GetNewClosure()
     $messageDiagnostics=@{last=[long]-1000;suppressed=0;clock=[Diagnostics.Stopwatch]::StartNew()}
     $messageLog=Join-Path $StateRoot 'editor-message-rejections.log'
@@ -651,13 +680,26 @@ chrome.webview.addEventListener('message', event => {
       }
       if($request.type -cin 'editor.dirty','work.save','work.saveAsCopy'){$windowClose.persisted=$false}
       $opensPicker=$request.type -ceq 'asset.import'
-      if($replies.queue.Count -ge 20 -or ($opensPicker -and $report.pickerOpen)){
+      if(($replies.queue.Count + $replies.outstanding) -ge 20 -or ($opensPicker -and $report.pickerOpen)){
         $busy=@{v=1;re=$request.id;ok=$false;error=@{code='busy';message='编辑器正在处理请求。'}}
         $sender.PostWebMessageAsJson(($busy|ConvertTo-Json -Depth 4 -Compress))
         return
       }
       $kinds=$request.payload.kinds
       $validKinds=$kinds -is [array] -and $kinds.Count -in 1,2 -and @($kinds|Where-Object {$_ -cnotin 'image','video'}).Count -eq 0
+      if($opensPicker -and $validKinds -and $request.payload.dropped -is [bool] -and $request.payload.dropped){
+        # WebView2 attaches the file that the user dropped. The page never names a path,
+        # and a File made by a script has none.
+        $dropped=@(try{$eventArgs.AdditionalObjects|ForEach-Object {if($_ -is [Microsoft.Web.WebView2.Core.CoreWebView2File]){[string]$_.Path}}}catch{})
+        if($dropped.Count -ne 1 -or !$dropped[0] -or ![IO.File]::Exists($dropped[0])){
+          $missing=@{v=1;re=$request.id;ok=$false;error=@{code='invalid';message='读不到原文件。请先把它保存到电脑上，再拖进来或点「导入素材」。'}}
+          $sender.PostWebMessageAsJson(($missing|ConvertTo-Json -Depth 4 -Compress))
+          return
+        }
+        $sender.PostWebMessageAsJson((@{v=1;type='host.progress';payload=@{id=$request.id;percent=50}}|ConvertTo-Json -Compress -Depth 3))
+        & $sendRequest $sender $source $message $dropped[0]
+        return
+      }
       if($request.v -eq 1 -and $opensPicker -and $validKinds){
         $report.pickerOpen=$true
         $pickerState=$report
@@ -668,6 +710,7 @@ chrome.webview.addEventListener('message', event => {
           elseif($kinds -cnotcontains 'image'){'视频|*.mp4;*.webm'}
           else{'图片和视频|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.mp4;*.webm'}
         $replyToPicker=$sendRequest
+        $pickedRequest=[string]$request.id
         $callback={
           try{
             $file=$pickerFixture
@@ -677,6 +720,8 @@ chrome.webview.addEventListener('message', event => {
               $dialog.DereferenceLinks=$false
               if($dialog.ShowDialog($pickerOwner)){$file=$dialog.FileName}
             }
+            # Until now the editor only waited for a choice. Copying starts here.
+            if($file){$sender.PostWebMessageAsJson((@{v=1;type='host.progress';payload=@{id=$pickedRequest;percent=50}}|ConvertTo-Json -Compress -Depth 3))}
             & $replyToPicker $sender $source $message $file
           }finally{$pickerState.pickerOpen=$false}
         }.GetNewClosure()
@@ -1009,7 +1054,94 @@ chrome.webview.addEventListener('message', event => {
       [pscustomobject]@{startupFrames=$frames.Count;readyFrames=$readyFrames.Count;maximumWhiteFraction=($readyFrames|Measure-Object whiteFraction -Maximum).Maximum;paintGate=$gateMode}|ConvertTo-Json
       return
     }
+    if($FixtureManagerApply){
+      $call=$core.ExecuteScriptAsync("document.querySelector('#bDone').click();null")
+      Wait-UI {$call.IsCompleted -and $report.editorClosed} 30000
+      if($ManagerResult.ApplyWorkId -cne $WorkId -or (Test-Path -LiteralPath (Join-Path $WorkRoot 'minecodex/active-work.json'))){
+        throw 'Managed apply must hand off the saved work without changing the active pointer.'
+      }
+      [pscustomobject]@{managedApply=$true;editorClosed=$report.editorClosed}|ConvertTo-Json
+      return
+    }
+    if($FixtureFileDrop){
+      # The browser performs these drops, so the page holds genuine files and the
+      # host has to find their real paths.
+      $ask={param([string]$Script)
+        $call=$core.ExecuteScriptAsync($Script);Wait-UI {$call.IsCompleted}
+        $call.GetAwaiter().GetResult()|ConvertFrom-Json
+      }
+      $drop={param([string[]]$Files)
+        foreach($type in 'dragEnter','dragOver','drop'){
+          $event=@{type=$type;x=480;y=360;data=@{items=@();files=@($Files);dragOperationsMask=1}}|ConvertTo-Json -Depth 4 -Compress
+          $call=$core.CallDevToolsProtocolMethodAsync('Input.dispatchDragEvent',$event);Wait-UI {$call.IsCompleted};$null=$call.GetAwaiter().GetResult()
+          if($type -eq 'dragOver'){& $ask "document.querySelector('.filedrop')?.textContent??''"}
+        }
+      }
+      $await={param([string]$Script,[string]$Why)
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while(!(& $ask $Script)){if($clock.ElapsedMilliseconds -gt 15000){throw $Why};Wait-UI {$clock.ElapsedMilliseconds % 100 -lt 60}}
+      }
+      $picture=Join-Path $StateRoot '拖入的 图片.png';Copy-Item -LiteralPath $fixture -Destination $picture
+      $movie=Join-Path $StateRoot 'moving.mp4';Copy-Item -LiteralPath $videoFixture -Destination $movie
+      $notes=Join-Path $StateRoot 'notes.txt';[IO.File]::WriteAllText($notes,'not a picture')
+      $before=& $ask 'W().assets.length'
+      $hint=& $drop @($picture)
+      if($hint -notmatch '换成背景'){throw "The drop hint is missing: $hint"}
+      & $await "W().layers.some(l=>l.part==='bg'&&l.name==='我的背景'&&W().assets.some(a=>a.id===l.props.asset&&a.name.includes('拖入的 图片')))" 'The dropped picture did not become the background.'
+      if(& $ask "!!document.querySelector('.filedrop')"){throw 'The drop hint stayed after the drop.'}
+      $hint=& $drop @($notes)
+      if($hint -notmatch '暂不支持' -or (& $ask 'W().assets.length') -ne ($before+1)){throw "An unsupported file was not refused: $hint"}
+      # In the workspace every file goes to the asset list.
+      $null=& $ask "FEAT.add('layers');setDepth(5);true"
+      $null=& $drop @($movie,$picture)
+      & $await "S.left==='assets'&&W().assets.some(a=>a.kind==='video'&&a.name.includes('moving'))&&/已导入 2 个素材/.test(document.querySelector('#toast').textContent)" 'Several dropped files were not collected.'
+      # Neither a made-up file nor a bare request may reach the disk or open a dialog.
+      $null=& $ask @'
+(()=>{window.refused=[];
+chrome.webview.addEventListener('message',({data})=>{if(/^fake-/.test(data.re??''))window.refused.push(data.error?.code)});
+const message=id=>({v:1,id,type:'asset.import',payload:{kinds:['image','video'],dropped:true}});
+try{chrome.webview.postMessageWithAdditionalObjects(message('fake-file'),[new File(['x'],'C:\\Windows\\win.ini.png')])}catch(error){window.refused.push('threw '+error.message)}
+chrome.webview.postMessage(message('fake-none'));return true})()
+'@
+      & $await 'window.refused.length===2' 'An import without a real file was not answered.'
+      if((& $ask 'window.refused.join()') -cnotmatch '^threw .*not a file on the disk.*,invalid$' -or $report.pickerOpen){throw 'An import without a real file was accepted.'}
+      & $await "/已自动保存|保存/.test(document.querySelector('#saved').textContent)&&!document.querySelector('.topl .pending-asset')" 'The work did not settle.'
+      $recordPath=Join-Path $StateRoot ('minecodex/works/'+$WorkId+'.json')
+      Wait-UI {$record=[IO.File]::ReadAllText($recordPath)|ConvertFrom-Json;@($record.work.assets|Where-Object kind -eq 'video').Count -ge 1} 15000
+      $record=[IO.File]::ReadAllText($recordPath)|ConvertFrom-Json
+      if($record.work.assets.Count -ne (& $ask 'W().assets.length')){throw 'Dropped files did not reach the saved work.'}
+      $stored=@(Get-ChildItem -LiteralPath (Join-Path $StateRoot 'minecodex/assets') -File|Where-Object Extension -in '.png','.mp4')
+      foreach($file in $picture,$movie){
+        $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        if(!@($stored|Where-Object {$_.BaseName -ieq $hash}).Count){throw "The copy of a dropped file is missing: $file"}
+      }
+      [pscustomobject]@{fileDrop=$true;assets=$record.work.assets.Count}|ConvertTo-Json
+      return
+    }
     if($testingWindowClose){
+      if($FixtureBlockedDownload){
+        $call=$core.ExecuteScriptAsync(@'
+(() => {
+  S.qopen='theme'; renderQuick();
+  document.querySelector('#quick [data-download]').click();
+  return true;
+})()
+'@)
+        Wait-UI {$call.IsCompleted}
+        if($call.GetAwaiter().GetResult() -cne 'true'){throw 'Could not start the stalled download.'}
+        Wait-UI {Test-Path -LiteralPath (Join-Path $StateRoot 'download-started')} 10000
+        $editText=$core.ExecuteScriptAsync(@'
+(() => {
+  addLayer('text',{name:'Fixture',region:'main',x:10,y:40,w:80,h:16,props:{text:'Before'}});
+  inlineEdit(selL());
+  const field=document.querySelector('textarea.inl');
+  field.value='Saved during download';
+  return field===document.activeElement;
+})()
+'@)
+        Wait-UI {$editText.IsCompleted}
+        if($editText.GetAwaiter().GetResult() -cne 'true'){throw 'No active inline editor during the stalled download.'}
+      }
       $layout.Close()
       if($FixtureWindowClose -eq 'duplicate'){$layout.Close()}
       if($FixtureWindowClose -eq 'crash'){
@@ -1022,8 +1154,13 @@ chrome.webview.addEventListener('message', event => {
         $null=$core.ExecuteScriptAsync("chrome.webview.postMessage({v:1,id:'worker-exit-probe',type:'library.list',payload:{page:0}});null")
       }
       if($FixtureWindowClose -eq 'saved'){
-        Wait-UI {$report.editorClosed -and !$layout.IsVisible} 4500
+        Wait-UI {($report.editorClosed -and !$layout.IsVisible) -or $windowClose.failures} 4500
+        if($windowClose.failures){throw "Window save failed after $($windowClose.elapsedMs) ms with $($replies.outstanding) requests outstanding."}
         if($windowClose.failures -or $windowClose.requests -ne 1){throw 'Saved window close did not resolve exactly once.'}
+        if($FixtureBlockedDownload){
+          $record=[IO.File]::ReadAllText((Join-Path $StateRoot ('minecodex/works/'+$WorkId+'.json')))|ConvertFrom-Json
+          if($record.work.layers[-1].props.text -cne 'Saved during download'){throw 'Window closed before the inline edit reached disk.'}
+        }
       }else{
         Wait-UI {$windowClose.failures -ge 1} 4500
         if($FixtureWindowClose -eq 'late'){

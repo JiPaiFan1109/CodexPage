@@ -294,12 +294,17 @@
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="26"/>
                   <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <ContentPresenter ContentSource="Icon" VerticalAlignment="Center"/>
                 <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+                <TextBlock x:Name="MenuGesture" Grid.Column="2" Text="{TemplateBinding InputGestureText}" Foreground="{DynamicResource StudioMuted}" FontSize="12" VerticalAlignment="Center" Margin="22,0,0,0"/>
               </Grid>
             </Border>
             <ControlTemplate.Triggers>
+              <Trigger Property="InputGestureText" Value="">
+                <Setter TargetName="MenuGesture" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
               <Trigger Property="IsHighlighted" Value="True">
                 <Setter TargetName="MenuBody" Property="Background" Value="{DynamicResource ThemeMenuHover}"/>
               </Trigger>
@@ -427,6 +432,7 @@
     <SolidColorBrush x:Key="StudioField" Color="#F3F7FB"/>
     <SolidColorBrush x:Key="StudioMuted" Color="#566D8A"/>
     <SolidColorBrush x:Key="StudioLine" Color="#DFE8F4"/>
+    <SolidColorBrush x:Key="StudioBranch" Color="#C9D8EC"/>
     <SolidColorBrush x:Key="StudioImport" Color="#E2ECFF"/>
     <SolidColorBrush x:Key="StudioImportLine" Color="#A6C4FF"/>
     <SolidColorBrush x:Key="StudioImportInk" Color="#1749BC"/>
@@ -499,27 +505,34 @@
                   </StackPanel>
                 </Grid>
               </Button>
-              <Button x:Name="FavoriteNavButton" Height="50" AutomationProperties.Name="我的收藏" Padding="0" Margin="0,3,0,0" Background="Transparent" Foreground="{DynamicResource StudioMuted}">
-                <Grid Width="181">
-                  <Border x:Name="FavoriteRailMark" Width="3" Height="22" Background="{DynamicResource StudioActive}" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
+              <!-- Collections sit one level below MineCodex: the indent and the branch line show it. -->
+              <Grid>
+                <Border Width="1.5" Margin="28,1,0,-3" HorizontalAlignment="Left" Background="{DynamicResource StudioBranch}" IsHitTestVisible="False"/>
+                <Button x:Name="FavoriteNavButton" Height="44" AutomationProperties.Name="我的收藏" AutomationProperties.HelpText="MineCodex 中收藏的内容" Padding="0" Margin="38,3,0,0" Background="Transparent" Foreground="{DynamicResource StudioMuted}">
+                  <Grid Width="143">
+                    <Border x:Name="FavoriteRailMark" Width="3" Height="18" Background="{DynamicResource StudioActive}" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <StackPanel Orientation="Horizontal" Margin="12,0,0,0" HorizontalAlignment="Left">
+                      <Viewbox Width="17" Height="17" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphHeart}"/></Canvas></Viewbox>
+                      <TextBlock Text="我的收藏" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock x:Name="FavoriteCount" Text="0" FontSize="12" Margin="0,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                </Button>
+              </Grid>
+            </StackPanel>
+            <Grid Grid.Row="2" VerticalAlignment="Top">
+              <Border Width="1.5" Margin="28,-1,0,6" HorizontalAlignment="Left" Background="{DynamicResource StudioBranch}" IsHitTestVisible="False" Visibility="{Binding Visibility, ElementName=DownloadedNavButton}"/>
+              <Button x:Name="DownloadedNavButton" Height="44" AutomationProperties.Name="已下载" AutomationProperties.HelpText="MineCodex 中已保存到本机的内容" Padding="0" Margin="38,3,0,0" Background="Transparent" Foreground="{DynamicResource StudioMuted}">
+                <Grid Width="143">
+                  <Border x:Name="DownloadedRailMark" Width="3" Height="18" Background="{DynamicResource StudioActive}" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
                   <StackPanel Orientation="Horizontal" Margin="12,0,0,0" HorizontalAlignment="Left">
-                    <Grid Width="32"><Viewbox Width="20" Height="20" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphHeart}"/></Canvas></Viewbox></Grid>
-                    <TextBlock Text="我的收藏" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    <Viewbox Width="17" Height="17" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphArrowDownload}"/></Canvas></Viewbox>
+                    <TextBlock Text="已下载" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="9,0,0,0"/>
                   </StackPanel>
-                  <TextBlock x:Name="FavoriteCount" Text="0" FontSize="12" Margin="0,0,18,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  <TextBlock x:Name="DownloadedCount" Text="0" FontSize="12" Margin="0,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
               </Button>
-            </StackPanel>
-            <Button x:Name="DownloadedNavButton" Grid.Row="2" VerticalAlignment="Top" Height="50" AutomationProperties.Name="已下载" Padding="0" Margin="0,3,0,0" Background="Transparent" Foreground="{DynamicResource StudioMuted}">
-              <Grid Width="181">
-                <Border x:Name="DownloadedRailMark" Width="3" Height="22" Background="{DynamicResource StudioActive}" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
-                <StackPanel Orientation="Horizontal" Margin="12,0,0,0" HorizontalAlignment="Left">
-                  <Grid Width="32"><Viewbox Width="20" Height="20" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphArrowDownload}"/></Canvas></Viewbox></Grid>
-                  <TextBlock Text="已下载" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                </StackPanel>
-                <TextBlock x:Name="DownloadedCount" Text="0" FontSize="12" Margin="0,0,18,0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
+            </Grid>
           </Grid>
           <StackPanel x:Name="ConnectionArea" Grid.Row="1" Margin="25,0,0,21" Width="110" HorizontalAlignment="Left" VerticalAlignment="Bottom">
             <Grid Width="82" Height="78" HorizontalAlignment="Center">
@@ -594,7 +607,7 @@
               </ToggleButton.Template>
             </ToggleButton>
             </Viewbox>
-            <Button x:Name="ImportButton" Style="{StaticResource CrystalActionButton}" AutomationProperties.Name="导入" ToolTip="导入图片、视频或 CodexPage 码" Width="107" Height="38" FontSize="14" FontWeight="SemiBold" Padding="0" BorderBrush="{DynamicResource StudioImportLine}" Foreground="{DynamicResource StudioImportInk}" Background="{DynamicResource StudioImport}">
+            <Button x:Name="ImportButton" Style="{StaticResource CrystalActionButton}" AutomationProperties.Name="导入" ToolTip="导入图片、视频或 CodexPage 码。也可以把文件拖进窗口，或按 Ctrl+V 粘贴。" Width="107" Height="38" FontSize="14" FontWeight="SemiBold" Padding="0" BorderBrush="{DynamicResource StudioImportLine}" Foreground="{DynamicResource StudioImportInk}" Background="{DynamicResource StudioImport}">
               <StackPanel Orientation="Horizontal">
                 <Viewbox Width="20" Height="20" Margin="0,0,7,0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphFolderArrowRight}"/></Canvas></Viewbox>
                 <TextBlock Text="导入" VerticalAlignment="Center"/>
@@ -752,6 +765,11 @@
                 <Button x:Name="VideoFilter" Content="视频" Width="56" Height="33" Style="{StaticResource TextButton}" FontSize="14" FontWeight="SemiBold" Margin="0,0,6,0" Padding="0"/>
                 <Button x:Name="ImageFilter" Content="图片" Width="56" Height="33" Style="{StaticResource TextButton}" FontSize="14" FontWeight="SemiBold" Margin="0,0,6,0" Padding="0"/>
               </StackPanel>
+              <StackPanel x:Name="DropTip" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="258,0,0,0" Visibility="Collapsed" IsHitTestVisible="False">
+                <Border Width="1" Height="16" Background="{DynamicResource StudioLine}" Margin="0,0,14,0"/>
+                <Viewbox Width="17" Height="17" Margin="0,0,7,0"><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphFolderArrowRight}"/></Canvas></Viewbox>
+                <TextBlock Text="图片和视频可以直接拖进窗口导入" FontSize="12.5" VerticalAlignment="Center" Foreground="{DynamicResource StudioMuted}"/>
+              </StackPanel>
               <StackPanel x:Name="GalleryHeading" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
                 <TextBlock x:Name="GalleryTitle" Text="全部作品" FontSize="17" FontWeight="SemiBold"/>
                 <TextBlock x:Name="GalleryCount" FontSize="14" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{DynamicResource StudioMuted}"/>
@@ -813,7 +831,7 @@
                       <MenuItem x:Name="ContextCopyButton" Header="用它新建作品" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource StudioMuted}">
                         <MenuItem.Icon><Viewbox Width="17" Height="17" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphCopy}"/></Canvas></Viewbox></MenuItem.Icon>
                       </MenuItem>
-                      <MenuItem x:Name="RenameButton" Header="重命名" AutomationProperties.Name="重命名" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource ThemeBrush18}">
+                      <MenuItem x:Name="RenameButton" Header="重命名" InputGestureText="F2" AutomationProperties.Name="重命名" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource ThemeBrush18}">
                         <MenuItem.Icon>
                           <Viewbox Width="16" Height="16">
                             <Path Data="M3,15 L4,11 L14,1 L18,5 L8,15 Z M12,3 L16,7 M2,19 L18,19" Stroke="{DynamicResource ThemeBrush19}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
@@ -821,7 +839,7 @@
                         </MenuItem.Icon>
                       </MenuItem>
                       <Separator Margin="8,5" Background="{DynamicResource ThemeBrush20}"/>
-                      <MenuItem x:Name="DeleteButton" Header="删除" AutomationProperties.Name="删除" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource ThemeBrush21}">
+                      <MenuItem x:Name="DeleteButton" Header="删除" InputGestureText="Delete" AutomationProperties.Name="删除" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource ThemeBrush21}">
                         <MenuItem.Icon>
                           <Viewbox Width="16" Height="16">
                             <Path Data="M3,5 L17,5 M7,5 L7,2 L13,2 L13,5 M5,5 L6,19 L14,19 L15,5 M8,8 L8,16 M12,8 L12,16" Stroke="{DynamicResource ThemeBrush22}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
@@ -850,7 +868,7 @@
                             </Grid.OpacityMask>
                             <TextBlock Text="{Binding Placeholder}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource ThemeBrush24}" />
                             <Image Source="{Binding ThumbnailImage}" Stretch="UniformToFill" />
-                            <MediaElement x:Name="ThumbnailVideo" Width="{Binding CardWidth}" Height="{Binding CardHeight}" Tag="{Binding VideoPath}" LoadedBehavior="Manual" UnloadedBehavior="Close" IsMuted="True" Volume="0" Opacity="0" Stretch="UniformToFill" IsHitTestVisible="False" Focusable="False" />
+                            <MediaElement x:Name="ThumbnailVideo" Width="{Binding CardWidth}" Height="{Binding CardHeight}" Tag="{Binding VideoPath}" LoadedBehavior="Manual" UnloadedBehavior="Manual" IsMuted="True" Volume="0" Opacity="0" Stretch="UniformToFill" IsHitTestVisible="False" Focusable="False" />
                             <Border Visibility="{Binding FavoriteVisibility}" Background="#7008101D" CornerRadius="9" Width="29" Height="29" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" IsHitTestVisible="False">
                               <Viewbox Width="17" Height="17" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="White" Data="{StaticResource GlyphHeartFilled}"/></Canvas></Viewbox>
                             </Border>
@@ -883,6 +901,47 @@
                     </DataTemplate>
                   </ListBox.ItemTemplate>
                 </ListBox>
+            <!-- Placed over the first free position of the grid, see Update-DynamicImportTip. -->
+            <Button x:Name="DropTile" Grid.Row="2" HorizontalAlignment="Left" VerticalAlignment="Top" Width="271" Height="143" Padding="0" Visibility="Collapsed" AutomationProperties.Name="拖入图片或视频，或选择文件导入" ToolTip="把图片、视频或文件夹拖进窗口，也可以点这里选择文件">
+              <Button.Style>
+                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                  <Setter Property="Foreground" Value="{DynamicResource StudioMuted}"/>
+                </Style>
+              </Button.Style>
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <Grid>
+                    <Rectangle x:Name="Outline" RadiusX="12" RadiusY="12" Fill="{DynamicResource StudioField}" Stroke="{DynamicResource StudioImportLine}" StrokeThickness="1.5" StrokeDashArray="4 3"/>
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border x:Name="FocusRing" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2" CornerRadius="14" Margin="-3" Visibility="Collapsed" IsHitTestVisible="False"/>
+                  </Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="Outline" Property="Fill" Value="{DynamicResource StudioSoft}"/>
+                      <Setter TargetName="Outline" Property="Stroke" Value="{DynamicResource StudioActive}"/>
+                      <Setter Property="Foreground" Value="{DynamicResource StudioActive}"/>
+                    </Trigger>
+                    <Trigger Property="IsPressed" Value="True">
+                      <Setter TargetName="Outline" Property="Fill" Value="{DynamicResource StudioImportLine}"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                      <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter Property="Opacity" Value="0.42"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Button.Template>
+              <StackPanel IsHitTestVisible="False">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                  <Viewbox Width="22" Height="22" Margin="0,0,8,0"><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource GlyphImage}"/></Canvas></Viewbox>
+                  <Viewbox Width="22" Height="22"><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{StaticResource GlyphVideo}"/></Canvas></Viewbox>
+                </StackPanel>
+                <TextBlock x:Name="DropTileTitle" Text="拖入图片或视频即可导入" FontSize="13.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,9,0,0"/>
+                <TextBlock x:Name="DropTileDetail" Text="也可以点这里选择文件" FontSize="12" HorizontalAlignment="Center" Margin="0,5,0,0" Opacity="0.86"/>
+              </StackPanel>
+            </Button>
             <StackPanel x:Name="EmptyState" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
               <TextBlock x:Name="EmptyTitle" FontSize="20" HorizontalAlignment="Center" FontWeight="SemiBold"/>
               <TextBlock x:Name="EmptyHint" Foreground="{DynamicResource StudioMuted}" Margin="0,12" HorizontalAlignment="Center"/>
@@ -911,7 +970,7 @@
               <Border x:Name="GalleryPreview" Grid.Row="1" Background="{DynamicResource ThemeBrush39}" CornerRadius="14" Margin="0,14,0,18" ClipToBounds="True">
                 <Grid>
                   <Image x:Name="PreviewImage" Stretch="Uniform"/>
-                  <MediaElement x:Name="PreviewVideo" LoadedBehavior="Manual" UnloadedBehavior="Close" IsMuted="True" Stretch="Uniform" Visibility="Collapsed"/>
+                  <MediaElement x:Name="PreviewVideo" LoadedBehavior="Manual" UnloadedBehavior="Manual" IsMuted="True" Stretch="Uniform" Visibility="Collapsed"/>
                   <Border x:Name="PreviewShade" Background="#08101C" Opacity="0.6" IsHitTestVisible="False"/>
                   <Border x:Name="PreviewLoading" Visibility="Collapsed" Background="#B0071225" IsHitTestVisible="False">
                     <ProgressBar x:Name="PreviewProgress" Template="{DynamicResource IconProgressTemplate}" Width="86" VerticalAlignment="Center" FontSize="21" Foreground="White" AutomationProperties.Name="视频载入进度"/>
@@ -950,7 +1009,8 @@
               <TextBlock x:Name="PreviewNotice" Grid.Row="3" Visibility="Collapsed" Foreground="{DynamicResource ThemeBrush42}" Background="{DynamicResource ThemeBrush43}" FontSize="13" Padding="12,8" Margin="0,12,0,0" TextWrapping="Wrap" MaxHeight="80" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             </Grid>
           </Border>
-          <Border x:Name="WorkOverlay" Grid.ColumnSpan="2" Grid.RowSpan="2" Background="#48071121" CornerRadius="25" Visibility="Collapsed" IsHitTestVisible="False">
+          <Grid x:Name="WorkOverlay" Grid.ColumnSpan="2" Grid.RowSpan="2" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border Background="#48071121" CornerRadius="25" IsHitTestVisible="False"/>
             <Border Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="22" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="30,24,30,22" MinWidth="200" MaxWidth="390">
               <StackPanel>
                 <ProgressBar x:Name="WorkProgress" Template="{DynamicResource IconProgressTemplate}" Width="108" FontSize="27" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="{Binding Text, ElementName=StatusText}"/>
@@ -966,9 +1026,20 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
+                <Button x:Name="CancelMediaDownloadButton" Content="取消下载" AutomationProperties.Name="取消下载转换工具" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,16,0,0" MinWidth="136" Height="42" Padding="16,6" Background="{DynamicResource ThemeBrush66}" FontSize="14" FontWeight="SemiBold"/>
               </StackPanel>
             </Border>
-          </Border>
+          </Grid>
+          <Grid x:Name="DropHint" Grid.ColumnSpan="2" Grid.RowSpan="2" Panel.ZIndex="39" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border Background="#48071121" CornerRadius="25"/>
+            <Border Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioActive}" BorderThickness="2" CornerRadius="22" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="36,28" MinWidth="280" MaxWidth="440">
+              <StackPanel>
+                <Viewbox Width="40" Height="40" HorizontalAlignment="Center"><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioActive}" Data="{StaticResource GlyphFolderArrowRight}"/></Canvas></Viewbox>
+                <TextBlock x:Name="DropHintTitle" Text="松开鼠标即可导入" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource StudioDeep}" FontSize="17" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                <TextBlock x:Name="DropHintDetail" Text="图片和视频会添加到壁纸库，原文件不变。" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource StudioMuted}" FontSize="13" Margin="0,8,0,0"/>
+              </StackPanel>
+            </Border>
+          </Grid>
           <Border x:Name="ImportPanel" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,71,350,0" Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="17" Width="265" Padding="9" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
             <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Color="#233753" Opacity="0.17"/></Border.Effect>
             <StackPanel>
@@ -1009,6 +1080,12 @@
                   <Viewbox Width="14" Height="14" Margin="0" IsHitTestVisible="False" HorizontalAlignment="Right"><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphChevronRight}"/></Canvas></Viewbox>
                 </Grid>
               </Button>
+              <Border Background="{DynamicResource StudioField}" CornerRadius="11" Margin="3,7,3,3" Padding="12,9">
+                <DockPanel>
+                  <Viewbox DockPanel.Dock="Left" Width="17" Height="17" Margin="0,0,9,0" VerticalAlignment="Center"><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphFolderArrowRight}"/></Canvas></Viewbox>
+                  <TextBlock x:Name="ImportDropNote" Text="图片、视频和文件夹可以直接拖进窗口，不用打开这个菜单。" TextWrapping="Wrap" FontSize="12" LineHeight="17" Foreground="{DynamicResource StudioMuted}"/>
+                </DockPanel>
+              </Border>
             </StackPanel>
           </Border>
           <Border x:Name="SortPanel" Grid.Row="1" Grid.Column="1" Margin="0,308,79,0" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" Padding="6" CornerRadius="14" KeyboardNavigation.TabNavigation="Cycle">
@@ -1117,42 +1194,54 @@
               </Grid>
             </Border>
           </Border>
-          <Border x:Name="UpdateBanner" Grid.RowSpan="2" Grid.ColumnSpan="2" Panel.ZIndex="40" Background="{DynamicResource ThemeBrush51}" CornerRadius="18" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
-            <Border x:Name="UpdateDialogCard" Width="600" Padding="36" CornerRadius="20" Background="{DynamicResource ThemeBrush52}" HorizontalAlignment="Center" VerticalAlignment="Center">
-              <StackPanel>
-                <Grid Margin="0,0,0,24">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="132"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock x:Name="UpdateDialogHeading" Text="发现新版本" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  <Image x:Name="UpdateDialogWordmark" Grid.Column="1" Width="132" Height="28" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="CodexPage"/>
-                </Grid>
-                <StackPanel x:Name="UpdateNoticeContent">
-                  <TextBlock x:Name="UpdateVersionText" FontSize="14" Foreground="{DynamicResource ThemeBrush53}" Margin="0,0,0,24"/>
-                  <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto" Margin="0,0,0,24">
-                    <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" FontSize="15" LineHeight="27" Foreground="{DynamicResource ThemeBrush54}"/>
-                  </ScrollViewer>
+          <!-- Suspend the visual tree only. A live download keeps its progress and cancellation state. -->
+          <Grid Grid.RowSpan="2" Grid.ColumnSpan="2" Panel.ZIndex="40">
+            <Grid.Style>
+              <Style TargetType="Grid">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Visibility, ElementName=ConfirmationOverlay}" Value="Visible">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Grid.Style>
+            <Border x:Name="UpdateBanner" Background="{DynamicResource ThemeBrush51}" CornerRadius="18" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+              <Border x:Name="UpdateDialogCard" Width="600" Padding="36" CornerRadius="20" Background="{DynamicResource ThemeBrush52}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel>
+                  <Grid Margin="0,0,0,24">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="132"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="UpdateDialogHeading" Text="发现新版本" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Image x:Name="UpdateDialogWordmark" Grid.Column="1" Width="132" Height="28" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="CodexPage"/>
+                  </Grid>
+                  <StackPanel x:Name="UpdateNoticeContent">
+                    <TextBlock x:Name="UpdateVersionText" FontSize="14" Foreground="{DynamicResource ThemeBrush53}" Margin="0,0,0,24"/>
+                    <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto" Margin="0,0,0,24">
+                      <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" FontSize="15" LineHeight="27" Foreground="{DynamicResource ThemeBrush54}"/>
+                    </ScrollViewer>
+                  </StackPanel>
+                  <StackPanel x:Name="UpdateProgressContent" Visibility="Collapsed">
+                    <ProgressBar x:Name="UpdateProgress" Template="{DynamicResource IconProgressTemplate}" Width="94" FontSize="23" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="更新进度" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="UpdateStageDetail" FontSize="14" Foreground="{DynamicResource ThemeBrush55}" HorizontalAlignment="Center" Margin="0,0,0,20"/>
+                  </StackPanel>
+                  <TextBlock x:Name="UpdateDialogHint" Text="壁纸库与设置会保留，更新完成后自动打开 CodexPage。" Foreground="{DynamicResource ThemeBrush59}" TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,0,0,24"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="12"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SkipUpdateButton" Content="跳过此版本" Background="{DynamicResource ThemeBrush60}" Height="46" FontSize="14" FontWeight="SemiBold"/>
+                    <Button x:Name="InstallUpdateButton" Content="下载并更新" Grid.Column="2" Style="{StaticResource PrimaryButton}" Height="46" FontSize="14" FontWeight="SemiBold"/>
+                    <Button x:Name="LaterUpdateButton" Content="关闭" Grid.ColumnSpan="3" Height="46" Visibility="Collapsed" Background="{DynamicResource ThemeBrush61}" FontSize="14" FontWeight="SemiBold"/>
+                  </Grid>
                 </StackPanel>
-                <StackPanel x:Name="UpdateProgressContent" Visibility="Collapsed">
-                  <ProgressBar x:Name="UpdateProgress" Template="{DynamicResource IconProgressTemplate}" Width="94" FontSize="23" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="更新进度" Margin="0,0,0,8"/>
-                  <TextBlock x:Name="UpdateStageDetail" FontSize="14" Foreground="{DynamicResource ThemeBrush55}" HorizontalAlignment="Center" Margin="0,0,0,20"/>
-                </StackPanel>
-                <TextBlock x:Name="UpdateDialogHint" Text="壁纸库与设置会保留，更新完成后自动打开 CodexPage。" Foreground="{DynamicResource ThemeBrush59}" TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,0,0,24"/>
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="12"/>
-                    <ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <Button x:Name="SkipUpdateButton" Content="跳过此版本" Background="{DynamicResource ThemeBrush60}" Height="46" FontSize="14" FontWeight="SemiBold"/>
-                  <Button x:Name="InstallUpdateButton" Content="下载并更新" Grid.Column="2" Style="{StaticResource PrimaryButton}" Height="46" FontSize="14" FontWeight="SemiBold"/>
-                  <Button x:Name="LaterUpdateButton" Content="关闭" Grid.ColumnSpan="3" Height="46" Visibility="Collapsed" Background="{DynamicResource ThemeBrush61}" FontSize="14" FontWeight="SemiBold"/>
-                </Grid>
-              </StackPanel>
+              </Border>
             </Border>
-          </Border>
-          <Border x:Name="ConfirmationOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{DynamicResource ThemeBrush62}" CornerRadius="18" Visibility="Collapsed">
+          </Grid>
+          <Border x:Name="ConfirmationOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" Panel.ZIndex="41" Background="{DynamicResource ThemeBrush62}" CornerRadius="18" Visibility="Collapsed">
             <Border Width="480" Padding="32" CornerRadius="20" Background="{DynamicResource ThemeBrush63}" HorizontalAlignment="Center" VerticalAlignment="Center">
               <Grid>
                 <Button x:Name="ConfirmCloseButton" AutomationProperties.Name="关闭确认" Content="×" Style="{StaticResource TextButton}" FontSize="22" Foreground="{DynamicResource ThemeBrush64}" HorizontalAlignment="Right" VerticalAlignment="Top" Padding="0" Width="24" Height="24" FontWeight="SemiBold" />
@@ -1193,7 +1282,7 @@
               <Border x:Name="ToastIconBorder" Width="25" Height="25" Background="#2CC17C" CornerRadius="13">
                 <TextBlock x:Name="ToastIcon" Text="✓" FontSize="17" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
-              <TextBlock x:Name="ToastMessage" Text="壁纸已应用" FontSize="14" FontWeight="SemiBold" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0,0,0" />
+              <TextBlock x:Name="ToastMessage" AutomationProperties.LiveSetting="Assertive" Text="壁纸已应用" FontSize="14" FontWeight="SemiBold" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0,0,0" />
             </Grid>
           </Border>
         </Grid>

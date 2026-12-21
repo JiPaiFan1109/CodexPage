@@ -7,6 +7,7 @@ import { followRendererWorkSession } from './renderer-work-session.mjs';
 import { createQualityChannel } from './quality-state.mjs';
 
 const RETRY_MS = 30000;
+const EARLY_RETRY_MS = 3000;
 const LOG_INTERVAL_MS = 30000;
 const DISPOSE_TIMEOUT_MS = 5000;
 
@@ -25,6 +26,7 @@ export function createWorkFollowerController({
   log = message => console.error(`[dream-skin] ${message}`), now = Date.now,
 }) {
   const followers = new Map(); // targetId -> { session, key, handle?, starting?, failedAt? }
+  const opened = new Set();    // windows that showed the opening of the selected work
   let selected = null;         // work id
   let key = null;              // id + stamp; same-work saves can reuse a live renderer
   let stampSeen;
@@ -72,13 +74,14 @@ export function createWorkFollowerController({
       try { stampSeen = await readStamp(stateRoot, selected); } catch { /* keep the previous stamp */ }
     }
     const next = paused || !selected ? null : `${selected}|${stampSeen}`;
+    if (!next || !key?.startsWith(`${selected}|`)) opened.clear();
     if (next === key) return false;
     key = next;
     return true;
   }
 
-  function start(targetId, session) {
-    const entry = { session, key, workId: selected };
+  function start(targetId, session, early) {
+    const entry = { session, key, workId: selected, retryMs: early ? EARLY_RETRY_MS : RETRY_MS };
     const workId = selected;
     entry.starting = (async () => {
       const loaded = await loadAssets();
@@ -89,6 +92,8 @@ export function createWorkFollowerController({
         prepare: () => prepare(stateRoot, workId),
         acceptsDocument: url => { try { return acceptsCodexDocument(url); } catch { return false; } },
         onError: error => note(`work:${targetId}`, `MineCodex work deferred for ${targetId}: ${error.message}`),
+        playOpening: !opened.has(targetId),
+        onStarted: () => { if (followers.get(targetId) === entry) opened.add(targetId); },
       });
     })().then(handle => {
       entry.starting = undefined;
@@ -106,11 +111,13 @@ export function createWorkFollowerController({
   }
 
   return Object.freeze({
-    // Call once per watcher loop with the live session map.
-    async sync(sessions, paused) {
+    // Call once per watcher loop with the live session map. Waiting: pages of a Codex that
+    // is still starting. Loading a work takes seconds, so it is ready when their interface is.
+    async sync(sessions, paused, waiting = new Map()) {
       await refreshSelection(paused);
+      const pages = new Map([...waiting, ...sessions]);
       for (const [targetId, entry] of [...followers]) {
-        const live = sessions.get(targetId);
+        const live = pages.get(targetId);
         if (!key || live !== entry.session || live.closed || entry.workId !== selected) {
           await release(targetId);
         } else if (entry.key !== key && entry.handle?.updateWork) {
@@ -127,13 +134,13 @@ export function createWorkFollowerController({
             note(`work:${targetId}`, `MineCodex edit deferred for ${targetId}: ${error.message}`);
           }).finally(() => { entry.updating = undefined; });
         } else if (!entry.starting && (entry.key !== key ||
-            (entry.failedAt !== undefined && now() - entry.failedAt >= RETRY_MS))) {
+            (entry.failedAt !== undefined && now() - entry.failedAt >= entry.retryMs))) {
           await release(targetId);
         }
       }
       if (!key || assets === null) return;
-      for (const [targetId, session] of sessions) {
-        if (!followers.has(targetId) && !session.closed) start(targetId, session);
+      for (const [targetId, session] of pages) {
+        if (!followers.has(targetId) && !session.closed) start(targetId, session, waiting.has(targetId));
       }
     },
     async disposeAll() {

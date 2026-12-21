@@ -76,8 +76,18 @@ if($HostedRelease){
     if($LASTEXITCODE){throw 'Installed manager cannot share works.'}
   }
   Test-InstalledManager -Installed $installed -NormalLaunch
+  # Uninstalling removes what CodexPage downloaded for itself and keeps the user's files.
+  $converter=Join-Path $installed 'MediaTools/ffmpeg-8.1/bin/ffmpeg.exe'
+  $download=Join-Path $installed 'MediaTools/download-0123456789abcdef0123456789abcdef/runtime.zip'
+  $wallpaper=Join-Path $installed 'wallpaper-library/user-image.txt'
+  foreach($path in $converter,$download,$wallpaper){
+    $null=[IO.Directory]::CreateDirectory((Split-Path $path -Parent))
+    [IO.File]::WriteAllText($path,'fixture')
+  }
   Run-Setup (Join-Path $installed 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
   if(Test-Path -LiteralPath (Join-Path $installed 'CodexSkinManager.exe')){throw 'Installed EXE remains after uninstall.'}
+  if(Test-Path -LiteralPath (Join-Path $installed 'MediaTools')){throw 'The downloaded converter remains after uninstall.'}
+  if(-not (Test-Path -LiteralPath $wallpaper)){throw 'Uninstall removed the wallpaper library.'}
   if((Get-FileHash -LiteralPath $setup).Hash -ine $digest){throw 'Installer changed during verification.'}
   "PASS downloadable installer, default directory, installed payload, normal launch and uninstall: $digest"
   return

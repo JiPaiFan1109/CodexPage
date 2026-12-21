@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
+import { createWorkStore } from '../engine/minecodex/work-store.mjs';
+
+for (const concurrentDownloads of [true,false]) test('worker replies during a stalled download, multiplexing = '+concurrentDownloads, async t => {
+  const root = await mkdtemp(join(tmpdir(),'mc-worker-'));
+  const store = createWorkStore(root);
+  const {id} = await store.create({v:1,meta:{name:'Before'},theme:{},layers:[]});
+  const stub = "globalThis.fetch = async () => { await new Promise(r=>setTimeout(r,500)); return new Response('{}',{status:404}); }";
+  const worker = fileURLToPath(new URL('../engine/minecodex/editor-worker.mjs',import.meta.url));
+  const child = spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(stub),worker,root,id],{windowsHide:true});
+  const exit = once(child,'exit');
+  t.after(async () => { child.kill(); await exit; await rm(root,{recursive:true,force:true,maxRetries:3}); });
+  const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const get = async () => JSON.parse(JSON.parse((await lines.next()).value).post);
+  const send = (type,payload={}) => child.stdin.write(JSON.stringify({kind:'web',source:'https://minecodex.test/index.html',
+    concurrentDownloads, managerApplies:concurrentDownloads, message:JSON.stringify({v:1,id:type.replace('.','-').toLowerCase(),type,payload})})+'\n');
+  send('editor.ready');
+  const {payload:{revision,work,downloads}} = await get();
+  work.meta.name='After';
+  send('theme.install',{key:downloads[0].key});
+  send('work.save',{workId:id,revision,work});
+  const first = await get(), second = await get();
+  assert.deepEqual([first.re,second.re], concurrentDownloads ? ['work-save','theme-install'] : ['theme-install','work-save']);
+  assert.equal((await store.load(id)).work.meta.name,'After');
+  const marker = join(root,'minecodex','active-work.json');
+  await writeFile(join(root,'paused'),'');
+  await writeFile(marker,JSON.stringify({v:1,id}));
+  send('work.saveAsCopy',{work});
+  const copy=(await get()).payload.workId;
+  assert.notEqual(copy,id);
+  send('editor.close',{apply:true,prepare:true});
+  assert.equal((await get()).payload.prepared,true);
+  send('editor.close',{apply:true,workId:id});
+  const terminal=JSON.parse((await lines.next()).value);
+  assert.equal(terminal.closed,true);
+  assert.equal(JSON.parse(await readFile(marker,'utf8')).id,concurrentDownloads?id:copy,'managed close must leave activation to the manager');
+  if(concurrentDownloads){
+    assert.equal(terminal.applyWorkId,copy,'use the session copy, never the requested id');
+    assert.equal(JSON.parse(terminal.post).payload.applied,false);
+  } else assert.equal(terminal.applyWorkId,undefined);
+  child.stdin.end();
+  assert.equal((await exit)[0],0);
+});

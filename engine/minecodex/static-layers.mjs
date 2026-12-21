@@ -333,10 +333,17 @@ function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
   paint(0, 0);
   style(canvas, { display: 'block', width: '100%', height: '100%', 'object-fit': sprite ? 'fill' : p.fit,
     'image-rendering': sprite && p.pixel ? 'pixelated' : 'auto' });
-  if (!sprite) style(canvas, { filter: `brightness(${p.bright}) saturate(${p.sat}) hue-rotate(${p.hue}deg) blur(${p.blur}px)`,
+  if (!sprite) style(canvas, { filter: mediaFilter(p),
     'border-radius': `${p.radius}%`, 'mask-image': mediaMasks[p.mask] });
   layer.append(canvas);
   if (sprite && (p.frames > 1 || p.face)) return paint;
+}
+
+// Chromium does not skip a filter that changes nothing. On a full-window picture
+// it costs an extra offscreen pass each time anything on the page is redrawn.
+export function mediaFilter({ bright, sat, hue, blur }) {
+  return [bright !== 1 && `brightness(${bright})`, sat !== 1 && `saturate(${sat})`,
+    hue !== 0 && `hue-rotate(${hue}deg)`, blur !== 0 && `blur(${blur}px)`].filter(Boolean).join(' ') || 'none';
 }
 
 function releaseCanvases(canvases) {
@@ -361,7 +368,7 @@ function prepareVideo(layer, body, asset, props, videos, resolveVideo) {
   video.preload = 'metadata';
   video.defaultPlaybackRate = props.rate;
   style(video, { width: '100%', height: '100%', display: 'block', 'object-fit': props.fit,
-    filter: `brightness(${props.bright}) saturate(${props.sat}) hue-rotate(${props.hue}deg) blur(${props.blur}px)`,
+    filter: mediaFilter(props),
     'border-radius': `${props.radius}%`, 'mask-image': mediaMasks[props.mask] });
   body.append(video);
   videos.push({ video, blob, assetId: asset.id, rate: props.rate, layer });

@@ -14,6 +14,9 @@ param(
   [ValidatePattern('^[a-f0-9]{64}$')][string]$UpdateRecoveryKey,
   # Set by the launch guard after it replaced an unconnected Codex launch.
   [switch]$LaunchGuard,
+  # The shortcut launcher has just opened the connected Codex. Attach to that
+  # window only: never open, activate, restart or close one.
+  [switch]$WindowOpened,
   [ValidatePattern('^codex://[A-Za-z0-9\-._~:/?#\[\]@!$&''()*+,;=%]{0,2000}$')][string]$ForwardUrl,
   [ValidatePattern('^[a-f0-9]{32}$')][string]$ResultToken
 )
@@ -133,10 +136,12 @@ try {
   if ($FromShortcut -and ($RestartExisting -or $PromptRestart -or $ResultToken -or $LaunchGuard)) {
     throw 'A plain shortcut cannot authorize a restart or request a manager operation.'
   }
+  if ($WindowOpened -and !$FromShortcut) { throw 'Only the shortcut launcher can report an opened window.' }
   # Old recovery helpers must exit without presenting a prompt.
   if($UpdateRecoveryKey){exit 0}
   if(Test-DreamSkinExternalSourceMissing -StateRoot $StateRoot){
     Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null
+    if($WindowOpened){Write-Host 'Wallpaper source is unavailable; the open window keeps its original appearance.';exit 0}
     $nativeCodex=Get-DreamSkinCodexInstall
     $null=Start-DreamSkinCodex -Codex $nativeCodex
     if($ResultToken){Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome success -Category none -AppearanceRecovery restored}
@@ -152,6 +157,7 @@ try {
   Assert-DreamSkinPort -Port $Port
   if ($ProfilePath) { $ProfilePath = [System.IO.Path]::GetFullPath($ProfilePath) }
   Write-Host 'Opening Codex Dream Skin...'
+  if ($ResultToken -and -not $ConnectionOnly) { Write-Host '@apply:session' }
   $currentCodex = Get-DreamSkinCodexInstall
   $codex = $currentCodex
   $openingProfile = Join-Path $StateRoot 'cdp-profile'
@@ -159,7 +165,15 @@ try {
     Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category superseded -AppearanceRecovery retained
     exit 0
   }
+  Write-DreamSkinEntryReceipt -StateRoot $StateRoot -Codex $currentCodex
   $openingProcesses = @(Get-DreamSkinCodexProcesses -Codex $currentCodex)
+  # The port in the command line of a running Codex is the real one. The saved
+  # port may belong to an earlier session.
+  $openingManaged = @(if (-not $PortExplicit -and -not $ProfilePathExplicit) { Get-DreamSkinManagedMain -StateRoot $StateRoot -Processes $openingProcesses })
+  if ($WindowOpened -and $openingManaged.Count -ne 1) {
+    Write-Host 'The opened window was closed again. Nothing to attach.'
+    exit 0
+  }
   if ($AutomaticConnection -and (Test-DreamSkinOrdinarySession -Processes $openingProcesses)) {
     Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category restart-required -AppearanceRecovery retained
     exit 0
@@ -176,7 +190,8 @@ try {
     }
   }
   $openingState = Read-DreamSkinState -Path (Join-Path $StateRoot 'state.json')
-  $openingPort = if ($null -ne $openingState -and $openingState.port) { [int]$openingState.port } else { $Port }
+  $openingPort = if ($openingManaged.Count -eq 1) { $openingManaged[0].Port }
+    elseif ($null -ne $openingState -and $openingState.port) { [int]$openingState.port } else { $Port }
   $openingInstances = Get-DreamSkinCodexInstanceStatus `
     -Processes $openingProcesses -Port $openingPort -ProfilePath $openingProfile
   $coexistingProfiles = @($openingInstances.Managed).Count -gt 0 -and -not $openingInstances.IsExclusive
@@ -189,10 +204,10 @@ try {
   }
   if ($null -ne $fastState) {
     $fastArguments = @('--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$($fastState.port)", "--user-data-dir=$($fastState.profilePath)")
-    if(-not $ResultToken){$null = Start-DreamSkinCodex -Codex $currentCodex -Arguments (@($fastArguments) + $forwardArguments)}
+    if(-not $ResultToken -and -not $WindowOpened){$null = Start-DreamSkinCodex -Codex $currentCodex -Arguments (@($fastArguments) + $forwardArguments)}
     Write-Host ('Existing window opened after {0:N2} seconds; checking playback...' -f $startupTimer.Elapsed.TotalSeconds)
   } elseif (-not $PortExplicit -and -not $ProfilePathExplicit -and -not $ForegroundInjector -and
-            -not $RestartExisting -and -not $ResultToken -and -not $coexistingProfiles) {
+            -not $RestartExisting -and -not $ResultToken -and -not $WindowOpened -and -not $coexistingProfiles) {
     $backgroundApp = @(Get-DreamSkinCodexProcesses -Codex $currentCodex | Where-Object {
       Test-DreamSkinBackgroundWindowProcess -Process $_ -Port $openingPort -ProfilePath $openingProfile
     })
@@ -207,9 +222,9 @@ try {
   if ($null -ne $fastState) {
     $fastIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $fastState.port -Codex $currentCodex
     if ($null -ne $fastIdentity -and $fastIdentity.BrowserId -ceq $fastState.browserId) {
-      # Apply requests must install and verify the new revision; a plain open
-      # only checks the existing revision. Keep the live watcher and services.
-      $fastMode=if($ResultToken -and -not $ConnectionOnly){'--once'}else{'--verify'}
+      # A fast video candidate already has a watcher serving the exact digest.
+      # A second installer would invalidate its in-flight upload token.
+      $fastMode=if($ResultToken -and -not $ConnectionOnly -and -not $fastState.videoPid){'--once'}else{'--verify'}
       $fastArguments=@($Injector,$fastMode,'--port',"$($fastState.port)",'--browser-id',$fastState.browserId,
         '--theme-dir',$fastState.themeDir,'--timeout-ms','3000')
       if($fastState.videoPid){$fastArguments += @('--video-state',$fastState.videoReadyPath)}
@@ -263,6 +278,7 @@ try {
     Assert-DreamSkinPort -Port $savedPort
     $Port = $savedPort
   }
+  if ($openingManaged.Count -eq 1) { $Port = $openingManaged[0].Port }
   $savedPathCandidate = Get-DreamSkinCodexStatePathCandidate -State $previousState
   $savedCodex = Get-DreamSkinCodexInstallFromState -State $previousState -PreferredInstall $currentCodex
   $candidateMatchesCurrent = [bool]($null -ne $savedPathCandidate -and
@@ -283,7 +299,13 @@ try {
   $attachExisting=$false
   $existingEndpoint=$null
   if(-not $RestartExisting){
-    $existingEndpoint=Wait-DreamSkinExistingEndpoint -Codex $currentCodex -Processes $currentProcesses -PreferredPort $Port -RequirePreferred:$PortExplicit
+    # Codex shows its first page 8 s or more after it started. A window opened a
+    # moment ago gets that time instead of the offer to restart it. An older one
+    # without an endpoint does not.
+    $born = if ($openingManaged.Count -eq 1) { $openingManaged[0].Process.CreationDate }
+    $starting = $born -is [datetime] -and ((Get-Date) - $born).TotalSeconds -lt 60
+    $endpointWait = if ($WindowOpened -or $LaunchGuard -or $starting) { 45000 } else { 4000 }
+    $existingEndpoint=Wait-DreamSkinExistingEndpoint -Codex $currentCodex -Processes $currentProcesses -PreferredPort $Port -RequirePreferred:$PortExplicit -WaitMilliseconds $endpointWait
     if($null -ne $existingEndpoint){
       $Port=$existingEndpoint.Port
       $attachExisting= -not ($currentInstances.IsExclusive -and $currentInstances.Managed.Count -eq 1)
@@ -433,7 +455,7 @@ try {
       }
     }
     if ($null -eq (Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex)) {
-      if($attachExisting){throw '现有 Codex 连接已关闭，已保留窗口；请稍后重试。'}
+      if($attachExisting -or $WindowOpened){throw '现有 Codex 连接已关闭，已保留窗口；请稍后重试。'}
       # Backgrounds are session-only; never rewrite the user's global theme,
       # fonts, model, account or plugin configuration during startup.
       $startFailureCategory = 'port-unavailable'
@@ -457,10 +479,12 @@ try {
       $debugLaunch = Start-DreamSkinCodexForDebugging -Codex $codex -Arguments $arguments `
         -Port $Port -PreserveProcessIds $debugLaunchBaselineProcessIds -InteractiveRetry:(!$LaunchGuard -and !$AutomaticConnection)
       $launchedWithCdp = $true
+      Write-DreamSkinActivationNote -StateRoot $StateRoot -Launch $debugLaunch -Executable $codex.Executable
       if ($debugLaunch.Strategy -eq 'direct-store-executable') {
         Write-Warning 'Codex package activation did not preserve the CDP arguments; using the validated Store executable fallback for this session.'
       }
-    } elseif(-not $attachExisting) {
+    } elseif(-not $attachExisting -and -not $WindowOpened -and -not $AutomaticConnection) {
+      # Opening the manager must not bring Codex in front of it.
       # Closing the window can leave the verified CDP process alive. Reuse its
       # profile through package activation so the main window is shown again.
       Write-Host 'Opening the existing Earth background window...'
@@ -517,9 +541,13 @@ try {
   }
 
   Write-Host 'Preparing the background and checking playback...'
+  if ($ResultToken -and -not $ConnectionOnly) { Write-Host '@apply:prepare' }
   $startFailureCategory = 'state-reconciliation-failed'
   $pauseCleared = $false
   try {
+    # After an upgrade the monitor can own this endpoint instead of state.json's
+    # dead primary. It cannot reconcile while we hold the operation lock.
+    Remove-DreamSkinOrphanWatchers -StateRoot $StateRoot -TargetPort $Port -TargetBrowserId $cdpIdentity.BrowserId
     $recordedBrowserChanged = $null -ne $previousState -and $previousState.browserId -and
       $null -ne $cdpIdentity -and "$($previousState.browserId)" -cne "$($cdpIdentity.BrowserId)"
     if ($recordedBrowserChanged) {
@@ -690,6 +718,7 @@ try {
   try {
     $injectorVideoArgs = @()
     if (Test-Path -LiteralPath $videoPaths.Config -PathType Leaf) {
+      if ($ResultToken -and -not $ConnectionOnly) { Write-Host '@apply:video' }
       $videoStartArgs = @{
         NodePath = $node.Path
         ServerScript = $videoPaths.Server
@@ -713,33 +742,18 @@ try {
     Start-Sleep -Milliseconds 500
     if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
 
-    $injectorStartedAt = Get-DreamSkinProcessStartedAt -ProcessId $daemon.Id
-    if (-not $injectorStartedAt) { throw 'The injector process identity could not be recorded safely.' }
-    $state = [pscustomobject]@{
-      schemaVersion = 3
-      platform = 'windows'
-      port = $Port
-      injectorPid = $daemon.Id
-      injectorStartedAt = $injectorStartedAt
-      injectorPath = $Injector
-      nodePath = $node.Path
-      nodeVersion = $node.Version
-      codexExe = $codex.Executable
-      codexPackageRoot = $codex.PackageRoot
-      codexPackageFullName = $codex.PackageFullName
-      codexPackageFamilyName = $codex.PackageFamilyName
-      codexVersion = $codex.Version
-      browserId = $cdpIdentity.BrowserId
-      attachedExisting = $attachExisting
-      profilePath = $ProfilePath
-      themeDir = $themePaths.Active
-      pauseFile = $themePaths.PauseFile
-      videoPid = $videoServer.Process.Id
-      videoStartedAt = $videoServer.StartedAt
-      videoScript = $videoServer.ServerScript
-      videoReadyPath = if ($null -ne $videoServer) { $videoPaths.Ready } else { $null }
-      createdAt = (Get-Date).ToUniversalTime().ToString('o')
+    if ($ResultToken -and -not $ConnectionOnly) {
+      if ($videoServer) { Write-Host "@apply:watch:$($daemon.Id)" }
+      else { Write-Host '@apply:verify' }
     }
+    $sessionVideo = if ($null -ne $videoServer) {
+      [pscustomobject]@{ videoPid = $videoServer.Process.Id; videoStartedAt = $videoServer.StartedAt
+        videoScript = $videoServer.ServerScript; videoReadyPath = $videoPaths.Ready }
+    }
+    $state = New-DreamSkinSessionState -StateRoot $StateRoot -Codex $codex -Port $Port -BrowserId $cdpIdentity.BrowserId `
+      -InjectorId $daemon.Id -InjectorPath $Injector -NodePath $node.Path -NodeVersion $node.Version `
+      -ProfilePath $ProfilePath -ThemeDirectory $themePaths.Active -PauseFile $themePaths.PauseFile `
+      -AttachedExisting ([bool]$attachExisting) -Video $sessionVideo
     Write-DreamSkinState -Path $StatePath -State $state
 
     $startFailureCategory = 'renderer-verification-failed'
@@ -748,13 +762,19 @@ try {
     # and a single early miss used to tear the whole startup down.  The
     # watcher keeps applying in the background, so retry until a deadline.
     $verifyDeadline = (Get-Date).AddSeconds(90)
+    $videoLimit = $verifyDeadline.AddSeconds(90)
+    $lastTransfer = 0
     $verifyDelayMs = 500
     $forceInjectedAfterVerifyFailure = $false
     while ($true) {
+      $probeMs = 30000
+      if ($verifyDeadline) {
+        $probeMs = [int][Math]::Max(250.0, [Math]::Min(30000.0, ($verifyDeadline - (Get-Date)).TotalMilliseconds))
+      }
       $verifyArguments = @(
         $Injector, '--verify', '--port', "$Port",
         '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
-        '--timeout-ms', '30000'
+        '--timeout-ms', "$probeMs"
       )
       $verifyArguments += $injectorVideoArgs
       $verify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $verifyArguments
@@ -785,24 +805,43 @@ try {
       }
       if (-not $forceInjectedAfterVerifyFailure) {
         $forceInjectedAfterVerifyFailure = $true
-        try { [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex) } catch {}
-        $onceArguments = @(
-          $Injector, '--once', '--port', "$Port",
-          '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
-          '--timeout-ms', '15000', '--silent-ui'
-        )
-        $onceArguments += $injectorVideoArgs
-        $once = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $onceArguments
-        Write-DreamSkinUtf8FileAtomically -Path $VerifyPath -Content (
-          (($verify.Output + $once.Output) -join "`r`n") + "`r`n"
-        )
-        if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
-        if (Test-DreamSkinRenderedVerificationOutput -Output $once.Output) {
-          $skinLooksRendered = $true
+        # Never pull a window forward that opened by itself a while ago.
+        if (-not $WindowOpened -and -not $LaunchGuard -and -not $AutomaticConnection) { try { [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex) } catch {} }
+        # The video watcher retries failed transfers itself. A concurrent
+        # --once replaces the live renderer and discards all received chunks.
+        if (-not $injectorVideoArgs) {
+          $onceArguments = @(
+            $Injector, '--once', '--port', "$Port",
+            '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
+            '--timeout-ms', '15000', '--silent-ui'
+          )
+          $once = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $onceArguments
+          Write-DreamSkinUtf8FileAtomically -Path $VerifyPath -Content (
+            (($verify.Output + $once.Output) -join "`r`n") + "`r`n"
+          )
+          if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
+          if (Test-DreamSkinRenderedVerificationOutput -Output $once.Output) {
+            $skinLooksRendered = $true
+          }
+          if ($once.ExitCode -eq 0) { break }
         }
-        if ($once.ExitCode -eq 0) { break }
       }
       if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
+      # Keep a progressing transfer alive, never a frozen one. A progress
+      # report can extend the wait but can never replace playback verification.
+      if ($videoServer -and $verifyDeadline -lt $videoLimit) {
+        $sample = Read-DreamSkinVideoProgress $StdoutPath $daemon.Id
+        if ($sample -and $sample.Phase -ne 'attached') {
+          $transfer = $sample.Percent
+          if ($sample.Phase -eq 'upload') { $transfer += 100 }
+          if ($transfer -gt $lastTransfer) {
+            $lastTransfer = $transfer
+            $grace = (Get-Date).AddSeconds(45)
+            if ($grace -gt $videoLimit) { $grace = $videoLimit }
+            if ($grace -gt $verifyDeadline) { $verifyDeadline = $grace }
+          }
+        }
+      }
       if ((Get-Date) -ge $verifyDeadline) { throw "Dream Skin verification failed. See $VerifyPath" }
       $remainingVerifyMs = [Math]::Max(0,[Math]::Floor(($verifyDeadline-(Get-Date)).TotalMilliseconds))
       $waitVerifyMs = [int][Math]::Min($remainingVerifyMs,$verifyDelayMs)
@@ -857,7 +896,7 @@ try {
     # A start requested by the launch guard replaced a window the user may be
     # using by now; never close it on a failed check. The monitor keeps
     # maintaining the wallpaper through the recovery intent.
-    if ($LaunchGuard) { $skinLooksRendered = $true }
+    if ($LaunchGuard -or $WindowOpened) { $skinLooksRendered = $true }
     if ($launchedWithCdp -and -not $skinLooksRendered) {
       $rendererRollbackClosed = $false
       try {

@@ -174,21 +174,8 @@ function Invoke-MineCodexWorkerAsync {
   $info.RedirectStandardInput=$true
   $info.RedirectStandardOutput=$true
   $info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
-  # Cloud requests go through the user's proxy like the rest of the system: Node reads HTTP(S)_PROXY when
-  # NODE_USE_ENV_PROXY is set, and a Windows system proxy is passed on when no proxy variable exists.
   if($Request.kind -in 'theme.install','adopt','share-cloud'){
-  $info.EnvironmentVariables['NODE_USE_ENV_PROXY']='1'
-  if(!$info.EnvironmentVariables['HTTPS_PROXY'] -and !$info.EnvironmentVariables['https_proxy']){
-    try{
-      $probe=[Uri]'https://workers.dev/'
-      $proxy=[Net.WebRequest]::GetSystemWebProxy().GetProxy($probe)
-      if($proxy -and $proxy.Host -ne $probe.Host -and $proxy.Scheme -in @('http','https')){
-        $info.EnvironmentVariables['HTTPS_PROXY']=$proxy.GetLeftPart([UriPartial]::Authority)
-      }
-    }catch{}
-  }
-  $noProxy=@(([string]$info.EnvironmentVariables['NO_PROXY']) -split ','|Where-Object {$_})
-  $info.EnvironmentVariables['NO_PROXY']=(@($noProxy)+@('127.0.0.1','localhost','::1')|Select-Object -Unique) -join ','
+    Set-MineCodexWorkerProxy $info $WorkerFile $StateRoot
   }
   $process=[Diagnostics.Process]::Start($info)
   try{
@@ -216,7 +203,14 @@ function Invoke-MineCodexWorkerAsync {
       }else{$reply=$message}
     }
     if(!$reply){throw 'CodexPage 后台进程意外退出，请重试。'}
-    if(!$reply.ok){throw $reply.error}
+    if(!$reply.ok){
+      if($reply.errorCode -in 'disk-full','media-too-large'){
+        $failure=[InvalidOperationException]::new('无法保存素材。')
+        $failure.Data['MineCodexErrorCode']=$reply.errorCode
+        throw $failure
+      }
+      throw $reply.error
+    }
     $reply.data
   }finally{
     if(!$process.HasExited){try{$process.Kill()}catch{}}
@@ -258,6 +252,7 @@ function Show-MineCodexShareDialog {
 }
 
 # Selection read by the production watcher (TASK-112). Only the 32-hex work id is stored.
+. (Join-Path $PSScriptRoot 'worker-proxy.ps1')
 . (Join-Path $PSScriptRoot '../../scripts/manager/application.ps1')
 
 function Initialize-MineCodexWorkspace {
@@ -329,7 +324,7 @@ function Initialize-MineCodexWorkspace {
     $instance=Join-Path $StateRoot 'editor-runtime'
     $params=@{
       NodeRuntime=$NodeRuntime;StateRoot=$instance;WorkRoot=$StateRoot
-      WorkId=$id;ManagerWindow=$window;Smoke=$Smoke;ReuseEditorFiles=$true;EditorEvidenceDirectory=$EditorEvidenceDirectory
+      WorkId=$id;ManagerWindow=$window;ManagerResult=@{};Smoke=$Smoke;ReuseEditorFiles=$true;EditorEvidenceDirectory=$EditorEvidenceDirectory
     }
     if($SdkDirectory){$params.SdkDirectory=$SdkDirectory}else{$params.SdkPackage=$SdkPackage}
     $exitTrace=$null
@@ -401,6 +396,7 @@ function Initialize-MineCodexWorkspace {
       $window.IsEnabled=$previousEnabled
       if($wasVisible -and !$window.IsVisible){$window.Show()}
     }
+    if($params.ManagerResult.ApplyWorkId){return $params.ManagerResult}
   }.GetNewClosure()
   $view=Add-MineCodexWorkspaceView $window $list $create $open $rename $delete $adopt $readThumbnail $StateRoot $share $shareInfo $downloadTheme $copy
   $view|Add-Member NoteProperty Editor $results

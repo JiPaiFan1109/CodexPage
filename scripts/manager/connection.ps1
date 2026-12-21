@@ -271,9 +271,9 @@ function Update-DynamicManagerConnectionBadge {
   $ui.Controls.ConnectionBadgeText.Text='…'}
   $ui.Controls.ConnectionBadge.Background=[Windows.Media.BrushConverter]::new().ConvertFromString($color)
   if($ui.Controls.ConnectionLabel){
-    $ui.Controls.ConnectionLabel.Text="未找到Codex，`n请点击图标"
+    $ui.Controls.ConnectionLabel.Text="未找到 Codex`n请点击图标"
     $ui.Controls.ConnectionDetail.Text='手动指定 Codex'
-    if($ui.Connection.Available){$ui.Controls.ConnectionLabel.Text='已找到Codex'
+    if($ui.Connection.Available){$ui.Controls.ConnectionLabel.Text='已找到 Codex'
     $ui.Controls.ConnectionDetail.Text='连接未建立'}
     if($ui.Connection.Connected){$ui.Controls.ConnectionLabel.Text='连接成功'
     $ui.Controls.ConnectionDetail.Text='Codex '+$ui.Connection.Version}

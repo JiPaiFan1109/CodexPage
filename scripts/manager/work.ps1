@@ -1,5 +1,52 @@
-﻿function Register-DynamicManagerClosingGuard {
+﻿function Request-DynamicMediaDownloadCancel {
+  param([switch]$Close)
+  $ui=$script:SkinManager
+  $transfer=$ui.MediaDownload
+  if(!$transfer -or !$ui.Busy -or $ui.PendingOperation -ne 'Import'){return $false}
+  # Serialize the click with the worker disabling cancellation before the cache swap.
+  [Threading.Monitor]::Enter($transfer.SyncRoot)
+  try{
+    if(!$transfer.CanCancel -and !$transfer.Cancel){return $false}
+    $transfer.Cancel=$true
+    if($Close){$transfer.Close=$true}
+    $request=$transfer.Request
+  }finally{[Threading.Monitor]::Exit($transfer.SyncRoot)}
+  $ui.Controls.CancelMediaDownloadButton.IsEnabled=$false
+  $ui.Controls.StatusText.Text='正在取消下载…'
+  if($request){try{$request.Abort()}catch{}}
+  return $true
+}
+
+function Show-DynamicImportStop {
+  # Several files can stop between two of them. While the converter downloads, the
+  # same button cancels that transfer instead.
+  $ui=$script:SkinManager
+  $button=$ui.Controls.CancelMediaDownloadButton
+  if(!$button){return}
+  $active=$ui.MediaDownload.Batch -and !$ui.MediaDownload.Stop
+  $button.Content='停止导入'
+  [Windows.Automation.AutomationProperties]::SetName($button,'停止导入其余文件')
+  $button.IsEnabled=[bool]$active
+  $button.Visibility=if($ui.MediaDownload.Batch){'Visible'}else{'Collapsed'}
+  $ui.Controls.WorkOverlay.IsHitTestVisible=[bool]$ui.MediaDownload.Batch
+}
+
+function Request-DynamicImportStop {
+  param([switch]$Close)
+  $ui=$script:SkinManager
+  $transfer=$ui.MediaDownload
+  if(!$transfer.Batch -or !$ui.Busy -or $ui.PendingOperation -ne 'Import'){return $false}
+  if($Close){$transfer.Close=$true}
+  $transfer.Stop=$true
+  Show-DynamicImportStop
+  $ui.Controls.StatusText.Text='当前文件导入完成后停止…'
+  return $true
+}
+
+function Register-DynamicManagerClosingGuard {
   param([Windows.Window]$Window)
+  $cancel=$Window.FindName('CancelMediaDownloadButton')
+  if($cancel){$cancel.Add_Click({if(!(Request-DynamicMediaDownloadCancel)){$null=Request-DynamicImportStop}})}
   $Window.Add_Closing({
     param($sender,$eventArgs)
     $ui=$script:SkinManager
@@ -8,9 +55,16 @@
       $ui.Controls.UpdateDialogHint.Text='安装尚未开始。如需退出，请先取消等待。'
       return
     }
-    if($ui.Busy -and -not $ui.UpdateClosing -and $ui.PendingOperation -notin @('LibraryLoad','Refresh','ConnectionProbe')){$eventArgs.Cancel=$true
-    $ui.Controls.StatusText.Text='正在保存或应用更改，请完成后再关闭。你可以先最小化窗口。'
-    return}
+    if($ui.Busy -and -not $ui.UpdateClosing -and $ui.PendingOperation -notin @('LibraryLoad','Refresh','ConnectionProbe')){
+      $eventArgs.Cancel=$true
+      if((Request-DynamicMediaDownloadCancel -Close) -or (Request-DynamicImportStop -Close)){return}
+      if($ui.PendingOperation -eq 'Open'){
+        Show-DynamicManagerToast '正在连接 Codex，请等连接结束后再关闭。你可以先最小化窗口。' Info
+      }else{
+        $ui.Controls.StatusText.Text='正在保存或应用更改，请完成后再关闭。你可以先最小化窗口。'
+      }
+      return
+    }
     if(-not (Test-DynamicManagerDraftSaved)){
       $ui.UpdateClosing=$false
       $eventArgs.Cancel=$true
@@ -76,6 +130,10 @@ function Close-DynamicManagerProgress {
   param([bool]$Success)
   $ui=$script:SkinManager
   $c=$ui.Controls
+  if($c.CancelMediaDownloadButton){
+    $c.CancelMediaDownloadButton.Visibility='Collapsed'
+    $c.WorkOverlay.IsHitTestVisible=$false
+  }
   if($c.ConnectionLoading.Visibility -eq 'Visible'){
     if($Success){$c.ConnectionProgress.Value=100}
     Set-DynamicConnectionChecking $false
@@ -103,7 +161,7 @@ function Show-DynamicProbeFeedback {
 }
 
 function Start-DynamicManagerWork {
-  param([string]$Operation,[string]$Argument,[string]$Name)
+  param([string]$Operation,[string]$Argument,[string]$Name,[string[]]$Files)
   $ui=$script:SkinManager
   $probe=$Operation -eq 'ConnectionProbe'
   if($probe -and $ui.ProbeWorker){
@@ -120,20 +178,25 @@ function Start-DynamicManagerWork {
     return
   }
   if($Operation -ne 'ConnectionProbe' -and -not (Test-DynamicManagerDraftSaved)){return}
-  if($Operation -ne 'ConnectionProbe'){Stop-DynamicManagerPreview}
+  if($Operation -notin 'ConnectionProbe','Refresh','LibraryLoad','LibrarySync','Open'){Stop-DynamicManagerPreview}
   if(-not $probe){
   $ui.WorkGeneration=[int]$ui.WorkGeneration+1
+  # The gallery is disabled while work runs, which would drop the keyboard focus.
+  $ui.ListHadFocus=[bool]$ui.Controls.WallpaperList.IsKeyboardFocusWithin
   $ui.Busy=$true
   $ui.PendingOperation=$Operation
   Show-DynamicManagerProgress ('正在'+(Get-DynamicOperationLabel $Operation)+'…') -Connection:($Operation -in 'Refresh','Open')
   if($Operation -eq 'LibraryLoad'){
+    # ContentRendered is one-shot. Only an explicit retry starts another LibraryLoad.
+    if($ui.StartupStarted){$ui.StartupConnectionPending=$true}
     if($ui.Controls.EmptyActionButton){$ui.Controls.EmptyActionButton.Visibility='Collapsed'}
     $ui.Controls.EmptyState.Visibility='Collapsed'
   }
   Update-DynamicManagerButtons
   }
   $body={
-    param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection)
+    param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection,$Transfer,$Files)
+    $script:DynamicMediaDownload=$Transfer
     $ErrorActionPreference='Stop'
     . (Join-Path $ModuleRoot 'media.ps1')
     Initialize-DynamicMedia -InstallRoot $InstallRoot
@@ -157,22 +220,38 @@ function Start-DynamicManagerWork {
     $message='壁纸库已加载。'
     $cancelled=$false
     $connectionError=$null
+    $import=$null
     try { switch($Operation){
       'Import' {
-        $kind='Video'
-        if([IO.Path]::GetExtension($Argument).ToLowerInvariant() -in @('.png','.jpg','.jpeg','.webp','.bmp','.tif','.tiff','.avif')){$kind='Image'}
-        $result=Import-DynamicWallpaper $Argument $kind $StateRoot $report
-        $selected=$result.Item.Id
-        $message='已导入壁纸。选中后点击“应用到 Codex”即可使用。'
-        if($result.AlreadyExists){$message='这张壁纸已在库中，已为你选中。'}
+        $sources=if($Files){$Files}else{@($Argument)}
+        try{$import=Import-DynamicWallpaperBatch $sources $StateRoot $report $Transfer}
+        finally{if($Name -ceq 'temporary'){Remove-DynamicPastedFile $sources}}
+        if($import.Cancelled -and !$import.FirstId){throw [OperationCanceledException]::new()}
+        $selected=$import.FirstId
+        $message=Get-DynamicImportMessage $import ([int]$Transfer.Ignored)
+        if($import.Cancelled){$message='已取消下载转换工具。'+$message}
       }
       'Swap' {Switch-DynamicWallpaperOrder $StateRoot $Argument $Name
       $selected=$Argument
       $message='壁纸位置已交换。'}
       'Apply' {
+        $Queue.Enqueue('正在校验壁纸…')
+        $applyAttempt=@{Started=$false}
         Use-DynamicWallpaper $StateRoot $Argument {
-          Invoke-DynamicSelectionChange $StateRoot '' {Invoke-DynamicEngine -StateRoot $StateRoot}
-        }|Out-Null
+          if($applyAttempt.Started){
+            $Queue.Enqueue('正在恢复原壁纸…')
+            # The failed selection already restored the previous work. Reapply
+            # that selection without clearing it a second time.
+            Invoke-DynamicEngine -StateRoot $StateRoot
+          }else{
+            Invoke-DynamicSelectionChange $StateRoot '' {
+              $applyAttempt.Started=$true
+              $Queue.Enqueue('@stage:48')
+              $Queue.Enqueue('正在连接 Codex…')
+              Invoke-DynamicEngine -StateRoot $StateRoot -Report $report
+            }
+          }
+        } -Report $report |Out-Null
         $selected=$Argument
         $message='壁纸已应用。'
       }
@@ -232,14 +311,24 @@ function Start-DynamicManagerWork {
       default {throw '未知管理操作。'}
     }}catch{
       if(-not (Test-DynamicOperationCancelled $_.Exception)){throw}
-      $selected=$Argument
+      if($Operation -eq 'Import' -and $Transfer.Cancel){
+        return [pscustomobject]@{Cancelled=$true;Message='已取消下载转换工具，未导入壁纸。'}
+      }
+      $selected=if($Operation -eq 'ApplyWork'){'work:'+$Argument}else{$Argument}
       $message='已取消操作。'
       $cancelled=$true
     }
-    $Queue.Enqueue('@stage:60')
+    if($Operation -eq 'Apply'){
+      if($cancelled){$Queue.Enqueue($message)}
+      else{
+        $Queue.Enqueue('@stage:95')
+        $Queue.Enqueue('正在刷新壁纸库…')
+      }
+    }else{$Queue.Enqueue('@stage:60')}
     $items=@(Get-DynamicWallpaperItems $StateRoot)
     $status=Get-DynamicWallpaperStatus $StateRoot -Items $items
-    $Queue.Enqueue('@stage:80')
+    if($Operation -ne 'Apply'){$Queue.Enqueue('@stage:80')}
+    elseif(!$cancelled){$Queue.Enqueue('@stage:98')}
     if($Operation -in @('Apply','ApplyWork','Restore','Resume')){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
     if($status.Error){$message=Get-DynamicUserErrorMessage ('读取当前背景失败：'+$status.Error) LibraryLoad}
     if($PrepareOnly){$message='预览模式 · '+$message}
@@ -255,7 +344,8 @@ function Start-DynamicManagerWork {
     Message=$message
     Cancelled=$cancelled
     ConnectionError=$connectionError
-    CloudEntries=$cloudEntries}
+    CloudEntries=$cloudEntries
+    Import=$import}
   }
   $worker=$runspace=$null
   try{
@@ -266,7 +356,9 @@ function Start-DynamicManagerWork {
     $runspace.ThreadOptions='ReuseThread'
     $runspace.Open()
     $worker.Runspace=$runspace
-    $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection)
+    $transfer=if($Operation -eq 'Import'){[hashtable]::Synchronized(@{CanCancel=$false;Cancel=$false;Close=$false;Request=$null
+      Batch=($Files.Count -gt 1);Stop=$false;Ignored=[int]$ui.ImportIgnored})}
+    $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection).AddArgument($transfer).AddArgument($Files)
     $async=$worker.BeginInvoke()
   }catch{
     if($worker){$worker.Dispose()}
@@ -274,6 +366,7 @@ function Start-DynamicManagerWork {
     if(!$probe){
       Close-DynamicManagerProgress $false
       $ui.Busy=$false
+      if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Start-DynamicManagerVideoPreview}
       if($Operation -eq 'LibraryLoad'){$ui.StartupConnectionPending=$false}
       Update-DynamicManagerButtons
     }
@@ -294,6 +387,8 @@ function Start-DynamicManagerWork {
     $ui.ProbeTimer.Start()
     return
   }
+  $ui.MediaDownload=$transfer
+  if($transfer.Batch){Show-DynamicImportStop}
   $ui.Worker=$worker
   $ui.Runspace=$runspace
   $ui.Queue=$queue
@@ -306,20 +401,50 @@ function Complete-DynamicManagerWork {
   $message=$null
   while($ui.Queue.TryDequeue([ref]$message)){
     if($message -match '^@stage:(\d{1,2})$'){Set-DynamicManagerProgress ([int]$Matches[1])}
-    else{$ui.Controls.StatusText.Text=$message}
+    elseif($ui.MediaDownload -and $message -match '^@tool:(\d{1,2}|end)$'){
+      $c=$ui.Controls
+      $active=$Matches[1] -ne 'end'
+      $c.WorkOverlay.IsHitTestVisible=$active
+      $c.CancelMediaDownloadButton.Content='取消下载'
+      [Windows.Automation.AutomationProperties]::SetName($c.CancelMediaDownloadButton,'取消下载转换工具')
+      $c.CancelMediaDownloadButton.Visibility=if($active){'Visible'}else{'Collapsed'}
+      $c.CancelMediaDownloadButton.IsEnabled=($active -and $ui.MediaDownload.CanCancel -and !$ui.MediaDownload.Cancel)
+      if(!$active -and $ui.MediaDownload.Batch){Show-DynamicImportStop}
+      if($active){
+        # Show bytes received, independently of the surrounding import stages.
+        $c.WorkProgress.Value=[int]$Matches[1]
+        if(!$ui.MediaDownload.Cancel){$c.StatusText.Text='正在下载转换工具…'}
+      }else{$c.WorkProgress.Value=40}
+    }elseif(!$ui.MediaDownload.Cancel -and !$ui.MediaDownload.Stop){$ui.Controls.StatusText.Text=$message}
+  }
+  # A cache swap cannot be cancelled. The last byte notification can precede
+  # this transition by several seconds while the verified archive is unpacked.
+  if($ui.MediaDownload -and !$ui.MediaDownload.Batch -and !$ui.MediaDownload.CanCancel -and !$ui.MediaDownload.Cancel -and $ui.Controls.CancelMediaDownloadButton.IsVisible){
+    $ui.Controls.CancelMediaDownloadButton.Visibility='Collapsed'
+    $ui.Controls.WorkOverlay.IsHitTestVisible=$false
   }
   if(-not $ui.Async.IsCompleted){return}
   $ui.Timer.Stop()
   $connectionFailure=$null
+  $cancelledImport=$false
+  $importIssues=$null
   $workFailure=$null
   $result=$null
   $startupNext=$null
   $showWaiting=$false
   try {
     $results=$ui.Worker.EndInvoke($ui.Async)
-    if($ui.Worker.HadErrors){throw $ui.Worker.Streams.Error[0].Exception}
     $result=$results|Select-Object -Last 1
+    # Windows PowerShell can keep HadErrors set after a caught cancellation
+    # with an empty error stream. Throwing the missing record yields ScriptHalted.
+    if($ui.Worker.Streams.Error.Count){throw $ui.Worker.Streams.Error[0].Exception}
+    if($ui.Worker.HadErrors -and $result.Cancelled -ne $true){throw '后台操作未能完成。'}
     if(-not $result){throw '后台操作未返回结果。'}
+    if($result.Cancelled -and $ui.MediaDownload.Cancel){
+      $cancelledImport=$true
+      $ui.Controls.StatusText.Text=$result.Message
+      return
+    }
     $ui.Items=@($result.Items)
     $ui.Status=$result.Status
     $ui.Controls.StatusText.Text=$result.Message
@@ -334,6 +459,8 @@ function Complete-DynamicManagerWork {
     if($ui.Controls.EmptyActionButton){$ui.Controls.EmptyActionButton.Visibility='Visible'}
     Update-DynamicManagerList $result.SelectedId
     if($result.Cancelled){Show-DynamicManagerToast $result.Message Info}
+    elseif($result.Import.Failed.Count){$importIssues=$result.Import}
+    elseif($result.Import.Skipped){Show-DynamicManagerToast $result.Message Info}
     elseif($ui.PendingOperation -eq 'Open'){
       if($result.ConnectionError){$connectionFailure=$result.ConnectionError}
       elseif($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){$showWaiting=$true}
@@ -342,6 +469,7 @@ function Complete-DynamicManagerWork {
     elseif($ui.PendingOperation -eq 'Restore' -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Info}
     elseif($ui.PendingOperation -in @('ApplyWork','ClearWork','Pause','Resume','Import','Delete','Rename') -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Success}
     elseif($ui.PendingOperation -eq 'Apply' -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸已应用' Success}
+    elseif($ui.PendingOperation -eq 'LibrarySync' -and $ui.ManualSync -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸库已刷新' Success}
     if($ui.PendingOperation -eq 'Refresh' -and $ui.HasCheckedConnection){
       if($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){Show-DynamicManagerToast $ui.Connection.Message Info}
       elseif($ui.Connection.Connected){Show-DynamicManagerToast ('连接成功 · Codex '+$ui.Connection.Version) Success}else{Show-DynamicManagerToast '连接失败，请重试' Error}
@@ -361,7 +489,11 @@ function Complete-DynamicManagerWork {
       $ui.Controls.EmptyState.Visibility='Visible'
       $ui.Controls.EmptyTitle.Text='暂时无法读取壁纸库'
       $hint=$ui.Window.FindName('EmptyHint')
-      if($hint){$hint.Text='请关闭并重新打开 CodexPage 后再试'}
+      if($hint){$hint.Text='请检查壁纸库的读取权限后重试。'}
+      if($ui.Controls.EmptyActionButton){
+        $ui.Controls.EmptyActionButton.Content='重新读取壁纸库'
+        $ui.Controls.EmptyActionButton.Visibility='Visible'
+      }
     }
     $workFailure=$_.Exception
   }finally{
@@ -375,11 +507,29 @@ function Complete-DynamicManagerWork {
     $ui.Runspace=$null
     $ui.Async=$null
     $ui.Busy=$false
+    if($ui.PendingOperation -eq 'LibrarySync'){$ui.ManualSync=$false}
     if($ui.Controls.StudioNavigation){$ui.Controls.StatusText.Visibility='Collapsed'}
     Update-DynamicManagerButtons
+    if($ui.ListHadFocus){
+      $ui.ListHadFocus=$false
+      # The disabled gallery hands the keyboard to the window. Leave it alone when
+      # the user moved on, for example into the search box.
+      $focused=[Windows.Input.Keyboard]::FocusedElement
+      if(!$focused -or $focused -is [Windows.Window]){Set-DynamicListFocus}
+    }
+    $transfer=$ui.MediaDownload
+    $ui.MediaDownload=$null
+    # Close only after the worker released the file handles and removed staging.
+    if($transfer.Close){$ui.Window.Close()}
+    elseif($cancelledImport){Show-DynamicManagerToast $result.Message Info;Invoke-DynamicManagerPending}
   }
+  if($transfer.Close){return}
   if($connectionFailure){Show-DynamicManagerFailure $connectionFailure Open}
-  elseif($workFailure){Show-DynamicManagerFailure $workFailure $ui.PendingOperation}
+  elseif($workFailure){
+    if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Start-DynamicManagerVideoPreview}
+    Show-DynamicManagerFailure $workFailure $ui.PendingOperation
+  }
+  elseif($importIssues){Show-DynamicImportIssues $importIssues $result.Message}
   elseif($showWaiting){Show-DynamicConnectionWaiting}
   # Preview mode (tests, isolated previews) reaches the cloud only through an explicit local override.
   $cloudAllowed=(-not $ui.PrepareOnly) -or (Test-Path -LiteralPath (Join-Path $ui.StateRoot 'cloud-service.override.json') -PathType Leaf)
@@ -434,6 +584,10 @@ function Invoke-DynamicManagerPending {
     $stage=$ui.PendingHandoff
     $ui.PendingHandoff=$null
     if($ui.ReadyUpdateStage -eq $stage){Start-DynamicUpdateHandoff $stage;return}
+  }
+  if($ui.PendingUpdateNotice -and !$ui.UpdateWorker){
+    $ui.PendingUpdateNotice=$false
+    if($ui.AvailableUpdate -and !$ui.ReadyUpdateStage){Show-DynamicUpdateNotice;return}
   }
   if(($ui.CloudSyncId -or $ui.SyncPending) -and -not $ui.PendingOpacity){
     $id=$ui.CloudSyncId

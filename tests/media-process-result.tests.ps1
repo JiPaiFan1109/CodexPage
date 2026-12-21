@@ -6,6 +6,7 @@ $repo=Split-Path $PSScriptRoot -Parent
 # Exercise the real redirected child-process boundary in Windows PowerShell 5.1.
 # Losing its exit handle used to turn a successful apply into a wallpaper rollback.
 $sandbox=Join-Path ([IO.Path]::GetTempPath()) ('media-result-'+[guid]::NewGuid().ToString('N'))
+. (Join-Path $PSScriptRoot 'support/isolated-media-locks.ps1')
 $originalLocalAppData=$env:LOCALAPPDATA
 try {
   $env:LOCALAPPDATA=$sandbox
@@ -18,6 +19,25 @@ param([switch]$PromptRestart,[string]$ResultToken,[switch]$ConnectionOnly,[switc
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Start-Sleep -Milliseconds 350
 $mode=[IO.File]::ReadAllText((Join-Path $root 'fixture-mode'))
+if($mode -eq 'progress'){
+  function Wait-Stage($percent) {
+    $deadline=[datetime]::UtcNow.AddSeconds(15)
+    while(![IO.File]::Exists((Join-Path $root "seen-$percent"))){
+      if([datetime]::UtcNow -ge $deadline){throw "Manager missed stage $percent"}
+      Start-Sleep -Milliseconds 50
+    }
+  }
+  Write-Host '@apply:video'
+  Wait-Stage 60
+  $log=Join-Path $root 'injector.log'
+  [IO.File]::WriteAllText($log, "@video:123:attached:100`n@video:456:read:50`n@video:456:attached:100")
+  Write-Host '@apply:watch:456'
+  Wait-Stage 68
+  [IO.File]::WriteAllText($log, "@video:456:upload:75`n@video:123:attached:100`n")
+  Wait-Stage 86
+  [IO.File]::AppendAllText($log, "@video:456:attached:100`n")
+  Wait-Stage 92
+}
 if($mode -eq 'missing'){exit 7}
 if($mode -eq 'deferred'){
   if($PromptRestart -or !$AutomaticConnection -or !$ConnectionOnly){throw 'Unexpected automatic launch policy'}
@@ -52,6 +72,18 @@ exit 0
   if($saved.filePath -ne (Join-Path $root 'campfire.mp4')){throw 'Successful switch reverted to earth on startup initialization'}
   if(@(Get-ChildItem $root -Filter '.start-result-*.json').Count -ne 2){throw 'Successful switches unexpectedly triggered a rollback apply'}
   'PASS earth to campfire persists through startup initialization without rollback'
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'progress')
+  $events=[Collections.Generic.List[string]]::new()
+  Invoke-DynamicEngine -StateRoot $root -Report {
+    param($value)
+    $events.Add($value)
+    if($value -match '^@stage:(\d+)$'){[IO.File]::WriteAllText((Join-Path $root ('seen-'+$Matches[1])), '')}
+  }
+  if(($events -like '@stage:*') -join ',' -ne '@stage:60,@stage:68,@stage:86,@stage:92'){
+    throw "Wrong progress, stale watcher, partial line or early success: $($events -join ', ')"
+  }
+  'PASS live progress survives redirected output and ignores stale or incomplete records'
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'success')
   if((Invoke-DynamicEngine -StateRoot $root -Restore) -ne $true){throw 'Successful restore was rejected'}
   'PASS redirected successful apply and restore retain success'
   [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'deferred')

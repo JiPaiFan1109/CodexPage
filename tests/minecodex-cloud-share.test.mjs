@@ -338,6 +338,13 @@ function downloadFixture(files) {
   return { manifest, client, code };
 }
 
+test('asset writes distinguish a full disk from a download failure', async () => {
+  const fixture = downloadFixture([png(34)]);
+  const store = { async importChunks() { throw Object.assign(Error('PrivateFolder'),{code:'ENOSPC'}); } };
+  await assert.rejects(downloadWork({client:fixture.client(bytes=>bytes),code:fixture.code,store}),
+    error => error.code === 'adoption-error' && /磁盘空间/.test(error.message) && !/PrivateFolder/.test(error.message));
+});
+
 test('transient errors while reading the manifest and a media part recover independently', async t => {
   const bytes = png(34);
   const fixture = downloadFixture([bytes]);

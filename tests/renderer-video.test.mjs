@@ -38,3 +38,50 @@ test('local video attaches without a navigated iframe, pauses when hidden, and f
   assert.equal(state.videoUpload,undefined);
   assert.ok(f.revoked.includes('blob:app://-/fixture'));
 });
+
+import { createHash } from 'node:crypto';
+import { applyToSession } from '../engine/scripts/injector.mjs';
+
+test('video replacement keeps the previous layer through upload and decode, even on failure', async t => {
+  const f = makeFixture();
+  const bytes = Buffer.alloc(900000, 42);
+  const video = { url:'http://127.0.0.1:4567/'+'b'.repeat(64)+'/video.mp4', fileSize:bytes.length,
+    fileSha256:createHash('sha256').update(bytes).digest('hex'), persistentCache:false };
+  t.mock.method(globalThis,'fetch',async () => new Response(bytes));
+  const run = expr => vm.runInNewContext(expr,f.context);
+  const page = { evaluate:async expr => expr.startsWith('(() => {\n    const initialRoute') ? {codex:true} : run(expr) };
+  run(f.payloadFor());
+  const old = f.window.__CODEX_DREAM_SKIN_STATE__, image = old.imageLayer;
+  const check = () => {
+    assert.ok(f.window.__CODEX_DREAM_SKIN_STATE__ === old, 'old renderer removed before new video ready');
+    assert.ok(image.parentElement === f.document.body);
+    assert.ok(!f.revoked.includes(old.artUrl));
+  };
+  const create = f.document.createElement.bind(f.document);
+  let reject = true, decoded;
+  f.document.createElement = tag => {
+    const node = create(tag);
+    if (tag === 'video') {
+      node.readyState = 0;
+      queueMicrotask(() => {
+        if (f.window.__CODEX_DREAM_SKIN_STATE__ !== old) return;
+        check();
+        if (reject) node.onerror();
+        else { node.readyState = 4; decoded = node; node.oncanplay(); }
+      });
+    }
+    return node;
+  };
+  const apply = () => applyToSession(page,f.payloadFor({video}),video,check);
+  await assert.rejects(apply(),/decode|playable/);
+  check();
+  assert.ok(!old.pendingVideo);
+  reject = false;
+  await applyToSession(page,f.payloadFor({video}),video,phase => { if (phase !== 'attached') check(); });
+  const current = f.window.__CODEX_DREAM_SKIN_STATE__;
+  assert.ok(current !== old && current.videoFrame === decoded);
+  assert.ok(current.videoBlobUrl && current.videoFrame.src === current.videoBlobUrl);
+  assert.equal(current.videoFrame.paused,false);
+  assert.equal(image.parentElement,null);
+  assert.equal(f.revoked.length,2);
+});

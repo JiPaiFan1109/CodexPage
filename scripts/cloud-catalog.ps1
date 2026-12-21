@@ -99,8 +99,14 @@ function Invoke-DynamicCloudRequest {
   $request = [Net.HttpWebRequest]::Create($Url)
   $request.Timeout = $TimeoutSeconds * 1000; $request.ReadWriteTimeout = $TimeoutSeconds * 1000
   $request.UserAgent = 'CodexPage'; $request.AllowAutoRedirect = $false
-  $response = $request.GetResponse()
+  $response = $null
+  $cancel = $script:DynamicCloudCancellation
   try {
+    if ($cancel) {
+      $cancel.Request = $request
+      if ($cancel.Cancel) { throw [OperationCanceledException]::new() }
+    }
+    $response = $request.GetResponse()
     if ([int]$response.StatusCode -ne 200) { throw ('云端返回状态 ' + [int]$response.StatusCode + '。') }
     $stream = $response.GetResponseStream()
     $buffer = New-Object byte[] 65536; $total = 0L
@@ -114,7 +120,10 @@ function Invoke-DynamicCloudRequest {
       }
       if (-not $OutFile) { return , $target.ToArray() }
     } finally { $target.Dispose(); $stream.Dispose() }
-  } finally { $response.Dispose() }
+  } finally {
+    if ($cancel) { $cancel.Request = $null }
+    if ($response) { $response.Dispose() }
+  }
 }
 
 function Get-DynamicFileSha256 {
@@ -162,6 +171,7 @@ function Save-DynamicCloudBlob {
         if (([IO.FileInfo]::new($part)).Length -ne $expected) { throw '云端分片大小不符。' }
         break
       } catch {
+        if ($script:DynamicCloudCancellation.Cancel) { throw [OperationCanceledException]::new() }
         $attempt++
         if ($attempt -ge 4) { throw }
         Start-Sleep -Milliseconds (800 * $attempt)
@@ -207,6 +217,7 @@ function Get-DynamicCloudEntries {
       $candidate = Read-DynamicVerifiedCloudIndex ([string]$response.index) ([string]$response.signature) $InstallRoot
     } catch { }
   }
+  if ($script:DynamicCloudCancellation.Cancel) { throw [OperationCanceledException]::new() }
   $guard = $null
   try {
     $null = [IO.Directory]::CreateDirectory($paths.Root)
@@ -287,7 +298,7 @@ function Save-DynamicCloudWallpaper {
   param([string]$StateRoot, [string]$InstallRoot, [string]$Id, [scriptblock]$Report)
   if ($Id -cnotmatch '^[0-9a-f]{32}$') { throw '壁纸 ID 无效。' }
   $entry = @(Get-DynamicCloudEntries $StateRoot $InstallRoot | Where-Object Id -CEQ $Id)
-  if ($entry.Count -ne 1) { throw '云端已没有这张壁纸，请刷新后再试。' }
+  if ($entry.Count -ne 1) { throw '云端已没有这张壁纸，请按 F5 刷新图库。' }
   $entry = $entry[0]
   $base = Get-DynamicCloudBaseUrl $StateRoot $InstallRoot
   if (-not $base) { throw '没有配置云端服务。' }
@@ -295,20 +306,17 @@ function Save-DynamicCloudWallpaper {
   $download = Join-Path $paths.Downloads ($entry.Sha256 + '.' + $entry.Extension)
   $label = $entry.Name
   if ($Report) { & $Report ('@cloud-progress:' + $Id + ':0') }
-  try {
-    Save-DynamicCloudBlob -BaseUrl $base -Sha256 $entry.Sha256 -Size $entry.Size -Destination $download -Progress {
-      param($percent) if ($Report) { & $Report ('@cloud-progress:' + $Id + ':' + $percent); & $Report ('正在下载“' + $label + '” ' + $percent + '%') }
-    }.GetNewClosure()
-  } catch [Net.WebException] {
-    throw ('暂时无法连接云端，已下载的部分会保留，请稍后重试。' + $_.Exception.Message)
-  }
+  Save-DynamicCloudBlob -BaseUrl $base -Sha256 $entry.Sha256 -Size $entry.Size -Destination $download -Progress {
+    param($percent) if ($Report) { & $Report ('@cloud-progress:' + $Id + ':' + $percent); & $Report ('正在下载“' + $label + '” ' + $percent + '%') }
+  }.GetNewClosure()
+  if ($script:DynamicCloudCancellation.Cancel) { throw [OperationCanceledException]::new() }
   $thumbnail = $entry.ThumbnailPath
   if (-not $thumbnail -or -not (Test-Path -LiteralPath $thumbnail -PathType Leaf)) {
     $thumbnail = Join-Path $paths.Thumbnails ($entry.ThumbnailSha256 + '.png')
     Save-DynamicCloudBlob -BaseUrl $base -Sha256 $entry.ThumbnailSha256 -Size $entry.ThumbnailSize -Destination $thumbnail
   }
   if ((Get-DynamicFileSha256 $thumbnail) -cne $entry.ThumbnailSha256) { throw '缩略图校验失败，请重试。' }
-  Invoke-DynamicWallpaperLock $StateRoot {
+  Invoke-DynamicWallpaperLock $StateRoot -WaitForRelease -Cancellation $script:DynamicCloudCancellation -Action {
     $library = Get-DynamicWallpaperPaths $StateRoot
     $destination = Get-DynamicWallpaperDirectory $StateRoot $Id
     if ([IO.Directory]::Exists($destination)) { return }

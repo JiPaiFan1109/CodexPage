@@ -20,6 +20,93 @@ function Get-DynamicProportionalBounds {
   Height=$newHeight}
 }
 
+function Get-DynamicMonitorAreas {
+  # Work areas of every monitor in WPF units. The manager uses one scale for all.
+  # WPF turns DPI awareness on when it is first asked, which changes the numbers
+  # Windows reports. Ask it first and compare the same area on both sides.
+  Add-Type -AssemblyName System.Windows.Forms
+  $main=[Windows.SystemParameters]::WorkArea
+  $scale=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width/$main.Width
+  foreach($screen in [Windows.Forms.Screen]::AllScreens){
+    $area=$screen.WorkingArea
+    [Windows.Rect]::new($area.Left/$scale,$area.Top/$scale,$area.Width/$scale,$area.Height/$scale)
+  }
+}
+
+function Select-DynamicMonitorArea {
+  # The monitor showing most of these bounds. Nothing when they are off every screen.
+  param([Windows.Rect]$Bounds,[Windows.Rect[]]$Areas)
+  $best=$null;$most=0.0
+  foreach($area in $Areas){
+    $shared=[Windows.Rect]::Intersect($area,$Bounds)
+    if($shared.IsEmpty){continue}
+    $size=$shared.Width*$shared.Height
+    if($size -gt $most){$best=$area;$most=$size}
+  }
+  return $best
+}
+
+function Get-DynamicWindowPlacement {
+  param($Saved,[Windows.Rect[]]$Areas)
+  # Reopen where the window was closed. Keep the whole title bar reachable, also
+  # after a monitor was unplugged or its resolution changed.
+  $place=@{}
+  foreach($name in 'left','top','width'){
+    $number=0.0
+    if(!$Saved -or ![double]::TryParse([string]$Saved.$name,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$number) -or
+       [double]::IsNaN($number) -or [double]::IsInfinity($number) -or [Math]::Abs($number) -gt 100000){return}
+    $place[$name]=$number
+  }
+  $area=Select-DynamicMonitorArea ([Windows.Rect]::new($place.left,$place.top,[Math]::Max(900.0,$place.width),48)) $Areas
+  if(!$area){return}
+  $width=[Math]::Max(900.0,[Math]::Min($place.width,[Math]::Min($area.Width,$area.Height*12/7)))
+  $height=$width*7/12
+  [pscustomobject]@{
+    Left=[Math]::Max($area.Left,[Math]::Min($place.left,$area.Right-$width))
+    Top=[Math]::Max($area.Top,[Math]::Min($place.top,$area.Bottom-$height))
+    Width=$width;Height=$height
+  }
+}
+
+function Restore-DynamicWindowPlacement {
+  param($Window,[string]$StateRoot)
+  try{
+    $file=Join-Path $StateRoot 'manager-window.json'
+    if(![IO.File]::Exists($file) -or [IO.FileInfo]::new($file).Length -gt 4KB){return}
+    $saved=[IO.File]::ReadAllText($file)|ConvertFrom-Json -ErrorAction Stop
+    if($saved.schema -ne 1){return}
+    $place=Get-DynamicWindowPlacement $saved @(Get-DynamicMonitorAreas)
+    if(!$place){return}
+    $Window.WindowStartupLocation='Manual'
+    $Window.Width=$place.Width;$Window.Height=$place.Height
+    $Window.Left=$place.Left;$Window.Top=$place.Top
+  }catch{
+    # The default size and place are always usable.
+  }
+}
+
+function Save-DynamicWindowPlacement {
+  param($Window,[string]$StateRoot)
+  try{
+    $place=$Window
+    if($Window.Tag -and $Window.Tag.ZoomRestore){$place=$Window.Tag.ZoomRestore}
+    elseif($Window.WindowState -ne 'Normal'){$place=$Window.RestoreBounds}
+    $culture=[Globalization.CultureInfo]::InvariantCulture
+    $record=[ordered]@{schema=1}
+    foreach($name in 'Left','Top','Width'){
+      $value=[double]$place.$name
+      if([double]::IsNaN($value) -or [double]::IsInfinity($value)){return}
+      $record[$name.ToLowerInvariant()]=[Math]::Round($value,1)
+    }
+    . (Join-Path $PSScriptRoot '../../engine/scripts/config-utf8.ps1')
+    $file=Join-Path $StateRoot 'manager-window.json'
+    if(Test-Path function:Assert-DreamSkinNoReparseComponents){Assert-DreamSkinNoReparseComponents -Path $file}
+    Write-DreamSkinUtf8FileAtomically -Path $file -Content ($record|ConvertTo-Json -Compress)
+  }catch{
+    # Losing this convenience must not keep the manager from closing.
+  }
+}
+
 function Switch-DynamicManagerZoom {
   param($Window)
   if($Window.Tag -and $Window.Tag.ZoomRestore){
@@ -34,7 +121,9 @@ function Switch-DynamicManagerZoom {
     Top=$Window.Top
     Width=$Window.Width
     Height=$Window.Height}}
-    $area=[Windows.SystemParameters]::WorkArea
+    # Grow on the monitor the window is on, not always on the main one.
+    $area=try{Select-DynamicMonitorArea ([Windows.Rect]::new($Window.Left,$Window.Top,$Window.Width,$Window.Height)) @(Get-DynamicMonitorAreas)}catch{}
+    if(!$area){$area=[Windows.SystemParameters]::WorkArea}
     $width=[math]::Max(900,[math]::Min($area.Width-16,($area.Height-16)*12/7))
     $Window.Width=$width
     $Window.Height=$width*7/12
@@ -48,7 +137,9 @@ function Get-DynamicDragRegion {
   while($null -ne $Element){
     if($Element -is [Windows.Controls.ListBoxItem]){return [pscustomobject]@{Kind='Card'
     Card=$Element}}
-    if($Element -is [Windows.Controls.Primitives.Thumb] -or $Element -is [Windows.Controls.Primitives.TextBoxBase] -or $Element -is [Windows.Controls.Primitives.ScrollBar]){return [pscustomobject]@{Kind='Excluded'
+    if($Element -is [Windows.Controls.Slider] -or $Element -is [Windows.Controls.Primitives.Track] -or
+       ($Element -is [Windows.Controls.Primitives.RepeatButton] -and $Element.TemplatedParent -is [Windows.Controls.Slider]) -or
+       $Element -is [Windows.Controls.Primitives.Thumb] -or $Element -is [Windows.Controls.Primitives.TextBoxBase] -or $Element -is [Windows.Controls.Primitives.ScrollBar]){return [pscustomobject]@{Kind='Excluded'
     Card=$null}}
     if($Element -is [Windows.Controls.Primitives.ButtonBase]){return [pscustomobject]@{Kind='Control'
     Card=$null}}
@@ -93,11 +184,84 @@ function Open-DynamicStudioSelection {
   }else{Show-DynamicCodexPreview}
 }
 
+function Hide-DynamicDropHint {
+  $ui=$script:SkinManager
+  if(!$ui){return}
+  if($ui.DropTimer){$ui.DropTimer.Stop()}
+  $ui.DropFiles=$null
+  if($ui.Controls.DropHint){$ui.Controls.DropHint.Visibility='Collapsed'}
+}
+
+function Update-DynamicDropHint {
+  # Show whether the dragged files can be imported. Returns the matching effect.
+  param([Windows.IDataObject]$Data)
+  $ui=$script:SkinManager
+  $c=$ui.Controls
+  if($ui.DropTimer){$ui.DropTimer.Stop()}
+  if($null -eq $ui.DropFiles){
+    # Asking Explorer for the list again on every mouse move is slow. Folders are
+    # opened only once they are dropped.
+    $paths=try{[string[]]$Data.GetData([Windows.DataFormats]::FileDrop)}catch{@()}
+    $ui.DropFiles=@($paths|Where-Object {$_ -and ((Get-DynamicImportKind $_) -or [IO.Directory]::Exists($_))}).Count
+  }
+  $ready=Test-DynamicImportReady
+  $accepted=$ready -and $ui.DropFiles -gt 0
+  if(!$ready){
+    $title='现在还不能导入'
+    $detail='请先完成当前操作，再把文件拖进来。'
+  }elseif(!$accepted){
+    $title='这些文件不能作为壁纸'
+    $detail='支持 JPG、PNG、WebP、MP4、MOV、GIF 等格式。'
+  }else{
+    $title=if($ui.DropFiles -gt 1){'松开鼠标，导入 {0} 个项目' -f $ui.DropFiles}else{'松开鼠标即可导入'}
+    $detail='图片和视频会添加到壁纸库，原文件不变。'
+  }
+  if($c.DropHint){
+    $c.DropHintTitle.Text=$title
+    $c.DropHintDetail.Text=$detail
+    $c.DropHint.Visibility='Visible'
+  }
+  if($accepted){return [Windows.DragDropEffects]::Copy}
+  return [Windows.DragDropEffects]::None
+}
+
 function Initialize-DynamicManagerDrag {
   $ui=$script:SkinManager
   $window=$ui.Window
   $list=$ui.Controls.WallpaperList
   $list.AllowDrop=$true
+  # Files can be dropped anywhere on the window. Dragged cards carry their own
+  # format and keep going to the list below.
+  $window.AllowDrop=$true
+  $dropTimer=[Windows.Threading.DispatcherTimer]::new()
+  $dropTimer.Interval=[timespan]::FromMilliseconds(150)
+  $dropTimer.Add_Tick({Hide-DynamicDropHint})
+  $ui.DropTimer=$dropTimer
+  $hover={param($sender,$e)
+    if(!$e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)){return}
+    $e.Effects=Update-DynamicDropHint $e.Data
+    $e.Handled=$true
+  }
+  $window.Add_PreviewDragEnter($hover)
+  $window.Add_PreviewDragOver($hover)
+  # Moving between two controls also leaves one of them. Hide the hint only when
+  # no other control reports the drag right afterwards.
+  $window.Add_PreviewDragLeave({if($script:SkinManager.DropTimer){$script:SkinManager.DropTimer.Start()}})
+  $window.Add_PreviewDrop({param($sender,$e)
+    if(!$e.Data.GetDataPresent([Windows.DataFormats]::FileDrop)){return}
+    $ui=$script:SkinManager
+    $e.Handled=$true
+    $e.Effects=Update-DynamicDropHint $e.Data
+    Hide-DynamicDropHint
+    if($e.Effects -eq [Windows.DragDropEffects]::None){return}
+    # Let Explorer finish its drag before the import starts.
+    $ui.DroppedPaths=[string[]]$e.Data.GetData([Windows.DataFormats]::FileDrop)
+    $null=$ui.Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,[Action]{
+      $ui=$script:SkinManager
+      $paths=$ui.DroppedPaths;$ui.DroppedPaths=$null
+      if($paths){$null=Start-DynamicManagerImport $paths}
+    })
+  })
   $window.Add_PreviewMouseLeftButtonDown({param($sender,$e)
     $ui=$script:SkinManager
     $region=Get-DynamicDragRegion $e.OriginalSource

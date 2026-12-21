@@ -37,8 +37,42 @@ try {
     }
   }
   'PASS: neither successful verify nor successful one-shot apply can accept an exited watcher'
-} finally {
+  # A slow video can span multiple verify calls. A second writer would replace
+  # the upload token and discard the already transferred chunks.
   $daemon.Dispose()
+  $daemon=[pscustomobject]@{HasExited=$false;Id=456}
+  $StdoutPath=Join-Path $testRoot 'injector.log'
+  [IO.File]::WriteAllText($StdoutPath,"@video:456:upload:50`n@video:123:upload:90`n")
+  function Invoke-DreamSkinNative {
+    param($FilePath,$ArgumentList)
+    if($ArgumentList -contains '--once'){$script:onceCount++}
+    if($ArgumentList -contains '--verify'){$script:verifyCount++}
+    $code=if($script:verifyCount -ge 2 -or $script:onceCount){0}else{2}
+    [pscustomobject]@{ExitCode=$code;Output=@('{"targets":[{"result":{"video":{"expected":true,"present":true,"ready":false}}}]}')}
+  }
+  $ResultToken='a'*32
+  foreach($video in @($true,$false)){
+    $injectorVideoArgs=@()
+    $videoServer=$null
+    if($video){$injectorVideoArgs=@('--video-state','fixture-ready.json');$videoServer=@{Ready=$true}}
+    $forceInjectedAfterVerifyFailure=$false;$verifyDelayMs=1
+    $verifyDeadline=(Get-Date).AddSeconds(5)
+    $videoLimit=$verifyDeadline.AddSeconds(10);$lastTransfer=0
+    $script:verifyCount=0;$script:onceCount=0
+    . ([scriptblock]::Create($loop[0].Extent.Text))
+    if($video -and ($script:onceCount -ne 0 -or $script:verifyCount -ne 2)){throw 'Slow video was reinjected instead of verified'}
+    if($video -and ($verifyDeadline -ne $videoLimit -or $lastTransfer -ne 150)){throw 'A live upload did not receive bounded time to finish'}
+    if(!$video -and $script:onceCount -ne 1){throw 'Static wallpaper lost its one-shot fallback'}
+  }
+  $videoServer=@{Ready=$true};$injectorVideoArgs=@('--video-state','fixture-ready.json')
+  $verifyDeadline=(Get-Date).AddSeconds(-1);$videoLimit=$verifyDeadline.AddSeconds(60)
+  $lastTransfer=150;$script:verifyCount=0;$script:onceCount=0
+  $failure=$null
+  try{. ([scriptblock]::Create($loop[0].Extent.Text))}catch{$failure=$_.Exception.Message}
+  if($failure -notlike 'Dream Skin verification failed*'){throw 'An unchanged upload or a different PID prolonged a stalled apply'}
+  'PASS: a slow video keeps one writer, static wallpaper still gets one repair'
+} finally {
+  if($daemon -is [Diagnostics.Process]){$daemon.Dispose()}
   $resolved=[IO.Path]::GetFullPath($testRoot)
   if(-not $resolved.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe fixture cleanup path'}
   Remove-Item -LiteralPath $resolved -Recurse -Force

@@ -2,6 +2,7 @@
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $repo 'scripts/media.ps1');Initialize-DynamicMedia -InstallRoot $repo
 . (Join-Path $repo 'scripts/wallpaper-library.ps1')
+. (Join-Path $PSScriptRoot 'support/wait-fixture-start.ps1')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('media-restore-'+[guid]::NewGuid().ToString('N'))
 try{
   $scripts=Join-Path $root 'CodexDynamicSkin/engine/scripts'
@@ -12,6 +13,7 @@ param([switch]$PromptRestart,[string]$ResultToken)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'common-windows.ps1')
 $root=Join-Path $env:LOCALAPPDATA 'CodexDynamicSkin'
+[IO.File]::WriteAllText($env:CODEXPAGE_RESTORE_FIXTURE_READY,'1')
 if(-not $PromptRestart -or -not $ResultToken){throw 'Restore lacks explicit prompt or result token'}
 if(Test-Path (Join-Path $root 'cancel')){
   Write-DreamSkinStartResult -StateRoot $root -Token $ResultToken -Outcome failure -Category cancelled -AppearanceRecovery retained
@@ -65,9 +67,15 @@ if(-not(Test-DreamSkinPaused -StateRoot $state)){throw 'Successful restore still
     $info.FileName='powershell.exe';$info.UseShellExecute=$false;$info.CreateNoWindow=$true
     $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     $info.EnvironmentVariables['LOCALAPPDATA']=$root
+    $marker=Join-Path $root ('ready-'+$mode)
+    $info.EnvironmentVariables['CODEXPAGE_RESTORE_FIXTURE_READY']=$marker
     $info.Arguments='-NoProfile -ExecutionPolicy RemoteSigned -File '+(ConvertTo-DreamSkinProcessArgument $driver)+' -Repo '+(ConvertTo-DreamSkinProcessArgument $repo)
     $process=[Diagnostics.Process]::Start($info)
-    try{if(-not $process.WaitForExit(30000)){throw 'Restore test timed out'};$exit=$process.ExitCode;$errorText=$process.StandardError.ReadToEnd()}finally{$process.Dispose()}
+    try{
+      Wait-FixtureStart $process $marker
+      if(-not $process.WaitForExit(30000)){throw 'Restore test timed out'}
+      $exit=$process.ExitCode;$errorText=$process.StandardError.ReadToEnd()
+    }finally{$process.Dispose()}
     if($mode -eq 'Success' -and ($exit -ne 0 -or -not(Test-Path (Join-Path $state 'passed')))){throw 'Restore bridge rejected a confirmed real-engine-style success'}
     if($mode -eq 'Cancel' -and ($exit -ne 0 -or -not(Test-Path (Join-Path $state 'cancelled')) -or (Test-Path (Join-Path $state 'passed')) -or (Test-Path (Join-Path $state 'paused')))){throw 'Restore cancellation must finish without errors or changing active state'}
     if($mode -eq 'MissingResult' -and $exit -eq 0){throw 'Missing result must remain a real error'}

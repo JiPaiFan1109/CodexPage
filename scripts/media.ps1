@@ -193,8 +193,7 @@ function Set-DynamicBackground {
   param([Parameter(Mandatory)]$Prepared, [Parameter(Mandatory)][string]$StateRoot, [Parameter(Mandatory)][scriptblock]$Apply)
   # Serialize managers across the unlocked engine-start phase. The engine uses
   # its own Operation mutex, which must not be held while starting its process.
-  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  $mutex = [Threading.Mutex]::new($false, "Local\CodexDynamicSkin.$sid.MediaManager")
+  $mutex = [Threading.Mutex]::new($false, (Get-DreamSkinMediaManagerMutexName))
   $acquired = $false
   try {
     try { $acquired = $mutex.WaitOne(10000) } catch [Threading.AbandonedMutexException] { $acquired = $true }
@@ -292,8 +291,42 @@ function Invoke-DynamicBackgroundTransaction {
   Remove-DynamicRollbackSnapshot -Backup $backup -Root $root
 }
 
+function Update-DynamicApplyProgress {
+  param([hashtable]$Tracker, [scriptblock]$Report)
+  if (!$Tracker.Watcher) {
+    $record = Read-DreamSkinProgressMarker $Tracker.Output '@apply:(session|prepare|video|verify|watch:([0-9]+))'
+    if (!$record) { return }
+    switch ($record.Groups[1].Value) {
+      'session' { $next=50; $label='正在检查 Codex 窗口…' }
+      'prepare' { $next=55; $label='正在切换壁纸…' }
+      'video'   { $next=60; $label='正在准备视频…' }
+      'verify'  { $next=90; $label='正在检查壁纸显示…' }
+      default   { $Tracker.Watcher=$record.Groups[2].Value }
+    }
+  }
+  if ($Tracker.Watcher) {
+    # Only this attempt's engine can identify the current watcher. Never use
+    # an earlier transfer or a background monitor's progress as a success signal.
+    $next=62; $label='正在加载视频…'
+    $record = Read-DreamSkinVideoProgress $Tracker.Video $Tracker.Watcher
+    if ($record) {
+      $percent = $record.Percent
+      switch ($record.Phase) {
+        'read'     { $next=63+[int][Math]::Floor(10*$percent/100); $label='正在读取视频…' }
+        'upload'   { $next=74+[int][Math]::Floor(16*$percent/100); $label='正在传输视频…' }
+        'attached' { $next=92; $label='正在检查视频播放…' }
+      }
+    }
+  }
+  if ($next -gt $Tracker.Last) {
+    $Tracker.Last = $next
+    & $Report ('@stage:' + $next)
+    & $Report $label
+  }
+}
+
 function Invoke-DynamicEngine {
-  param([switch]$Restore, [string]$StateRoot, [switch]$ConnectionOnly, [hashtable]$RestoreStatus, [switch]$AutomaticConnection)
+  param([switch]$Restore, [string]$StateRoot, [switch]$ConnectionOnly, [hashtable]$RestoreStatus, [switch]$AutomaticConnection, [scriptblock]$Report)
   if($AutomaticConnection -and !$ConnectionOnly){throw 'Automatic launch is only available for connection checks.'}
   if($Restore -and $ConnectionOnly){throw '恢复操作不能使用仅连接模式。'}
   $expected = [IO.Path]::GetFullPath($script:DynamicInstallRoot)
@@ -309,14 +342,21 @@ function Invoke-DynamicEngine {
   Assert-DreamSkinNoReparseComponents -Path $logs
   [void][IO.Directory]::CreateDirectory($logs)
   $attempt = 'manager-' + $token
+  $outputPath = Join-Path $logs ($attempt + '-output.log')
   $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden -PassThru `
-    -RedirectStandardOutput (Join-Path $logs ($attempt + '-output.log')) `
+    -RedirectStandardOutput $outputPath `
     -RedirectStandardError (Join-Path $logs ($attempt + '-error.log'))
   # Windows PowerShell 5.1 can lose ExitCode for redirected Start-Process
   # children unless the handle is retained before they exit. A null code
   # otherwise rejects a verified success and rolls the wallpaper back.
   $null = $process.Handle
-  while (-not $process.HasExited) { if ([Environment]::UserInteractive -and ('System.Windows.Forms.Application' -as [type])) { [Windows.Forms.Application]::DoEvents() }; Start-Sleep -Milliseconds 100 }
+  $tracker = @{ Output=$outputPath; Video=(Join-Path $StateRoot 'injector.log'); Last=0 }
+  $poll = 0
+  while (-not $process.HasExited) {
+    if ($Report -and $tracker.Last -lt 92 -and ($poll++ % 3) -eq 0) { Update-DynamicApplyProgress $tracker $Report }
+    if ([Environment]::UserInteractive -and ('System.Windows.Forms.Application' -as [type])) { [Windows.Forms.Application]::DoEvents() }
+    Start-Sleep -Milliseconds 100
+  }
   $process.WaitForExit(); $process.Refresh()
   # The engine writes a bounded result even when its process exits unsuccessfully.
   # Read it first so the manager can explain the cause instead of showing only an exit code.

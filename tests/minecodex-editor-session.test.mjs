@@ -5,6 +5,82 @@ import { createEditorSession } from '../engine/minecodex/editor-session.mjs';
 const origin = 'https://minecodex.test/index.html';
 const envelope = (type, payload = {}, id = 'request') => JSON.stringify({ v: 1, id, type, payload });
 
+test('a blocked preset does not delay saves, conflict checks or closing', async t => {
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  let revision = 1;
+  const session = createEditorSession({ workId:'w', getAppearance:()=>({}),
+    store:{ load:()=>({work:{},revision}), async save(id,r) {
+      await new Promise(ok => setImmediate(ok));
+      if (revision !== r) throw Object.assign(Error('stale'),{code:'conflict'});
+      return {revision:++revision};
+    } },
+    getPreset: async () => { await gate.promise; return {work:{assets:[]}}; } });
+  const send = (type,payload) => session.receive(origin,envelope(type,payload));
+  await send('editor.ready');
+  const download = send('theme.install',{key:'bit'});
+  const save = r => send('work.save',{workId:'w',revision:r,work:{}});
+  const results = await Promise.race([Promise.all([save(1),save(1),save(2),send('editor.close')]),
+    new Promise(ok => setTimeout(()=>ok(null),500))]);
+  assert.ok(results,'save/close waited behind download');
+  assert.deepEqual(results.map(r=>r.payload?.revision ?? r.error?.code ?? r.payload?.closed),[2,'conflict',3,true]);
+  gate.resolve();
+  assert.equal((await download).error.code,'cancelled');
+});
+
+test('copying a large file delays neither saves nor downloads, and copies keep their order', async t => {
+  const gates = [Promise.withResolvers(), Promise.withResolvers()];
+  t.after(() => gates.forEach(gate => gate.resolve()));
+  const copied = [];
+  let revision = 1;
+  const session = createEditorSession({ workId:'w', getAppearance:()=>({}),
+    store:{ load:()=>({work:{},revision}), save:()=>({revision:++revision}) },
+    getPreset: async () => ({work:{assets:[]}}),
+    importAsset: async () => { copied.push('pc'); await gates[0].promise; return {id:'pc'}; },
+    library: { use: async () => { copied.push('library'); await gates[1].promise; return {id:'library'}; } } });
+  const send = (type,payload={},id='request') => session.receive(origin,envelope(type,payload,id));
+  // Before the editor is ready everything stays in one queue.
+  assert.equal((await send('library.use',{libraryId:'a'})).error.code,'invalid');
+  await send('editor.ready');
+  const first = send('asset.import',{kinds:['video']}), second = send('library.use',{libraryId:'a'});
+  const quick = await Promise.race([Promise.all([send('work.save',{workId:'w',revision:1,work:{}}),send('theme.install',{key:'bit'})]),
+    new Promise(ok => setTimeout(()=>ok(null),500))]);
+  assert.ok(quick,'a copy blocked the save');
+  assert.ok(quick.every(reply => reply.ok));
+  assert.deepEqual(copied,['pc'],'two copies ran at once');
+  gates[0].resolve();
+  assert.equal((await first).payload.asset.id,'pc');
+  gates[1].resolve();
+  assert.equal((await second).payload.asset.id,'library');
+});
+
+test('abandoned return cannot close or apply after edits resume', async () => {
+  let applied = 0;
+  const session = createEditorSession({workId:'w',getAppearance:()=>({}),applyWork:()=>applied++,
+    store:{load:()=>({work:{},revision:1}),save:()=>({revision:2})}});
+  const send = (type,payload) => session.receive(origin,envelope(type,payload));
+  await send('editor.ready');
+  const ready = await send('editor.close',{prepare:true,apply:true});
+  assert.equal(session.isClosed(),false);
+  assert.equal(applied,0);
+  assert.equal(ready.payload.prepared,true);
+  await send('editor.dirty',{dirty:true});
+  assert.equal((await send('work.save',{workId:'w',work:{},revision:1})).payload.revision,2);
+});
+
+test('local preset write errors do not blame the network or expose paths', async () => {
+  const session = createEditorSession({workId:'w',getAppearance:()=>({}),
+    store:{load:()=>({work:{},revision:1})},
+    async getPreset(key) { throw Object.assign(Error('PrivateFolder'), {code:key==='full'?'ENOSPC':'EIO'}); } });
+  await session.receive(origin, envelope('editor.ready'));
+  for (const key of ['full','unknown']) {
+    const response = await session.receive(origin, envelope('theme.install',{key}));
+    assert.equal(response.error.code,'io-failed');
+    assert.doesNotMatch(response.error.message,/PrivateFolder|网络/);
+    if (key==='full') assert.match(response.error.message,/磁盘空间/);
+  }
+});
+
 test('theme progress stays on its originating editor request and never replaces a terminal response', async () => {
   const session = createEditorSession({
     store: { load: async () => ({ work: {}, revision: 0 }) }, workId: 'fixture', getAppearance: () => ({}),

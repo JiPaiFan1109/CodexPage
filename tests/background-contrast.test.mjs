@@ -16,7 +16,7 @@ test('native light and dark text stays readable over the opposite wallpaper extr
     const css = await fs.readFile(new URL('../engine/assets/earth-background.css', import.meta.url), 'utf8');
     const file = path.join(directory, 'contrast.html');
     await fs.writeFile(file, `<!doctype html><html data-dream-skin="active"><head><style>${css}</style></head>
-      <body><div id="codex-dream-skin-image"></div><div id="codex-dream-skin-video-overlay"></div>
+      <body><div id="codex-dream-skin-image"></div><div id="codex-dream-skin-video-frame"></div><div id="codex-dream-skin-video-overlay"></div>
       <div data-app-shell-frame style="background-image:linear-gradient(#18181880,#18181880)">
         <div data-app-shell-surface-backing aria-hidden="true" style="background-color:#181818"></div>
         <main class="main-surface">Native text
@@ -31,10 +31,14 @@ test('native light and dark text stays readable over the opposite wallpaper extr
       const luminance = channels => channels.slice(0, 3).map(v => {
         const s = v / 255; return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4;
       }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
-      for (const [mode, foreground, artwork] of [['light', 0, 0], ['dark', 255, 255]]) {
+      for (const [mode, foreground, artwork, view, video] of [['light', 0, 0], ['dark', 255, 255],
+        ['light', 0, 0, 'home'], ['light', 0, 0, 'thread', 'playing'], ['dark', 255, 255, 'thread', 'playing'], ['dark', 255, 0, 'home', 'playing']]) {
         document.documentElement.setAttribute('data-dream-shell', mode);
+        document.documentElement.setAttribute('data-dream-view', view || '');
+        document.documentElement.setAttribute('data-dream-video-state', video || '');
         document.body.style.color = 'rgb(' + [foreground, foreground, foreground].join(',') + ')';
-        const image = document.getElementById('codex-dream-skin-image');
+        const image = document.getElementById(video ? 'codex-dream-skin-video-frame' : 'codex-dream-skin-image');
+        document.getElementById('codex-dream-skin-video-overlay').style.transition = 'none';
         image.style.background = 'rgb(' + [artwork, artwork, artwork].join(',') + ')';
         const filter = getComputedStyle(image).filter;
         const brightness = filter.match(/brightness\\(([\\d.]+)\\)/)?.[1] ?? 1;
@@ -46,7 +50,11 @@ test('native light and dark text stays readable over the opposite wallpaper extr
         const frame = getComputedStyle(document.querySelector('[data-app-shell-frame]'));
         const backing = getComputedStyle(document.querySelector('[data-app-shell-surface-backing]'));
         const surfaces = Array.from(document.querySelectorAll('[data-ds-part="message"]'), x => getComputedStyle(x).backgroundColor);
-        results.push({mode, foreground, surfaces, frameImage: frame.backgroundImage, backingColor: backing.backgroundColor,
+        // Native secondary text: the ink at 65 % over whatever is behind it.
+        const soft = luminance(background.map((v, i) => (mode === 'light' ? [26, 28, 31] : [255, 255, 255])[i] * .65 + v * .35));
+        const ink = luminance(mode === 'light' ? [26, 28, 31] : [255, 255, 255]);
+        results.push({mode, view, video, filter, background, strength: brightness * (1 - alpha),
+          secondary: (Math.max(soft, b) + .05) / (Math.min(soft, b) + .05), nativeInk: (Math.max(ink, b) + .05) / (Math.min(ink, b) + .05), foreground, surfaces, frameImage: frame.backgroundImage, backingColor: backing.backgroundColor,
           nativeText: text, contrast: (Math.max(a,b) + .05) / (Math.min(a,b) + .05)});
       }
       document.getElementById('result').textContent = JSON.stringify(results);
@@ -61,7 +69,17 @@ test('native light and dark text stays readable over the opposite wallpaper extr
     const match = run.stdout.match(/<pre id="result">([^<]+)<\/pre>/);
     assert.ok(match, 'Headless browser did not execute the contrast fixture');
     const results = JSON.parse(match[1]);
-    assert.equal(results.length, 2);
+    assert.equal(results.length, 6);
+    const of = (mode, view, video) => results.find(x => x.mode === mode && x.view === view && x.video === video);
+    // A light window used to show a fifth of the wallpaper. Keep it visible, and its text readable even on black.
+    assert.ok(of('light').strength >= .4 && of('light').nativeInk >= 4.5, 'conversation: ' + JSON.stringify(of('light')));
+    assert.ok(of('light', 'home').strength >= .55 && of('light', 'home').nativeInk >= 2.95, 'start page: ' + JSON.stringify(of('light', 'home')));
+    assert.ok(of('light').secondary >= 3, 'secondary text: ' + JSON.stringify(of('light')));
+    assert.deepEqual(of('light', 'thread', 'playing').background, of('light').background, 'A video and a picture look the same');
+    // A playing dark video has no filter, so that the graphics driver can show it directly. The result must not change.
+    assert.equal(of('dark', 'thread', 'playing').filter, 'none');
+    of('dark', 'thread', 'playing').background.forEach((value, i) => assert.ok(Math.abs(value - of('dark').background[i]) < .6, 'Dark video over white'));
+    [3 * .58, 8 * .58, 18 * .58].forEach((value, i) => assert.ok(Math.abs(value - of('dark', 'home', 'playing').background[i]) < .6, 'Dark video over black'));
     for (const result of results) {
       const clear = 'rgba(0, 0, 0, 0)';
       const white = 'rgba(255, 255, 255, 0.34)';
@@ -70,7 +88,7 @@ test('native light and dark text stays readable over the opposite wallpaper extr
       assert.equal(result.backingColor, 'rgba(0, 0, 0, 0)', 'Opaque workspace backing covers the wallpaper');
       assert.equal(result.frameImage, 'none', 'Native window gradient dims the wallpaper twice');
       assert.deepEqual(result.nativeText.slice(0,3), Array(3).fill(result.foreground), 'Native text color changed');
-      assert.ok(result.contrast >= 4.5, result.mode + ' wallpaper contrast was ' + result.contrast.toFixed(2));
+      assert.ok(result.contrast >= (result.view === 'home' ? 3 : 4.5), result.mode + ' wallpaper contrast was ' + result.contrast.toFixed(2));
     }
   } finally {
     // Only remove the temporary directory created by this test.

@@ -28,6 +28,52 @@
   }catch{return $false}
 }
 
+function Assert-DynamicMediaDownloadActive {
+  param([hashtable]$Cancellation)
+  if($Cancellation -and $Cancellation.Cancel){throw [OperationCanceledException]::new('已取消下载转换工具。')}
+}
+
+function Receive-DynamicMediaArchive {
+  param([uri]$Uri,[string]$Path,[long]$Size,[scriptblock]$Report,[hashtable]$Cancellation)
+  if($Size -le 0 -or $Size -gt 256MB){throw 'FFmpeg archive SHA256 or size invalid.'}
+  $request=[Net.HttpWebRequest]::Create($Uri)
+  $request.UserAgent='CodexPage'
+  $request.Timeout=300000
+  $request.ReadWriteTimeout=300000
+  $response=$inputStream=$output=$null
+  try{
+    if($Cancellation){$Cancellation.Request=$request}
+    Assert-DynamicMediaDownloadActive $Cancellation
+    $response=$request.GetResponse()
+    $localFixture=$Uri.IsLoopback -and $response.ResponseUri.IsLoopback
+    if((!$localFixture -and $response.ResponseUri.Scheme -ne 'https') -or
+        ($response.ContentLength -ge 0 -and $response.ContentLength -ne $Size)){throw 'FFmpeg archive SHA256 or size invalid.'}
+    $inputStream=$response.GetResponseStream()
+    $output=[IO.File]::Open($Path,'CreateNew','Write','None')
+    $buffer=[byte[]]::new(65536)
+    $total=0L;$previous=0
+    while(($count=$inputStream.Read($buffer,0,$buffer.Length)) -gt 0){
+      Assert-DynamicMediaDownloadActive $Cancellation
+      $total+=$count
+      if($total -gt $Size){throw 'FFmpeg archive SHA256 or size invalid.'}
+      $output.Write($buffer,0,$count)
+      # Use the pinned length even when the redirected response is chunked.
+      $percent=[Math]::Min(99,[int][Math]::Floor(100.0*$total/$Size))
+      if($Report -and $percent -gt $previous){& $Report ('@tool:'+$percent);$previous=$percent}
+    }
+    Assert-DynamicMediaDownloadActive $Cancellation
+    if($total -lt $Size){throw [Net.WebException]::new('Incomplete media download.',[Net.WebExceptionStatus]::ReceiveFailure)}
+  }catch{
+    Assert-DynamicMediaDownloadActive $Cancellation
+    throw
+  }finally{
+    if($Cancellation){$Cancellation.Request=$null}
+    if($output){$output.Dispose()}
+    if($inputStream){$inputStream.Dispose()}
+    if($response){$response.Dispose()}
+  }
+}
+
 # Use only the dedicated upstream cache or explicitly prepared development runtime.
 function Get-DynamicMediaTool {
   param([ValidateSet('ffmpeg','ffprobe')][string]$Name,[switch]$Optional,[scriptblock]$Report)
@@ -37,9 +83,31 @@ function Get-DynamicMediaTool {
     $path=Join-Path $cache ('bin/'+$Name+'.exe')
     if(-not (Test-DynamicMediaRuntime $cache)){
       if($Optional){return $null}
-      if($Report){& $Report '正在下载转换工具，请保持联网…'}
-      try{$null=& (Join-Path $script:DynamicInstallRoot 'scripts/prepare-media-tools.ps1') -Destination $cache}
-      catch{throw ('媒体组件下载失败，可稍后重试；原壁纸未改动。'+$_.Exception.Message)}
+      $transfer=$script:DynamicMediaDownload
+      if($transfer){$transfer.CanCancel=$true}
+      try{
+        if($Report){
+          if($transfer){& $Report '@tool:0'}else{& $Report '正在下载转换工具，请保持联网…'}
+        }
+        $null=& (Join-Path $script:DynamicInstallRoot 'scripts/prepare-media-tools.ps1') -Destination $cache -Report $Report -Cancellation $transfer
+      }catch{
+        Assert-DynamicMediaDownloadActive $transfer
+        # Preserve the cause without turning a media 404/503 into an app update error.
+        for($cause=$_.Exception;$cause;$cause=$cause.InnerException){
+          if($cause -is [Net.WebException] -or $cause -is [Net.Sockets.SocketException]){
+            $failure=[InvalidOperationException]::new('媒体组件下载失败。',$_.Exception)
+            $failure.Data['UserMessageCode']='D12-network'
+            throw $failure
+          }
+        }
+        throw
+      }finally{
+        if($transfer){
+          $transfer.CanCancel=$false
+          if($Report){& $Report '@tool:end'}
+        }
+      }
+      Assert-DynamicMediaDownloadActive $transfer
     }
   }
   Assert-DreamSkinNoReparseComponents -Path $path

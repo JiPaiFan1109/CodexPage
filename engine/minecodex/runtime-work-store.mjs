@@ -3,20 +3,62 @@ import { createWorkStore } from './work-store.mjs';
 import { openRuntimeMedia } from './runtime-media.mjs';
 import { readTodo, writeTodo } from './todo-store.mjs';
 
+// Whether a picture covers everything behind it. Only file types that say so
+// themselves count; an unreadable header is treated as transparent.
+export function opaqueImage(type, bytes) {
+  if (type === 'image/jpeg') return true;
+  if (type === 'image/webp') {
+    const chunk = bytes.toString('latin1', 12, 16);
+    if (chunk === 'VP8 ') return true;
+    if (chunk === 'VP8L') return bytes.length > 25 && bytes[20] === 0x2f && !(bytes[24] & 0x10);
+    return chunk === 'VP8X' && bytes.length > 21 && !(bytes[20] & 0x10);
+  }
+  if (type !== 'image/png' || bytes.length < 33 || ![0, 2, 3].includes(bytes[25])) return false;
+  for (let at = 33; at + 12 <= bytes.length;) {
+    const chunk = bytes.toString('latin1', at + 4, at + 8);
+    if (chunk === 'tRNS') return false;
+    if (chunk === 'IDAT') return true;
+    at += 12 + bytes.readUInt32BE(at);
+  }
+  return false;
+}
+
 // A full-page still shared by both routes is also the wallpaper during a
 // remount or fade. Conditional layers, decorations and cutouts need the
 // original wallpaper behind them. Never use the opening movie as a backdrop.
 export async function readWorkBackdrop(stateRoot, id, maxBytes) {
   const { work } = await createWorkStore(stateRoot).load(id);
-  const wall = work.layers.find(layer =>
+  const walls = work.layers.filter(layer =>
     layer.visible && layer.type === 'media' && layer.part !== 'mine' && layer.region === 'full' &&
     layer.scenes.includes('home') && layer.scenes.includes('chat') && layer.time === 'all' &&
     layer.x <= 0 && layer.y <= 0 && layer.x + layer.w >= 100 && layer.y + layer.h >= 100 &&
     layer.opacity === 1 && layer.scale >= 1 && !layer.rotate && !layer.kf && layer.blend === 'normal' &&
-    layer.props.fit === 'cover' && layer.props.mask === 'none' && !layer.props.radius &&
+    ['cover', 'fill'].includes(layer.props.fit) && layer.props.mask === 'none' && !layer.props.radius &&
     !Object.values(layer.react).some(value => value === 'hide' || value === 'only'));
-  const art = wall && work.assets.find(asset => asset.id === wall.props.asset);
-  if (!art || art.kind !== 'image' || art.anim || art.builtin || art.size > maxBytes) return null;
+  // Later layers cover earlier ones, so look from the top for a picture that hides
+  // everything behind it. A background somebody chose counts as one, whatever its file
+  // says: many PNG files have an alpha channel without a single hole. Without any, take
+  // the first cropped picture, as it always was. A lost picture does not hide the others.
+  const base = walls.find(wall => wall.props.fit === 'cover');
+  let fallback = null, failure;
+  for (const wall of walls.toReversed()) {
+    const art = work.assets.find(asset => asset.id === wall.props.asset);
+    if (!art || art.kind !== 'image' || art.anim || art.builtin || art.size > maxBytes) continue;
+    let still;
+    try { still = await readStill(stateRoot, art, maxBytes); }
+    catch (error) {
+      if (!['missing-asset', 'validation-failed', 'too-large'].includes(error.code)) throw error;
+      failure = error;
+      continue;
+    }
+    if (still && (wall.part === 'bg' || opaqueImage(still.type, still.bytes))) return still;
+    if (wall === base) fallback = still;
+  }
+  if (!fallback && failure) throw failure;
+  return fallback;
+}
+
+async function readStill(stateRoot, art, maxBytes) {
   const { data } = art.data ? art : await createAssetStore(stateRoot).readEmbedded(art.id, maxBytes);
   const match = /^data:(image\/(?:webp|jpeg|png));base64,/.exec(data);
   if (!match) return null;

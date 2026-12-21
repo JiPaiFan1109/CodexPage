@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readImageMetadata } from "./image-metadata.mjs";
@@ -245,7 +245,8 @@ export class CdpSession {
     this.ws.addEventListener("message", (event) => this.onMessage(event));
     this.ws.addEventListener("error", () => this.close());
     this.ws.addEventListener("close", () => this.close());
-    await this.send("Runtime.enable");
+    // Runtime events stay off: with them every console message of Codex is copied
+    // to this process for as long as it runs. Works turn them on for themselves.
     await this.send("Page.enable");
     return this;
   }
@@ -330,6 +331,29 @@ ${expression}
         });
         if (reply.exceptionDetails) throw new Error("Renderer evaluation failed on the verified document");
         return reply.result?.value;
+      },
+      // Hands one local file to the verified document, as if it had been chosen in
+      // a file dialog. The page can read that file and learns nothing about its path.
+      withFile: async (filePath, apply, ...values) => {
+        const call = async (target, functionDeclaration, options = {}) => {
+          if (!isCurrent()) throw new Error("Renderer update superseded");
+          const reply = await this.send("Runtime.callFunctionOn", { objectId: target, functionDeclaration, userGesture: false, ...options });
+          if (reply.exceptionDetails) throw new Error("Local file was not accepted by the renderer");
+          return reply.result;
+        };
+        const { objectId: input } = await call(objectId, `function() {
+          if (this !== document) throw Error("Renderer document changed");
+          const input = this.createElement("input");
+          input.type = "file";
+          return input;
+        }`);
+        if (!input) throw new Error("Missing renderer file input");
+        try {
+          await this.send("DOM.setFileInputFiles", { files: [filePath], objectId: input });
+          return (await call(input, apply.toString(), {
+            arguments: values.map((value) => ({ value })), awaitPromise: true, returnByValue: true,
+          }))?.value;
+        } finally { void this.send("Runtime.releaseObject", { objectId: input }).catch(() => {}); }
       },
       release: () => this.send("Runtime.releaseObject", { objectId }).catch(() => {}),
     };
@@ -669,6 +693,28 @@ export async function loadVideoReadiness(readyPath) {
   }
 }
 
+// A video in this installation's own library can be opened by the page from disk.
+// Everything else is uploaded: a file elsewhere, such as in a Steam folder, must
+// not be kept open by Codex. The content is checked exactly like for the upload.
+export async function localVideoFile(themeDir, video, readyPath) {
+  const root = path.resolve(themeDir);
+  if (!video || path.basename(root).toLowerCase() !== "active-theme") return null;
+  const stateRoot = path.dirname(root);
+  try {
+    const config = JSON.parse((await fs.readFile(path.join(stateRoot, "video-theme.json"), "utf8")).replace(/^\uFEFF/, ""));
+    if (config.schema !== "codex-dream-skin-video/1" || config.expectedSize !== video.fileSize ||
+        String(config.expectedSha256).toLowerCase() !== video.fileSha256 || !path.isAbsolute(config.filePath ?? "")) return null;
+    const file = path.resolve(config.filePath);
+    const library = path.join(stateRoot, "wallpaper-library", "items") + path.sep;
+    if (path.extname(file).toLowerCase() !== ".mp4" || !file.toLowerCase().startsWith(library.toLowerCase()) ||
+        (await fs.realpath(file)).toLowerCase() !== file.toLowerCase()) return null;
+    const { validateVideoSource } = await import("./video-server.mjs");
+    await validateVideoSource({ filePath: file, expectedSize: video.fileSize, expectedSha256: video.fileSha256,
+      hashCachePath: path.resolve(readyPath) + ".hash-cache.json" });
+    return file;
+  } catch { return null; }
+}
+
 function normalizeVideoPayloadConfig(videoConfig) {
   if (!videoConfig) return null;
   const parsed = new URL(String(videoConfig.url ?? ""));
@@ -678,7 +724,10 @@ function normalizeVideoPayloadConfig(videoConfig) {
     parsed.username || parsed.password) {
     throw new Error("Video payload URL must be an uncredentialed tokenized IPv4 loopback URL");
   }
-  return { url: parsed.href, fileSize: videoConfig.fileSize, fileSha256: videoConfig.fileSha256 };
+  const normalized = { url: parsed.href, fileSize: videoConfig.fileSize, fileSha256: videoConfig.fileSha256 };
+  // For this process only: never part of the script or the JSON sent to a page.
+  if (videoConfig.filePath) Object.defineProperty(normalized, "filePath", { value: videoConfig.filePath });
+  return normalized;
 }
 
 // The normal wallpaper stays on disk. Only the effective media for this
@@ -864,8 +913,25 @@ export async function refreshWallpaperPayload(themeDir, current, videoConfig, au
   return current;
 }
 
-export async function probeSession(session, includeStructure = false) {
-  return session.evaluate(`(() => {
+// waitMs: let the page itself watch for its interface to appear. Asking again and
+// again from outside would queue behind the work of a starting Codex each time.
+export async function probeSession(session, includeStructure = false, waitMs = 0) {
+  const probe = probeExpression(includeStructure);
+  if (!(waitMs > 0)) return session.evaluate(probe);
+  return session.evaluate(`new Promise((resolve) => {
+    const end = performance.now() + ${Math.round(waitMs)};
+    const check = () => {
+      let probe = null;
+      try { probe = ${probe}; } catch {}
+      if (probe?.codex || probe?.excludedPetSurface || performance.now() >= end) resolve(probe);
+      else setTimeout(check, 60);
+    };
+    check();
+  })`, waitMs + 10000);
+}
+
+function probeExpression(includeStructure) {
+  return `(() => {
     const initialRoute = new URLSearchParams(String(location.search || ''))
       .get('initialRoute') || '';
     const pathname = String(location.pathname || '');
@@ -942,25 +1008,22 @@ export async function probeSession(session, includeStructure = false) {
       codex: !excludedPetSurface && location.protocol === 'app:' &&
         ((markers.shell && markers.sidebar) || settings || markers.main || markers.generic),
     };
-  })()`);
+  })()`;
 }
 
-async function waitForCodexProbe(session, timeoutMs = 1800, { pendingAppTimeoutMs = 0 } = {}) {
+async function waitForCodexProbe(session, timeoutMs = 1800) {
   const startedAt = Date.now();
   let probe = null;
   while (true) {
+    const remaining = timeoutMs - (Date.now() - startedAt);
     try {
-      probe = await probeSession(session);
+      probe = await probeSession(session, false, Math.min(1000, Math.max(0, remaining)));
       if (probe?.codex || probe?.excludedPetSurface) return probe;
     } catch {
       // The renderer may be between documents while the early payload waits.
     }
-    const elapsed = Date.now() - startedAt;
-    // A Codex document that is still rendering its interface is worth waiting
-    // for on the open connection; anything else gets the short probe window.
-    const limit = probe?.appDocument && pendingAppTimeoutMs > timeoutMs ? pendingAppTimeoutMs : timeoutMs;
-    if (elapsed >= limit || session.closed) return probe;
-    await new Promise((resolve) => setTimeout(resolve, elapsed < timeoutMs ? 50 : 150));
+    if (Date.now() - startedAt >= timeoutMs || session.closed) return probe;
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
 
@@ -1072,18 +1135,113 @@ export async function connectCodexTargets(port, timeoutMs, expectedBrowserId, re
   throw new Error(`No verified Codex renderer on 127.0.0.1:${port}: ${lastError?.message ?? "timed out"}`);
 }
 
-export async function applyToSession(session, payload, videoConfig = null) {
-  const outcome = await onCodexDocument(session, () => !session.closed, page => installPayload(page, payload, videoConfig));
+// A load event and the watcher audit can race before the first byte has
+// reached the renderer. The per-document upload marker doesn't exist yet.
+// Share a matching transfer, but never coalesce different revisions.
+const videoWriters = new WeakMap();
+async function writeVideoOnce(session, payload, videoConfig, run) {
+  if (!videoConfig) return run();
+  const active = videoWriters.get(session);
+  if (active) {
+    if (active.payload === payload && active.videoConfig === videoConfig) return active.task;
+    await active.task.catch(() => {});
+    return writeVideoOnce(session, payload, videoConfig, run);
+  }
+  const task = Promise.resolve().then(run);
+  videoWriters.set(session, { payload, videoConfig, task });
+  try { return await task; }
+  finally { videoWriters.delete(session); }
+}
+
+export async function applyToSession(session, payload, videoConfig = null, reportVideo) {
+  const outcome = await writeVideoOnce(session, payload, videoConfig, () =>
+    onCodexDocument(session, () => !session.closed, page => installPayload(page, payload, videoConfig, reportVideo)));
   if (!outcome) throw new Error("Current document is not a verified Codex surface");
   return outcome.value;
 }
 
-async function installPayload(page, payload, videoConfig) {
-  const result = await page.evaluate(payload);
-  if (videoConfig) {
-    const { installVideoBlob } = await import("./video-blob.mjs");
-    await installVideoBlob(page, videoConfig);
+// Runs in the pinned document. Keep the old renderer (including its observers,
+// stylesheet and Blob) intact until the replacement has decoded a frame.
+function prepareVideoReplacement(token) {
+  const previous = window.__CODEX_DREAM_SKIN_STATE__;
+  if (!previous?.cleanup || window.__CODEX_DREAM_SKIN_DISABLED__) return false;
+  previous.pendingVideo?.cancel();
+  const pending = previous.pendingVideo = {
+    installToken: token,
+    cancel() {
+      if (previous.pendingVideo !== pending) return;
+      delete previous.pendingVideo;
+      clearTimeout(pending.expiry);
+      pending.frame?.removeAttribute('src');
+      if (pending.videoBlobUrl) URL.revokeObjectURL(pending.videoBlobUrl);
+    },
+    attachVideoBlob(url) {
+      const frame = pending.frame = document.createElement('video');
+      frame.muted = true;
+      frame.preload = 'auto';
+      return new Promise((resolve,reject) => {
+        const finish = ok => {
+          clearTimeout(timer);
+          frame.oncanplay = frame.onerror = null;
+          if (ok) resolve(true);
+          else reject(Error('Video decode failed or not playable'));
+        };
+        const timer = setTimeout(() => finish(false), 8000);
+        frame.onerror = () => finish(false);
+        frame.oncanplay = () => finish(true);
+        frame.src = url;
+      });
+    },
+  };
+  // A terminated uploader cannot clean up a partial transfer itself.
+  pending.expiry = setTimeout(pending.cancel, 200000);
+  return true;
+}
+
+async function installPayload(page, payload, videoConfig, reportVideo) {
+  if (!videoConfig) return page.evaluate(payload);
+  const { installVideoBlob } = await import("./video-blob.mjs");
+  const stageToken = randomUUID();
+  const token = JSON.stringify(stageToken);
+  const staged = await page.evaluate(`(${prepareVideoReplacement.toString()})(${token})`);
+  let result;
+  if (staged) {
+    try {
+      await installVideoBlob(page, videoConfig, reportVideo, stageToken);
+      result = await page.evaluate(`(() => {
+        const old = window.__CODEX_DREAM_SKIN_STATE__;
+        const ready = old?.pendingVideo;
+        if (window.__CODEX_DREAM_SKIN_DISABLED__ || ready?.installToken !== ${token} ||
+            !ready.videoBlobUrl || ready.frame?.readyState < 2) throw Error("Video replacement superseded");
+        clearTimeout(ready.expiry);
+        delete old.pendingVideo;
+        old.preparedFrame = ready.frame;
+        try {
+          const result = (
+${payload}
+          );
+          const current = window.__CODEX_DREAM_SKIN_STATE__;
+          if (current?.videoFrame !== ready.frame) throw Error("Video replacement failed");
+          current.videoBlobUrl = ready.videoBlobUrl;
+          current.videoBlobKey = ready.videoBlobKey;
+          current.videoVisibilityHandler();
+          return result;
+        } catch (error) {
+          URL.revokeObjectURL(ready.videoBlobUrl);
+          throw error;
+        } finally { delete old.preparedFrame; }
+      })()`);
+    } finally {
+      await page.evaluate(`(() => {
+        const pending = window.__CODEX_DREAM_SKIN_STATE__?.pendingVideo;
+        if (pending?.installToken === ${token}) pending.cancel();
+      })()`).catch(() => {});
+    }
+  } else {
+    result = await page.evaluate(payload);
+    await installVideoBlob(page, videoConfig, reportVideo);
   }
+  reportVideo?.("attached", videoConfig.fileSize, videoConfig.fileSize);
   return result;
 }
 
@@ -1100,20 +1258,36 @@ async function onCodexDocument(session, isCurrent, run) {
 }
 
 export async function reapplyToSession(session, payload, videoConfig = null, isCurrent = () => !session.closed) {
-  return Boolean(await onCodexDocument(session, isCurrent, page => installPayload(page, payload, videoConfig)));
+  return Boolean(await writeVideoOnce(session, payload, videoConfig, () =>
+    onCodexDocument(session, isCurrent, page => installPayload(page, payload, videoConfig))));
 }
 
+// Pages whose video could no longer be read from disk. They get a copy instead.
+const unreadableFiles = new WeakSet();
+
 export async function maintainSession(session, payload, videoConfig = null) {
+  const active = videoWriters.get(session);
+  if (active) return Boolean(await active.task);
+  const fromFile = Boolean(videoConfig?.filePath) && !unreadableFiles.has(session);
   const present = await session.evaluate(`(() => {
     const state = window.__CODEX_DREAM_SKIN_STATE__;
     if (typeof state?.ensure !== "function" || window.__CODEX_DREAM_SKIN_DISABLED__) return false;
     state.ensure({root: true});
+    if (${fromFile} && state.videoBlobUrl && !state.videoUpload && state.videoFrame?.error) {
+      URL.revokeObjectURL(state.videoBlobUrl);
+      state.videoBlobUrl = state.videoBlobKey = null;
+      return "broken-file";
+    }
     if (${Boolean(videoConfig)} && !state.videoBlobUrl && !state.videoUpload) return "missing-blob";
     return true;
   })()`);
-  if (present === "missing-blob") {
+  if (present === "broken-file") unreadableFiles.add(session);
+  if (present === "missing-blob" || present === "broken-file") {
     const { installVideoBlob } = await import("./video-blob.mjs");
-    return Boolean(await onCodexDocument(session, () => !session.closed, page => installVideoBlob(page, videoConfig)));
+    // A plain copy of the configuration has no file path, see normalizeVideoPayloadConfig.
+    const source = unreadableFiles.has(session) ? { ...videoConfig } : videoConfig;
+    return Boolean(await writeVideoOnce(session, payload, videoConfig, () =>
+      onCodexDocument(session, () => !session.closed, page => installVideoBlob(page, source))));
   }
   if (present) return true;
   // A reload can finish before the load listener is attached. Never reapply
@@ -1548,7 +1722,7 @@ export async function verifySession(
       styleMode: runtime?.styleMode ?? null,
       stylePresent: Boolean(adopted || fallback),
       scope: runtime?.scope ?? null,
-      businessClassPollution: [...document.querySelectorAll('[class]')].filter((node) =>
+      businessClassPollution: [...document.querySelectorAll('[class*="dream-"]')].filter((node) =>
         [...node.classList].some((name) => /^(?:dream-|codex-dream-skin(?:-|$))/.test(name))
       ).length,
       homePresent: Boolean(home),
@@ -1578,7 +1752,8 @@ export async function verifySession(
         present: Boolean(videoFrame?.isConnected && runtime?.videoFrame === videoFrame),
         ready: Boolean(videoFrame?.isConnected && runtime?.videoFrame === videoFrame &&
           videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && !videoFrame.error &&
-          (videoState === 'playing' || videoState === 'paused')),
+          (videoState === 'playing' || videoState === 'paused' ||
+            (document.hidden && videoState === 'loading' && videoFrame.paused && videoFrame.src === runtime.videoBlobUrl))),
         playing: Boolean(
           videoFrame?.isConnected && runtime?.videoFrame === videoFrame && videoState === 'playing' &&
           videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && !videoFrame.error && !videoFrame.paused
@@ -1627,7 +1802,8 @@ export async function verifySession(
       windowPass, documentPass, viewportPass, structurePass,
       nativeWindowPass, fallbackWindowPass,
     };
-    const currentHomeFallback = result.scope?.baseState === 'home' && l1ScopePass &&
+    // Also the start page of the ChatGPT mode, which the scope does not know as home.
+    const currentHomeFallback = homeScope && l1ScopePass &&
       Boolean(result.shell?.visible && result.sidebar?.visible) &&
       Boolean(result.composer?.visible || result.genericInput?.visible);
     const homePass = !homeScope || currentHomeFallback || (
@@ -1695,7 +1871,8 @@ async function waitForVerifiedSession(
       // probe promptly so startup can activate it (or retain a pending plain
       // open). One-shot application still waits for actual visible playback.
       if (returnOnHidden && lastResult.installed === true && lastResult.stylePresent === true &&
-          lastResult.documentHidden === true && lastResult.documentVisibility === 'hidden' &&
+          ((lastResult.documentHidden === true && lastResult.documentVisibility === 'hidden') ||
+            onlyNativeMinimization(lastResult)) &&
           lastResult.expectedVersion && lastResult.version === lastResult.expectedVersion &&
           expectedThemeId && lastResult.themeId === expectedThemeId &&
           expectedRevision && lastResult.revision === expectedRevision &&
@@ -1720,6 +1897,15 @@ async function waitForVerifiedSession(
   };
 }
 
+function onlyNativeMinimization(result) {
+  // A bound Edge window can be minimized before (or without) a document
+  // visibility event. A visible document must still pass playback checks.
+  return result.documentHidden === false && result.documentVisibility === 'visible' &&
+    result.nativeWindow?.bound === true && result.nativeWindow.state === 'minimized' &&
+    result.nativeWindow.reason === 'window-not-visible' &&
+    result.failedChecks?.length === 1 && result.failedChecks[0] === 'windowPass';
+}
+
 async function capture(session, outputPath) {
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   const result = await session.send("Page.captureScreenshot", {
@@ -1730,13 +1916,37 @@ async function capture(session, outputPath) {
   await fs.writeFile(outputPath, Buffer.from(result.data, "base64"));
 }
 
+function hiddenOnly(result) {
+  if (!result || result.lastSampleErrorKind || !result.expectedVersion || result.version !== result.expectedVersion ||
+      !result.expectedThemeId || result.themeId !== result.expectedThemeId ||
+      !result.expectedRevision || result.revision !== result.expectedRevision ||
+      !result.readiness?.structurePass || !result.readiness?.viewportPass ||
+      !Array.isArray(result.failedChecks)) return false;
+  if (onlyNativeMinimization(result)) return true;
+  if (result.documentHidden !== true || result.documentVisibility !== 'hidden' ||
+      !result.failedChecks.includes('documentPass')) return false;
+  // A hidden document pauses playback. It must still have decoded media,
+  // and a failed native bounds lookup is not evidence of minimization.
+  return result.failedChecks.every(name => name === 'documentPass' ||
+    (name === 'windowPass' && result.nativeWindow?.bound && result.nativeWindow.state === 'minimized' &&
+      result.nativeWindow.reason === 'window-not-visible') ||
+    (name === 'videoPass' && result.video?.expected && result.video.present && result.video.ready));
+}
+
+export function oneShotSucceeded(results, mode) {
+  if (!results.length || results.some(item => item.error || item.errorKind)) return false;
+  if (mode === 'remove') return results.every(item => item.result === true);
+  return results.some(item => item.result?.pass === true) &&
+    results.every(item => item.result?.pass === true || hiddenOnly(item.result));
+}
+
 async function runOneShot(options) {
   const connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId, options.mode === 'verify');
   const operationToken = shouldShowOperationUi(options)
     ? nextOperationToken()
     : null;
   if (operationToken) {
-    const message = options.mode === "remove" ? "正在暂停皮肤…" : "正在准备皮肤…";
+    const message = options.mode === "remove" ? "正在暂停壁纸…" : "正在准备壁纸…";
     await Promise.all(connected.map(({ session }) => bestEffortOperationUi(
       session, "show", operationToken, "loading", message,
     )));
@@ -1751,7 +1961,7 @@ async function runOneShot(options) {
   } catch (error) {
     if (operationToken) {
       await Promise.all(connected.map(({ session }) => presentOperationUi(
-        session, operationToken, "error", "皮肤准备失败",
+        session, operationToken, "error", "壁纸准备失败",
       )));
     }
     for (const { session } of connected) session.close();
@@ -1795,7 +2005,7 @@ async function runOneShot(options) {
             session,
             operationToken,
             "loading",
-            options.mode === "remove" ? "正在确认皮肤已暂停…" : "正在检查显示效果…",
+            options.mode === "remove" ? "正在确认壁纸已暂停…" : "正在检查显示效果…",
             undefined, options.mode === "remove" ? 50 : 67,
           );
         }
@@ -1809,7 +2019,7 @@ async function runOneShot(options) {
               loadedPayload?.theme.id ?? null,
               loadedPayload?.revision ?? null,
               Boolean(loadedPayload?.video),
-              options.mode === 'verify',
+              options.mode === 'verify' || connected.length > 1,
               options.mode === 'verify' ? options.pollIntervalMs : undefined,
             )
             : await verifySession(session, target.id);
@@ -1821,7 +2031,7 @@ async function runOneShot(options) {
             operationToken,
             passed ? "success" : "error",
             passed
-              ? options.mode === "remove" ? "皮肤已暂停" : `已应用「${loadedPayload.theme.name}」`
+              ? options.mode === "remove" ? "壁纸已暂停" : `已应用「${loadedPayload.theme.name}」`
               : options.mode === "remove" ? "暂停校验失败" : "显示校验失败",
           );
         }
@@ -1853,9 +2063,7 @@ async function runOneShot(options) {
     for (const { session } of connected) session.close();
   }
   console.log(JSON.stringify({ mode: options.mode, port: options.port, workWarning: loadedPayload?.workWarning, targets: results }, null, 2));
-  const failed = results.length === 0 || results.some((item) =>
-    item.error || (options.mode === "remove" ? item.result !== true : !item.result?.pass));
-  if (failed) process.exitCode = 2;
+  if (!oneShotSucceeded(results, options.mode)) process.exitCode = 2;
 }
 
 export async function externalSourceUnavailable(themeDir) {
@@ -1887,8 +2095,8 @@ export async function externalSourceUnavailable(themeDir) {
 const UNHEALTHY_RECHECK_MS = 1500;
 const UNHEALTHY_RECONNECT_MS = 60000;
 const NEW_TARGET_WINDOW_MS = 90000;
-const PENDING_SHELL_RETRY_MS = 1500;
-const PENDING_SHELL_WAIT_MS = 20000;
+const PENDING_SHELL_WAIT_MS = 1000;
+const SESSION_REPORT_MS = 3000;
 
 // MineCodex works follow the standard <StateRoot>/active-theme layout only (TASK-112).
 // Loaded lazily so packages without engine/minecodex keep the wallpaper watcher working.
@@ -1909,6 +2117,21 @@ async function createWatchWorks(themeDir) {
   }
 }
 
+// Only the first transfer of this watcher feeds the manager's startup UI.
+// Keep stdout bounded and free of URLs, media paths, and video bytes.
+export function createVideoProgressReporter(write = console.log) {
+  const phases = ["read", "upload", "attached"];
+  let lastPhase = -1, lastPercent = -1;
+  return (phase, received, total) => {
+    const index = phases.indexOf(phase);
+    const percent = Math.floor(20 * received / total) * 5;
+    if (index < 0 || index < lastPhase || (index === lastPhase && percent <= lastPercent)) return;
+    lastPhase = index;
+    lastPercent = percent;
+    write(`@video:${process.pid}:${phase}:${percent}`);
+  };
+}
+
 async function runWatch(options) {
   const identityAnchor = await connectBrowserIdentityAnchor(options.port, options.browserId, options.timeoutMs);
   const sessions = new Map();
@@ -1927,6 +2150,8 @@ async function runWatch(options) {
   const unhealthySince = new Map();
   let loadedPayload = null;
   const videoConfig = options.videoState && !await externalSourceUnavailable(options.themeDir) ? await loadVideoReadiness(options.videoState) : null;
+  if (videoConfig) videoConfig.filePath = await localVideoFile(options.themeDir, videoConfig, options.videoState);
+  const reportVideo = videoConfig ? createVideoProgressReporter() : null;
   let paused = false;
   const works = await createWatchWorks(options.themeDir);
   const stop = () => { stopping = true; };
@@ -1937,6 +2162,28 @@ async function runWatch(options) {
   const targetIsNew = (target) => {
     if (!targetFirstSeen.has(target.id)) targetFirstSeen.set(target.id, Date.now());
     return Date.now() - targetFirstSeen.get(target.id) < NEW_TARGET_WINDOW_MS;
+  };
+  // Pages whose interface has not rendered yet. They stay connected, so that the
+  // wallpaper follows at once, and one of them never holds up another window.
+  const waiting = new Map();
+  let known = [];
+  let listing = null;
+  const startedAt = Date.now();
+  // The monitor and the manager want to know when the wallpaper was really shown.
+  let reported = null;
+  let nextReportAt = 0;
+  const reportSession = async () => {
+    if (reported === "visible" || paused || Date.now() < nextReportAt) return;
+    // A window can stay minimized for hours. The monitor waits 90 s for this answer.
+    nextReportAt = Date.now() + (Date.now() - startedAt < NEW_TARGET_WINDOW_MS ? SESSION_REPORT_MS : 10 * SESSION_REPORT_MS);
+    for (const [id, session] of sessions) {
+      const result = await verifySession(session, id, loadedPayload.theme.id, loadedPayload.revision, Boolean(loadedPayload.video)).catch(() => null);
+      const state = result?.pass ? "visible" : result?.installed && result.documentHidden ? "hidden" : null;
+      if (!state || state === reported || (state === "hidden" && sessions.size > 1)) continue;
+      reported = state;
+      console.log(`@session:${process.pid}:${state}`);
+      if (state === "visible") return;
+    }
   };
   const rejectTarget = (target, baseDelayMs, error = null, maxDelayMs = 30000) => {
     const previous = targetFailures.get(target.id) ?? { failures: 0, lastLogAt: 0 };
@@ -1985,17 +2232,28 @@ async function runWatch(options) {
       }
       let targets = [];
       try {
-        targets = await listAppTargets(options.port);
-        listFailures = 0;
+        // A starting Codex can leave this request unanswered for seconds. A page that is
+        // already connected and only waits for its interface does not wait for that.
+        listing ??= listAppTargets(options.port);
+        targets = await (waiting.size ? Promise.race([listing, new Promise((resolve) => setTimeout(resolve, 50, known))]) : listing);
+        if (targets !== known) {
+          known = targets;
+          listing = null;
+          listFailures = 0;
+        }
       } catch (error) {
+        listing = null;
         listFailures += 1;
-        const retryMs = Math.min(10000, 1000 * (2 ** Math.min(listFailures - 1, 4)));
+        const retryMs = waiting.size ? 0 : Math.min(10000, 1000 * (2 ** Math.min(listFailures - 1, 4)));
         if (listFailures === 1 || Date.now() - lastListErrorLogAt >= 30000) {
           console.error(`[dream-skin] ${new Date().toISOString()} ${error.message}; retrying in ${retryMs}ms`);
           lastListErrorLogAt = Date.now();
         }
-        await new Promise((resolve) => setTimeout(resolve, retryMs));
-        continue;
+        if (!waiting.size) {
+          await new Promise((resolve) => setTimeout(resolve, retryMs));
+          continue;
+        }
+        targets = known;
       }
 
       const nextPaused = await fileExists(options.pauseFile) || await externalSourceUnavailable(options.themeDir);
@@ -2058,7 +2316,7 @@ async function runWatch(options) {
               if (nextEarlyScript) earlyScripts.set(id, nextEarlyScript);
               else earlyScripts.delete(id);
               await removeEarlyPayload(session, previousEarlyScript);
-              await applyToSession(session, loadedPayload.payload, loadedPayload.video);
+              await applyToSession(session, loadedPayload.payload, loadedPayload.video, reportVideo);
             }
           } catch (error) {
             console.error(`[dream-skin] live theme update failed for ${id}: ${error.message}`);
@@ -2077,6 +2335,11 @@ async function runWatch(options) {
       for (const id of cleanedPets.keys()) if (!activeIds.has(id)) cleanedPets.delete(id);
       for (const id of targetFailures.keys()) {
         if (!activeIds.has(id)) targetFailures.delete(id);
+      }
+      for (const [id, session] of waiting) {
+        if (activeIds.has(id) && !session.closed) continue;
+        waiting.delete(id);
+        session.close();
       }
       for (const [id, session] of sessions) {
         if (!activeIds.has(id) || session.closed) {
@@ -2126,14 +2389,13 @@ async function runWatch(options) {
         if (sessions.has(target.id) || cleanedPets.get(target.id) === target.url) continue;
         cleanedPets.delete(target.id);
         if ((targetFailures.get(target.id)?.until ?? 0) > Date.now()) continue;
-        let session;
+        let session = waiting.get(target.id);
         let earlyScriptId = null;
         try {
-          session = await connectTarget(target, options.port);
+          session ??= await connectTarget(target, options.port);
+          waiting.delete(target.id);
           if (identityAnchor.closed) throw new CdpIdentityMismatchError("Original CDP browser identity closed");
-          const probe = await waitForCodexProbe(session, 1800, {
-            pendingAppTimeoutMs: targetIsNew(target) ? PENDING_SHELL_WAIT_MS : 0,
-          });
+          const probe = await waitForCodexProbe(session, PENDING_SHELL_WAIT_MS / (waiting.size + 1));
           if (!probe?.codex) {
             // Probe before sending any wallpaper bytes. A cleaned Pet is
             // terminal only for this target ID + URL, never for a later page.
@@ -2142,46 +2404,48 @@ async function runWatch(options) {
               cleanedPets.set(target.id, target.url);
               targetFailures.delete(target.id);
               targetFirstSeen.delete(target.id);
-            } else if (probe?.appDocument && targetIsNew(target)) {
-              targetFailures.set(target.id, { failures: 0, lastLogAt: 0, until: Date.now() + PENDING_SHELL_RETRY_MS });
+            } else if (probe?.appDocument && !session.closed && targetIsNew(target)) {
+              // Still starting. Look at pause and theme changes, then wait on.
+              waiting.set(target.id, session);
+              continue;
             } else {
               rejectTarget(target, 5000);
             }
             session.close();
             continue;
           }
-          let earlyInjectionFallback = Boolean(loadedPayload?.video);
-          if (!paused && !loadedPayload?.video) {
-            try {
-              earlyScriptId = await registerEarlyPayload(
-                session,
-                loadedPayload.payload,
-                loadedPayload.revision,
-              );
-              if (!earlyScriptId) throw new Error("CDP did not return an early-script identifier");
-            } catch (error) {
-              await removeEarlyPayload(session, earlyScriptId);
-              earlyScriptId = null;
-              earlyInjectionFallback = true;
-              console.error(`[dream-skin] early injection unavailable for ${target.id}: ${error.message}`);
-            }
-          }
+          const earlyInjectionFallback = Boolean(loadedPayload?.video);
           fallbackTargets.set(target.id, earlyInjectionFallback);
           if (earlyInjectionFallback) attachLoadFallback(target.id, target, session);
-          if (identityAnchor.closed) throw new CdpIdentityMismatchError("Original CDP browser identity closed");
-          let earlyApplied = false;
-          if (!paused && !earlyInjectionFallback) {
-            earlyApplied = await session.evaluate(
-              `window.__CODEX_DREAM_SKIN_EARLY_APPLIED__ === ${JSON.stringify(loadedPayload.revision)}`,
-            ).catch(() => false);
-          }
           if (paused) await removeFromSession(session);
-          else if (!earlyApplied) await applyToSession(session, loadedPayload.payload, loadedPayload.video);
+          else {
+            // Show the wallpaper first. The copy for later reloads is just as large
+            // and would delay it while Codex is busiest.
+            await applyToSession(session, loadedPayload.payload, loadedPayload.video, reportVideo);
+            if (!loadedPayload.video) {
+              try {
+                earlyScriptId = await registerEarlyPayload(
+                  session,
+                  loadedPayload.payload,
+                  loadedPayload.revision,
+                );
+                if (!earlyScriptId) throw new Error("CDP did not return an early-script identifier");
+              } catch (error) {
+                await removeEarlyPayload(session, earlyScriptId);
+                earlyScriptId = null;
+                fallbackTargets.set(target.id, true);
+                attachLoadFallback(target.id, target, session);
+                console.error(`[dream-skin] early injection unavailable for ${target.id}: ${error.message}`);
+              }
+            }
+          }
+          if (identityAnchor.closed) throw new CdpIdentityMismatchError("Original CDP browser identity closed");
           sessions.set(target.id, session);
           if (earlyScriptId) earlyScripts.set(target.id, earlyScriptId);
           targetFailures.delete(target.id);
           targetFirstSeen.delete(target.id);
           console.log(`[dream-skin] injected target ${target.id}`);
+          nextReportAt = Date.now() + 1000;
         } catch (error) {
           await removeEarlyPayload(session, earlyScriptId);
           fallbackTargets.delete(target.id);
@@ -2192,14 +2456,18 @@ async function runWatch(options) {
         }
       }
       if (works) {
-        try { await works.sync(sessions, paused); }
+        try { await works.sync(sessions, paused, waiting); }
         catch (error) { console.error(`[dream-skin] MineCodex work sync failed: ${error.message}`); }
       }
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await reportSession();
+      // Find the first page of a starting Codex quickly, then settle down.
+      const starting = waiting.size > 0 || (!sessions.size && Date.now() - startedAt < NEW_TARGET_WINDOW_MS);
+      await new Promise((resolve) => setTimeout(resolve, starting ? 150 : 1200));
     }
   } finally {
     await works?.disposeAll().catch(() => {});
     identityAnchor.close();
+    for (const session of waiting.values()) session.close();
     for (const [id, session] of sessions) {
       await removeEarlyPayload(session, earlyScripts.get(id));
       session.close();

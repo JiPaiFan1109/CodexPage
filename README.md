@@ -49,7 +49,7 @@
 需要 **Windows x64** 和 **Microsoft Store 版 Codex**。应用约占 100 MiB，壁纸和缓存另计。
 
 1. [下载 Windows 安装包](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe)，双击运行。
-2. 在「全部主题」选择壁纸，或点右上角「导入」→「导入图片」或「导入视频」。GIF 和 APNG 也从「导入视频」打开。
+2. 在「全部主题」选择壁纸，或把自己的图片、视频直接拖进窗口，一次可以拖多个。也可以点右上角「导入」→「导入图片」或「导入视频」。GIF 和 APNG 也从「导入视频」打开。
 3. 点「专注预览」查看效果，再点「应用到 Codex」。如需重启 Codex，请先保存工作。
 
 **升级**　退出 CodexPage 后安装到原目录，壁纸库和设置会保留。升级后重新应用壁纸。
@@ -75,6 +75,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | 打开 Codex 更快，支持 26.1215 的新界面，浅色外观更清楚，图片和视频可以拖放导入 |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | 加载和壁纸下载显示图标与百分比，修复夜间应用壁纸时图库变白的问题 |
 | 2026-12-18 | [4.1.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.1) | 更新窗口启动较慢时可继续等待或取消，修复 15 秒误报失败 |
 | 2026-12-17 | [4.1.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.0) | 合并主题库与创作入口，新增收藏与搜索，修复首次恢复原始外观误报 |
@@ -88,7 +89,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.1.2 发布说明](docs/releases/v4.1.2.md) · [完整更新记录](CHANGELOG.md)
+[4.2.0 发布说明](docs/releases/v4.2.0.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 

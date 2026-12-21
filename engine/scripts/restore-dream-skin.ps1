@@ -139,6 +139,7 @@ try {
 
     $restoreCategory = 'restore-cleanup-failed'
     $appearance = 'blocked'
+    Resolve-DreamSkinArchivedHelpers -StateRoot $StateRoot
     $recordedInjectorStopped = Stop-DreamSkinRecordedInjector -State $state
     if (-not $recordedInjectorStopped) {
       $staleStatePath = Archive-DreamSkinStateFile -Path $StatePath

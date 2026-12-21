@@ -1,11 +1,21 @@
 ﻿function Stop-DynamicManagerPreview {
   $ui=$script:SkinManager
   if($ui.Controls.PreviewLoading){$ui.Controls.PreviewLoading.Visibility='Collapsed'}
-  $ui.Controls.PreviewVideo.Stop()
-  $ui.Controls.PreviewVideo.Close()
-  $ui.Controls.PreviewVideo.Source=$null
   $ui.Controls.PreviewVideo.Visibility='Collapsed'
+  [DynamicSkin.PreviewPlayback]::Stop($ui.Controls.PreviewVideo)
   $ui.Playing=$false
+}
+
+function Start-DynamicManagerVideoPreview {
+  $ui=$script:SkinManager
+  if($ui.Playing -or $ui.Controls.PreviewOverlay.Visibility -ne 'Visible' -or
+     $ui.Selected.Kind -ne 'Video' -or !$ui.Selected.IsAvailable){return}
+  $ui.Controls.PreviewProgress.Value=0
+  $ui.Controls.PreviewLoading.Visibility='Visible'
+  $ui.Controls.PreviewVideo.Visibility='Visible'
+  [DynamicSkin.PreviewPlayback]::Show($ui.Controls.PreviewVideo,[uri]$ui.Selected.MediaPath)
+  $ui.Controls.PreviewProgress.Value=50
+  $ui.Playing=$true
 }
 
 function Test-DynamicManagerDraftSaved {
@@ -22,23 +32,27 @@ function Show-DynamicCodexPreview {
   if($ui.Controls.GalleryViewport){$ui.Controls.GalleryViewport.Visibility='Hidden'}
   Close-DynamicStudioMenus
   Update-DynamicManagerSelection
-  if($ui.Selected.Kind -eq 'Video' -and $ui.Selected.IsAvailable){
-    $ui.Controls.PreviewProgress.Value=0
-    $ui.Controls.PreviewLoading.Visibility='Visible'
-    $ui.Controls.PreviewVideo.Source=[uri]$ui.Selected.MediaPath
-    $ui.Controls.PreviewVideo.Visibility='Visible'
-    $ui.Controls.PreviewVideo.Play()
-    $ui.Controls.PreviewProgress.Value=50
-    $ui.Playing=$true
-  }
   if(-not $wasVisible){Show-DynamicFocusTransition $ui.Controls.PreviewOverlay}
   [void]$ui.Controls.ClosePreviewButton.Focus()
 }
 
 function Close-DynamicCodexPreview {
   $ui=$script:SkinManager
-  if($ui.Busy){return}
-  if(-not (Test-DynamicManagerDraftSaved)){return}
+  if($ui.Busy -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){return}
+  if(-not (Test-DynamicManagerDraftSaved)){
+    # Do not let a delayed automatic retry save a draft while the user decides to discard it.
+    if($ui.OpacityTimer){$ui.OpacityTimer.Stop()}
+    Show-DynamicManagerConfirmation -Title '背景强度尚未保存' -Message '继续调整后，可以再点“返回图库”重试保存。放弃本次调整会保留上次保存的背景强度。' -AcceptText '放弃调整并返回' -Action {
+      $script:SkinManager.PendingOpacity=$null
+      Close-DynamicCodexPreview
+      Update-DynamicManagerSelection
+    } -CancelAction {
+      $model=$script:SkinManager
+      if($model.PendingOpacity.RetryUntil -and $model.OpacityTimer){$model.OpacityTimer.Start()}
+    }
+    $ui.Controls.ConfirmCancelButton.Content='继续调整'
+    return
+  }
   $wasVisible=$ui.Controls.PreviewOverlay.Visibility -eq 'Visible'
   Stop-DynamicManagerPreview
   $ui.Controls.PreviewOverlay.BeginAnimation([Windows.UIElement]::OpacityProperty,$null)

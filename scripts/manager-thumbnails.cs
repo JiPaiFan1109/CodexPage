@@ -71,6 +71,59 @@ namespace DynamicSkin {
         }
     }
 
+    // The focused preview reuses one element. A video that is still opening opens
+    // first, then the element closes or shows the next file. See ThumbnailPlayback.Close.
+    public sealed class PreviewPlayback {
+        private static readonly DependencyProperty ControllerProperty = DependencyProperty.RegisterAttached(
+            "PreviewController", typeof(PreviewPlayback), typeof(PreviewPlayback));
+        private readonly MediaElement media;
+        private readonly DispatcherTimer giveUp;
+        private Uri wanted;
+        private bool opening;
+        private PreviewPlayback(MediaElement element) {
+            media = element;
+            media.LoadedBehavior = MediaState.Manual;
+            media.UnloadedBehavior = MediaState.Manual;
+            media.Unloaded += delegate { wanted = null; Update(); };
+            giveUp = new DispatcherTimer(DispatcherPriority.Background, media.Dispatcher);
+            giveUp.Interval = TimeSpan.FromSeconds(20);
+            giveUp.Tick += delegate { Settled(null); };
+            media.MediaOpened += delegate(object sender, RoutedEventArgs args) { Settled(args); };
+            media.MediaFailed += delegate(object sender, ExceptionRoutedEventArgs args) { Settled(args); };
+        }
+        // Attach before other handlers, so they never see a video nobody wants any more.
+        public static void Attach(MediaElement media) {
+            if (media.GetValue(ControllerProperty) == null) media.SetValue(ControllerProperty, new PreviewPlayback(media));
+        }
+        public static void Show(MediaElement media, Uri source) { Request(media, source); }
+        public static void Stop(MediaElement media) { Request(media, null); }
+        private static void Request(MediaElement media, Uri source) {
+            Attach(media);
+            PreviewPlayback player = (PreviewPlayback)media.GetValue(ControllerProperty);
+            player.wanted = source;
+            player.Update();
+        }
+        private void Settled(RoutedEventArgs args) {
+            opening = false;
+            giveUp.Stop();
+            if (wanted != null && wanted.Equals(media.Source)) return;
+            if (args != null) args.Handled = true;
+            Update();
+        }
+        private void Update() {
+            if (opening || (wanted != null && wanted.Equals(media.Source))) return;
+            if (media.Source != null) {
+                media.Close();
+                media.Source = null;
+            }
+            if (wanted == null) return;
+            opening = true;
+            giveUp.Start();
+            media.Source = wanted;
+            media.Play();
+        }
+    }
+
     // One muted player per realized video card; no media survives an unloaded card.
     public sealed class ThumbnailPlayback {
         // Bound decoder use even when a full page of video cards is realized.
@@ -84,14 +137,18 @@ namespace DynamicSkin {
             "Controller", typeof(ThumbnailPlayback), typeof(ThumbnailPlayback));
         private static readonly DependencyProperty GroupProperty = DependencyProperty.RegisterAttached(
             "ThumbnailGroup", typeof(PlaybackGroup), typeof(ThumbnailPlayback));
+        // Every player that has a source, including one that only finishes opening
+        // before it closes. Such a player may already be off the page.
+        private static readonly List<ThumbnailPlayback> Open = new List<ThumbnailPlayback>();
         private readonly MediaElement media;
         private PlaybackGroup group;
-        private bool failed;
+        private bool failed, opening, closing;
         private string activePath;
+        private readonly DispatcherTimer giveUp;
         private ThumbnailPlayback(MediaElement element) {
             media = element;
             media.LoadedBehavior = MediaState.Manual;
-            media.UnloadedBehavior = MediaState.Close;
+            media.UnloadedBehavior = MediaState.Manual;
             media.IsMuted = true;
             media.Volume = 0;
             media.Opacity = 0;
@@ -99,9 +156,21 @@ namespace DynamicSkin {
             media.Unloaded += delegate { Detach(); };
             media.IsVisibleChanged += delegate { RefreshEligibility(); };
             media.IsEnabledChanged += delegate { RefreshEligibility(); };
-            media.MediaOpened += delegate { if (media.Source != null) media.Opacity = 1; };
+            giveUp = new DispatcherTimer(DispatcherPriority.Background, media.Dispatcher);
+            giveUp.Interval = TimeSpan.FromSeconds(20);
+            giveUp.Tick += delegate { Release(); };
+            media.MediaOpened += delegate {
+                opening = false;
+                if (closing) Release();
+                else if (media.Source != null) media.Opacity = 1;
+            };
             media.MediaEnded += delegate { if (media.Source != null) { media.Position = TimeSpan.Zero; media.Play(); } };
-            media.MediaFailed += delegate { failed = true; Close(); };
+            media.MediaFailed += delegate {
+                // A late failure of the previous video says nothing about the current one.
+                if (Shows(activePath)) failed = true;
+                media.Opacity = 0;
+                Release();
+            };
             Start();
         }
         public static void Attach(MediaElement media) {
@@ -152,15 +221,36 @@ namespace DynamicSkin {
         private void RefreshEligibility() {
             if (!media.IsVisible || !media.IsEnabled) Close();
         }
-        private void Play() {
-            if (media.Source == null) {
-                try { media.Source = new Uri(activePath, UriKind.Absolute); media.Play(); }
-                catch { failed = true; Close(); }
-            }
+        private bool Shows(string path) {
+            return media.Source != null && String.Equals(media.Source.LocalPath, path, StringComparison.OrdinalIgnoreCase);
         }
+        private void Play() {
+            if (closing && Shows(activePath)) {
+                // The card came back before its video had opened. Keep that player.
+                closing = false;
+                giveUp.Stop();
+            }
+            if (media.Source != null || Open.Count >= MaxPlaying) return;
+            try {
+                opening = true;
+                Open.Add(this);
+                media.Source = new Uri(activePath, UriKind.Absolute);
+                media.Play();
+            } catch { failed = true; Release(); }
+        }
+        // Windows Media can keep a file locked until this process exits when a player
+        // is closed while it is still opening, and the wallpaper then cannot be deleted.
         private void Close() {
             media.Opacity = 0;
-            if (media.Source == null) return;
+            if (media.Source == null || closing) return;
+            if (!opening) { Release(); return; }
+            closing = true;
+            giveUp.Start();
+        }
+        private void Release() {
+            opening = closing = false;
+            giveUp.Stop();
+            Open.Remove(this);
             media.Close();
             media.Source = null;
         }

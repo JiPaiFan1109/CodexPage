@@ -23,5 +23,5 @@ Assert (-not (Test-DreamSkinOverlayPendingVerificationOutput @(Mutate {param($r)
 Assert (-not (Test-DreamSkinOverlayPendingVerificationOutput @('not json'))) 'Malformed output is a failure'
 $text=[IO.File]::ReadAllText($path)
 Assert ($text -match 'if \(-not \$ResultToken -and \(Test-DreamSkinOverlayPendingVerificationOutput') 'Apply transactions must still require full proof'
-Assert ($text -match 'if \(\$LaunchGuard\) \{ \$skinLooksRendered = \$true \}') 'A guard start must never close Codex on a failed check'
+Assert ($text -match 'if \(\$LaunchGuard -or \$WindowOpened\) \{ \$skinLooksRendered = \$true \}') 'A window that Codex already opened must never be closed on a failed check'
 'PASS: a dialog over Codex keeps the installed wallpaper session; apply still requires proof; guard starts never close Codex'

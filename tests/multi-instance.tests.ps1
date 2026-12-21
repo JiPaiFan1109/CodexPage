@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1')
 . (Join-Path $PSScriptRoot '../engine/scripts/multi-instance.ps1')
+# The fixture processes below stand in for the native process query.
+function Get-DreamSkinCodexSnapshot { return @(Get-CimInstance Win32_Process) }
 function Assert($Value,$Message){if(-not $Value){throw $Message}}
 $rotationRoot=Join-Path ([IO.Path]::GetTempPath()) ('monitor-rotation-'+[guid]::NewGuid().ToString('N'))
 try {
@@ -56,7 +58,29 @@ function Start-Process {
   [pscustomobject]@{HasExited=$false;Id=($script:started.Count+200)}
 }
 function Stop-DreamSkinInstanceWorker {param($Worker,[switch]$Remove);$script:stopped+= $Worker.Process.Id;if($Remove){$script:removed++}}
+function Get-DreamSkinMediaManagerMutexName {return $script:mediaMutexName}
+$script:mediaMutexName='Local\CodexPage.Test.'+[guid]::NewGuid().ToString('N')
 try{
+  # Reproduce the gap between engine exit and the manager restoring its files.
+  # A second thread is required because Windows mutexes are recursive.
+  $entered=[Threading.ManualResetEventSlim]::new($false)
+  $release=[Threading.ManualResetEventSlim]::new($false)
+  $manager=[powershell]::Create()
+  try{
+    $null=$manager.AddScript({
+      param($Name,$Entered,$Release)
+      $mutex=[Threading.Mutex]::new($true,$Name)
+      try{$Entered.Set();$null=$Release.Wait(30000)}finally{$mutex.ReleaseMutex();$mutex.Dispose()}
+    }).AddArgument($script:mediaMutexName).AddArgument($entered).AddArgument($release)
+    $async=$manager.BeginInvoke()
+    Assert ($entered.Wait(10000)) 'Fixture manager did not start'
+    Invoke-DreamSkinInstanceMonitor -StateRoot $temp -MaxCycles 1 -PollMilliseconds 0
+    Assert ($script:tick -eq 0 -and $script:started.Count -eq 0) 'Monitor must not recover uncommitted wallpaper data'
+  }finally{
+    $release.Set()
+    if($async){$null=$manager.EndInvoke($async)}
+    $manager.Dispose();$entered.Dispose();$release.Dispose()
+  }
   Invoke-DreamSkinInstanceMonitor -StateRoot $temp -MaxCycles 5 -PollMilliseconds 0
   if(Test-Path (Join-Path $temp 'logs/multi-instance/monitor-error.log')){throw [IO.File]::ReadAllText((Join-Path $temp 'logs/multi-instance/monitor-error.log'))}
   Assert ($script:started.Count -eq 3) 'Must start two secondary workers, reuse them, remove closed instance, and refresh remaining worker on theme commit'

@@ -9,7 +9,7 @@ try{
   foreach($match in [regex]::Matches([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../scripts/skin-manager.xaml')),'x:Name="([^"]+)"')){$controls[$match.Groups[1].Value]=$window.FindName($match.Groups[1].Value)}
   $script:SkinManager=@{Window=$window;Controls=$controls;Busy=$false;PrepareOnly=$false;Connection=[pscustomobject]@{Available=$true;Connected=$false;Reason='';Version='26.1013.4894.0';Message='已安装 Codex 26.1013.4894.0，尚未建立壁纸连接。'}}
   Update-DynamicManagerConnectionBadge
-  Assert ($controls.ConnectionLabel.Text -eq '已找到Codex') 'Known Store install is still labelled missing'
+  Assert ($controls.ConnectionLabel.Text -eq '已找到 Codex') 'Known Store install is still labelled missing'
   Show-DynamicManagerConfirmation -Title 'Codex 连接未完成' -Message '未能建立 Codex 换肤连接，请保存工作并关闭 Codex，再点击图标重试。仍失败时，请提供日志供排查。' -Action {} -AcceptText '知道了' -NoticeOnly
   Assert ($controls.ConfirmCancelButton.Visibility -eq 'Collapsed') 'Failure details need acknowledgement, not an unused cancel action'
   Complete-DynamicManagerConfirmation $true

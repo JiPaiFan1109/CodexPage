@@ -65,13 +65,14 @@ function Read-DynamicSignedUpdate {
 }
 
 function Assert-DynamicUpdateFile {
-  param([string]$Path,$Manifest)
+  param([string]$Path,$Manifest,[switch]$Installed)
+  $mismatch=if($Installed){'安装后的版本校验失败，请修复安装。'}else{'更新包校验失败，原有程序未被替换。'}
   $stream=[IO.File]::OpenRead($Path);$sha=$null
   try{
-    if($stream.Length -ne $Manifest.size){throw '更新包校验失败，原有程序未被替换。'}
+    if($stream.Length -ne $Manifest.size){throw $mismatch}
     $sha=[Security.Cryptography.SHA256]::Create()
     $hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant()
-    if($hash -ine $Manifest.sha256){throw '更新包校验失败，原有程序未被替换。'}
+    if($hash -ine $Manifest.sha256){throw $mismatch}
   }finally{if($sha){$sha.Dispose()};$stream.Dispose()}
 }
 
@@ -273,7 +274,7 @@ function Assert-DynamicUpdateNotCancelled {
 }
 
 function Get-DynamicSetupFailureMessage {
-  param([int]$Code,[string]$LogPath)
+  param([int]$Code,[string]$LogPath,[switch]$AsFailure)
   $reason=switch($Code){
     1 {'安装程序无法初始化，请重新下载安装包。'}
     2 {'安装已取消，尚未开始替换文件。'}
@@ -302,8 +303,9 @@ function Get-DynamicSetupFailureMessage {
   $failure=Get-DynamicUserFailure $reason Install
   if($failure.Code -eq 'unknown'){
     $codeMap=@{1='G22';2='G23';3='G24';4='G25';5='G26';6='G26';7='G27';8='G28'}
-    if($codeMap.ContainsKey($Code)){return ((Get-DynamicMessageCatalog)|Where-Object Code -eq $codeMap[$Code]|Select-Object -First 1).Message}
+    if($codeMap.ContainsKey($Code)){$failure=(Get-DynamicMessageCatalog)|Where-Object Code -eq $codeMap[$Code]|Select-Object -First 1}
   }
+  if($AsFailure){return $failure}
   return $failure.Message
 }
 
@@ -319,7 +321,7 @@ function Assert-DynamicInstalledUpdate {
     $name=[string]$entry.path
     if($name -notmatch '^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*$' -or $name.Split('/') -contains '..' -or $seen.ContainsKey($name) -or $entry.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw '安装文件清单无效。'}
     $seen[$name]=$true
-    Assert-DynamicUpdateFile (Join-Path $Root $name) $entry
+    Assert-DynamicUpdateFile (Join-Path $Root $name) $entry -Installed
   }
   foreach($required in @('VERSION','CodexSkinManager.exe','scripts/manage-background.ps1','scripts/skin-manager.ps1','engine/runtime/node/node.exe')){if(-not $seen.ContainsKey($required)){throw ('安装文件清单缺少 '+$required)}}
 }
@@ -342,7 +344,12 @@ function Remove-DynamicStaleUpdateStages {
     try{
       $owner=Join-Path $folder.FullName 'owner.json'
       $items=@(Get-ChildItem -LiteralPath $folder.FullName -Force)
-      if(@($items | Where-Object {$_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}).Count){continue}
+      # A failed installation keeps its reason in "logs". Any other folder is not ours.
+      $logs=@($items | Where-Object {$_.PSIsContainer -and $_.Name -eq 'logs'})
+      $records=@($logs | ForEach-Object {Get-ChildItem -LiteralPath $_.FullName -Force})
+      if(@($records | Where-Object {$_.Name -notmatch '^update-error\.log(\.previous)?$'}).Count){continue}
+      $items=@($items | Where-Object {$_.Name -ne 'logs'})
+      if(@($items+$logs+$records | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -or @($items+$records | Where-Object PSIsContainer).Count){continue}
       if(Test-Path -LiteralPath $owner){
         if((Get-Item -LiteralPath $owner).Length -gt 16KB){continue}
         if(([IO.File]::ReadAllText($owner)|ConvertFrom-Json).InstallRoot -ine [IO.Path]::GetFullPath($InstallRoot)){continue}
@@ -357,7 +364,8 @@ function Remove-DynamicStaleUpdateStages {
       }
       $lease=[IO.File]::Open((Join-Path $folder.FullName '.lease'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
       # Only files beside the active lease: no recursive deletion through unchecked paths.
-      foreach($item in $items){if($item.Name -ne '.lease'){Remove-Item -LiteralPath $item.FullName -Force}}
+      foreach($item in $items+$records){if($item.Name -ne '.lease'){Remove-Item -LiteralPath $item.FullName -Force}}
+      foreach($item in $logs){[IO.Directory]::Delete($item.FullName)}
       $lease.Dispose();$lease=$null
       Remove-Item -LiteralPath (Join-Path $folder.FullName '.lease') -Force
       if(-not @(Get-ChildItem -LiteralPath $folder.FullName -Force).Count){Remove-Item -LiteralPath $folder.FullName}

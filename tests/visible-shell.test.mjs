@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
-import { verifySession } from '../engine/scripts/injector.mjs';
+import { verifySession, oneShotSucceeded } from '../engine/scripts/injector.mjs';
 const version=(await fs.readFile(new URL('../engine/VERSION',import.meta.url),'utf8')).trim();
 function fixture(hasVisibleShell,imageReady=true,baseState='thread',mutate=()=>{}){
   const node=(width,height)=>({isConnected:true,getBoundingClientRect:()=>({x:0,y:0,width,height,right:width,bottom:height}),querySelectorAll:()=>[]});
@@ -44,13 +44,30 @@ test('new Codex home verifies from visible shell and composer when the retired h
   assert.equal(result.pass,true);
 });
 
+test('the start page of the ChatGPT mode verifies whatever colours its suggestions have',async()=>{
+  const result=await verifySession(fixture(true,true,'thread',context=>{
+    const box=(width,height,more={})=>({isConnected:true,getBoundingClientRect:()=>({x:0,y:0,width,height,right:width,bottom:height}),querySelectorAll:()=>[],childNodes:[],children:[],...more});
+    const label=box(200,20,{color:'grey',textContent:'x',childNodes:[{nodeType:3,textContent:'x'}]});
+    const button=box(300,40,{querySelectorAll:()=>[label]});
+    const suggestions=box(700,200,{querySelectorAll:s=>s==='button'?[button]:[]});
+    const home=box(800,600,{querySelector:s=>s.includes('home-suggestions')?suggestions:null});
+    suggestions.closest=s=>s==='[role="main"]'?home:null;
+    const select=context.document.querySelectorAll,style=context.getComputedStyle;
+    context.document.querySelectorAll=s=>s.includes('home-suggestions')?[suggestions]:select(s);
+    context.getComputedStyle=node=>({...style(),color:node.color??'white'});
+  }),'test-target');
+  assert.equal(result.homePresent,true);
+  assert.equal(result.suggestionLabelColorsMatch,false);
+  assert.equal(result.pass,true);
+});
+
 const checkCases = {
   installed: ({document}) => { document.documentElement.getAttribute = () => null; },
   version: ({window}) => { window.__CODEX_DREAM_SKIN_STATE__.version = 'old'; },
   stylePresent: ({document}) => { document.adoptedStyleSheets = []; },
   pollution: ({document}) => {
     const select = document.querySelectorAll;
-    document.querySelectorAll = selector => selector === '[class]' ? [{classList:['dream-test']}] : select(selector);
+    document.querySelectorAll = selector => selector === '[class*="dream-"]' ? [{classList:['dream-test']}] : select(selector);
   },
   overflowX: ({document}) => { document.documentElement.scrollWidth++; },
   documentPass: ({document}) => { document.visibilityState = 'hidden'; document.hidden = true; },
@@ -95,4 +112,44 @@ test('verification reports simultaneous failures', async () => {
   }), 'test-target', null, null, true);
   assert.equal(result.pass, false);
   assert.deepEqual(Array.from(result.failedChecks), ['documentPass', 'viewportPass', 'videoPass']);
+});
+
+test('a verified visible window tolerates only a matching, hidden, decoded sibling', async () => {
+  const passed=oneShotSucceeded;
+  const check = async (hidden,mutate=()=>{}) => ({ result:await verifySession(
+    fixture(true,true,'thread',c=>{
+      Object.assign(c.window.__CODEX_DREAM_SKIN_STATE__,{themeId:'custom',revision:'abc'});
+      if(hidden)checkCases.documentPass(c);
+      mutate(c);
+    }), 'test-target','custom','abc') });
+  const visible=await check(false), hidden=await check(true);
+  assert.ok(visible.result.pass && !hidden.result.pass);
+  assert.ok(passed([visible,hidden]));
+  assert.ok(passed([hidden,visible],'once'));
+  assert.ok(!passed([hidden,hidden]));
+  assert.ok(!passed([visible,{error:'target closed'}]));
+  for(const [name,mutate] of Object.entries(checkCases)){
+    if(name==='documentPass'||name==='videoPass')continue;
+    assert.ok(!passed([visible,await check(true,mutate)]),name);
+  }
+  const sibling=(overrides)=>passed([visible,{result:{...hidden.result,...overrides}}]);
+  assert.ok(!sibling({revision:'wrong'}));
+  assert.ok(!sibling({lastSampleErrorKind:'timeout'}));
+  const minimized={failedChecks:['windowPass','documentPass'],nativeWindow:{state:'minimized',bound:true,reason:'window-not-visible'}};
+  assert.ok(sibling(minimized));
+  // Headless Edge keeps the document visible when its CDP window is minimized.
+  const nativeOnly={...minimized,failedChecks:['windowPass'],documentHidden:false,documentVisibility:'visible'};
+  assert.ok(sibling(nativeOnly),'a confirmed native minimization should not require a matching visibility event');
+  assert.ok(!sibling({...nativeOnly,failedChecks:['windowPass','imageReady']}));
+  assert.ok(!sibling({...nativeOnly,nativeWindow:{...nativeOnly.nativeWindow,bound:false}}));
+  assert.ok(!sibling({...nativeOnly,failedChecks:['windowPass','videoPass'],video:{expected:true,present:true,ready:true}}));
+  assert.ok(!sibling({...nativeOnly,revision:'old'}));
+  assert.ok(!passed([{result:{...hidden.result,...nativeOnly}}]));
+  assert.ok(!sibling({...minimized,nativeWindow:{reason:'window-bounds-too-small'}}));
+  const paused={...minimized,failedChecks:[...minimized.failedChecks,'videoPass'],video:{expected:true,present:true,ready:true,playing:false}};
+  assert.ok(sibling(paused));
+  assert.ok(!sibling({...paused,video:{...paused.video,ready:false}}));
+  assert.ok(!sibling({failedChecks:['documentPass','unknown']}));
+  assert.ok(passed([{result:true}],'remove'));
+  assert.ok(!passed([visible,hidden],'remove'));
 });

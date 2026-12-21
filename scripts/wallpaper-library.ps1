@@ -100,7 +100,8 @@ function Get-DynamicWallpaperPaths {
 }
 
 function Invoke-DynamicWallpaperLock {
-  param([string]$StateRoot,[scriptblock]$Action,[ValidateRange(0,60000)][int]$TimeoutMilliseconds=10000)
+  param([string]$StateRoot,[scriptblock]$Action,[ValidateRange(0,60000)][int]$TimeoutMilliseconds=10000,
+        [switch]$WaitForRelease,[hashtable]$Cancellation)
   $canonical = [IO.Path]::GetFullPath($StateRoot).TrimEnd('\').ToLowerInvariant()
   $hasher = [Security.Cryptography.SHA256]::Create()
   try { $digest = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical)))).Replace('-','') } finally { $hasher.Dispose() }
@@ -108,7 +109,14 @@ function Invoke-DynamicWallpaperLock {
   $mutex = [Threading.Mutex]::new($false,"Local\CodexDynamicSkin.$sid.Wallpapers.$digest")
   $held=$false
   try {
-    try { $held=$mutex.WaitOne($TimeoutMilliseconds) } catch [Threading.AbandonedMutexException] { $held=$true }
+    # Only a verified background download can opt into a cancellable wait.
+    # Keep the original timeouts (including zero for UI writes) for every other caller.
+    $interval=if($WaitForRelease){200}else{$TimeoutMilliseconds}
+    do{
+      if($Cancellation -and $Cancellation.Cancel){throw [OperationCanceledException]::new()}
+      try { $held=$mutex.WaitOne($interval) } catch [Threading.AbandonedMutexException] { $held=$true }
+    }while(!$held -and $WaitForRelease)
+    if($Cancellation -and $Cancellation.Cancel){throw [OperationCanceledException]::new()}
     if(-not $held){ throw [TimeoutException]::new('另一个壁纸管理操作正在进行，请稍后重试。') }
     & $Action
   } finally { if($held){$mutex.ReleaseMutex()}; $mutex.Dispose() }
@@ -241,7 +249,7 @@ function Switch-DynamicWallpaperOrder {
     $items=@(Get-DynamicWallpaperItems $StateRoot)
     $ids=@($items|ForEach-Object {$_.Id})
     $first=[array]::IndexOf($ids,$FirstId);$second=[array]::IndexOf($ids,$SecondId)
-    if($first -lt 0 -or $second -lt 0){throw '壁纸已被移除，请刷新后重试。'}
+    if($first -lt 0 -or $second -lt 0){throw '壁纸已被移除，请按 F5 刷新后重试。'}
     if($first -eq $second){return}
     $ids[$first]=$SecondId;$ids[$second]=$FirstId
     $path=Join-Path (Get-DynamicWallpaperPaths $StateRoot).Library 'order.json'
@@ -380,6 +388,43 @@ function Import-DynamicWallpaper {
   }
 }
 
+function Import-DynamicWallpaperBatch {
+  # Import files one after another. A file that cannot be used must not cost the
+  # others, so its reason is collected instead of ending the batch.
+  param([string[]]$Paths,[string]$StateRoot,[scriptblock]$Report,[hashtable]$Cancellation)
+  $total=$Paths.Count
+  $outcome=[pscustomobject]@{Total=$total;FirstId=$null;Added=0;Known=0;Failed=@();Skipped=0;Cancelled=$false}
+  for($index=0;$index -lt $total;$index++){
+    if($Cancellation -and $Cancellation.Stop){$outcome.Skipped=$total-$index;break}
+    $path=$Paths[$index]
+    $step=$Report
+    if($Report -and $total -gt 1){
+      $place='（{0}/{1}）' -f ($index+1),$total
+      & $Report ('@stage:'+(20+[int][Math]::Floor(70*$index/$total)))
+      & $Report ($place+'正在导入…')
+      # Transfer progress of the converter keeps its own format.
+      $step={param($message) if([string]$message -like '@*'){& $Report $message}else{& $Report ($place+$message)}}.GetNewClosure()
+    }
+    try{
+      $result=Import-DynamicWallpaper $path (Get-DynamicImportKind $path) $StateRoot $step
+      if(!$outcome.FirstId){$outcome.FirstId=$result.Item.Id}
+      if($result.AlreadyExists){$outcome.Known++}else{$outcome.Added++}
+    }catch{
+      if($total -eq 1){throw}
+      if(Test-DynamicOperationCancelled $_.Exception){
+        $outcome.Cancelled=$true;$outcome.Skipped=$total-$index
+        break
+      }
+      $failure=Get-DynamicUserFailure $_.Exception Import
+      $null=Write-DynamicMessageDiagnostic $StateRoot $failure
+      $outcome.Failed+=[pscustomobject]@{Name=[IO.Path]::GetFileName($path);Message=$failure.Message}
+      # The remaining files would fail for the same reason.
+      if($failure.Code -eq 'disk-full'){$outcome.Skipped=$total-$index-1;break}
+    }
+  }
+  return $outcome
+}
+
 function Read-DynamicCurrentVideo {
   param([string]$StateRoot)
   $path=Join-Path $StateRoot 'video-theme.json'
@@ -416,12 +461,13 @@ function Get-DynamicWallpaperStatus {
 }
 
 function Use-DynamicWallpaper {
-  param([string]$StateRoot,[string]$Id,[scriptblock]$Apply)
+  param([string]$StateRoot,[string]$Id,[scriptblock]$Apply,[scriptblock]$Report)
   Invoke-DynamicWallpaperLock $StateRoot {
     $item=Get-DynamicWallpaperItem $StateRoot $Id
     if(-not $item.IsAvailable){throw $item.Error}
     Assert-DreamSkinNoReparseComponents -Path $item.MediaPath
     if((Get-FileHash -LiteralPath $item.MediaPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $item.Sha256){throw '壁纸文件内容已改变，请重新导入。'}
+    if($Report){& $Report '@stage:42'; & $Report '正在检查壁纸预览…'}
     $preview=$item.MediaPath
     if($item.Kind -eq 'Image'){Assert-DreamSkinImageFile -Path $item.MediaPath}
     else {
@@ -434,8 +480,29 @@ function Use-DynamicWallpaper {
       if((Get-FileHash -LiteralPath $source.path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $source.sha256){throw 'Steam 源文件内容已改变，请刷新壁纸库。'}
     }
     $prepared=[pscustomobject]@{Kind=$item.Kind;Path=$item.MediaPath;Preview=$preview;Size=$item.Size;Sha256=$item.Sha256;External=$item.External;SourceDependencies=$item.SourceDependencies;SteamCacheId=$item.Id;ImageOpacity=(1-[Math]::Max(0.0,($item.PreviewLevel-50)/50.0));ImageShade=([Math]::Min(1.0,$item.PreviewLevel/50.0))}
+    if($Report){& $Report '@stage:45'; & $Report '正在准备壁纸配置…'}
     Set-DynamicBackground -Prepared $prepared -StateRoot $StateRoot -Apply $Apply
     return $item
+  }
+}
+
+function Remove-DynamicWallpaperDirectory {
+  param([string]$Directory)
+  # Windows Media and scanners let go of a video a moment after the gallery closed
+  # it. Remove the media first and its record last: a lasting lock then leaves the
+  # wallpaper complete, so it keeps its name and can be deleted later.
+  $order={switch($_.Name){'item.json'{2}'thumbnail.png'{1}default{0}}}
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  while([IO.Directory]::Exists($Directory)){
+    try{
+      foreach($file in @(Get-ChildItem -LiteralPath $Directory -File -Force|Sort-Object $order)){Remove-Item -LiteralPath $file.FullName -Force}
+      Remove-Item -LiteralPath $Directory -Recurse -Force
+    }catch{
+      # 145: a file that another program is still closing keeps the folder in use.
+      $code=$_.Exception.GetBaseException().HResult -band 0xffff
+      if($code -notin 5,32,33,145 -or $clock.Elapsed.TotalSeconds -ge 15){throw}
+      Start-Sleep -Milliseconds 200
+    }
   }
 }
 
@@ -454,7 +521,7 @@ function Remove-DynamicWallpaper {
         Assert-DreamSkinNoReparseComponents -Path $child.FullName
         if($child.PSIsContainer){throw '壁纸目录含未知子目录，不能自动删除。'}
       }
-      Remove-Item -LiteralPath $directory -Recurse -Force
+      Remove-DynamicWallpaperDirectory $directory
     }
   }
 }

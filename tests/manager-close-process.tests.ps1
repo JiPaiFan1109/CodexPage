@@ -37,13 +37,21 @@ try{
     $process=[Diagnostics.Process]::Start($info)
     try{
       $null=$process.Handle
-      if(-not $process.WaitForExit(60000)){$process.Kill();throw ('Manager host stayed alive after close: '+$scenario)}
+      # How fast the host starts depends on the machine. Time it separately, so a
+      # slow start is never reported as a window that did not close.
+      $marker=Join-Path $state 'close-requested'
+      $starting=[Diagnostics.Stopwatch]::StartNew()
+      while(-not [IO.File]::Exists($marker) -and -not $process.WaitForExit(50)){
+        if($starting.Elapsed.TotalSeconds -ge 180){try{$process.Kill()}catch{};throw ('Manager host never reached its close request: '+$scenario)}
+      }
+      $startup=[int]$starting.Elapsed.TotalSeconds
+      if(-not $process.WaitForExit(5000)){try{$process.Kill()}catch{};throw ('Manager host stayed alive after close: '+$scenario)}
       $process.WaitForExit()
       $message=$process.StandardError.ReadToEnd()+$process.StandardOutput.ReadToEnd()
-      $marker=Join-Path $state 'close-requested'
       if($process.ExitCode -ne 0 -or -not(Test-Path $marker)){throw ('Manager failed before a verified close: '+$scenario+' '+$message)}
-      if(([datetime]::UtcNow-(Get-Item $marker).LastWriteTimeUtc).TotalSeconds -gt 5){throw ('Manager exit was delayed by a worker: '+$scenario)}
-      Write-Output ('PASS real manager host exits after close with '+$scenario+' pending')
+      $closing=($process.ExitTime.ToUniversalTime()-(Get-Item $marker).LastWriteTimeUtc).TotalSeconds
+      if($closing -gt 5){throw ('Manager exit was delayed by a worker: '+$scenario)}
+      Write-Output ('PASS real manager host exits after close with '+$scenario+' pending (started in '+$startup+' s, closed in '+$closing.ToString('0.0',[Globalization.CultureInfo]::InvariantCulture)+' s)')
     }finally{$process.Dispose()}
   }
 }finally{

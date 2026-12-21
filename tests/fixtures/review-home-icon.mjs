@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 const [playwright, executablePath, output] = process.argv.slice(2);
 const bundle = await readFile(new URL('../../engine/minecodex/renderer-bundle.js', import.meta.url), 'utf8');
 const contract = JSON.parse(await readFile(new URL('../../engine/assets/selectors.json', import.meta.url), 'utf8'));
+const wallpaper = await readFile(new URL('../../engine/assets/earth-background.css', import.meta.url), 'utf8');
 const browser = await createRequire(import.meta.url)(resolve(playwright)).chromium.launch({ executablePath, headless:true });
 const errors = [], checks = [];
 try {
@@ -116,6 +117,51 @@ try {
       assert.equal(await shown('#art'),!hide);
       assert.equal(await page.locator('[data-minecodex-overlay]').count(),1);
     }
+    // Codex keeps the conversation that was left, with its header, but without a box.
+    // Modules must stay below the header that is really there.
+    if(mode==='frame'){
+      const top=await page.evaluate(async()=>{
+        document.querySelector('#frame').insertAdjacentHTML('afterbegin','<div class="kept" style="display:none"><header data-app-shell-header-edge-scroll style="height:40px"></header></div>'+
+          '<header class="kept" data-app-shell-titlebar style="position:absolute;top:30px;height:46px;width:100%"></header>');
+        entry.refresh();
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const value=document.querySelector('[data-minecodex-overlay]').style.getPropertyValue('--minecodex-widget-top');
+        for(const node of document.querySelectorAll('.kept'))node.remove();
+        entry.refresh();
+        return value;
+      });
+      assert.equal(top,'86px');
+    }
+    // The ChatGPT mode of the app has the same start page without the icon. Its
+    // headline and the line below stay, readable on the artwork.
+    await page.evaluate(()=>{
+      const home=document.querySelector('#home');
+      window.codexHome=home.innerHTML;
+      home.innerHTML='<div><div class="heading-xl">我们从哪里开始？</div><i></i><p>临时聊天不会保存</p><section class="group/home-suggestions" style="color:var(--color-text-secondary,#777)">建议<button style="color:var(--color-text)">写一封邮件</button></section></div>';
+      entry.refresh();
+    });
+    await tick();
+    const plain=await page.locator('#home').evaluate(el=>[...el.querySelectorAll('.heading-xl, p, section')].map(n=>{const s=getComputedStyle(n);return [s.color,s.textShadow!=='none',s.display];}));
+    assert.equal(await page.locator('[data-minecodex-overlay]').count(),1);
+    assert.deepEqual(plain,Array(3).fill(mode==='direct'?['rgb(203, 203, 210)',false,'block']:['rgb(249, 251, 255)',true,'block']).with(2,mode==='direct'?['rgb(119, 119, 119)',false,'block']:['rgb(249, 251, 255)',true,'block']));
+    if(mode==='frame')await page.screenshot({path:join(output,'chatgpt-home.png')});
+    if(mode!=='direct'){
+      // The styles of an ordinary wallpaper give suggestions the ground of the appearance.
+      const sheet=await page.addStyleTag({content:wallpaper});
+      for(const shell of ['light','dark']){
+        const tile=await page.evaluate(shell=>{
+          Object.assign(document.documentElement.dataset,{dreamSkin:'active',dreamShell:shell});
+          const {backgroundColor,color}=getComputedStyle(document.querySelector('#home section button'));
+          return [backgroundColor,color];
+        },shell);
+        assert.deepEqual(tile,['rgba(8, 15, 26, 0.58)','rgb(249, 251, 255)'],'Suggestions must stay readable in the '+shell+' appearance');
+      }
+      await sheet.evaluate(el=>el.remove());
+      await page.evaluate(()=>{ for(const key of ['dreamSkin','dreamShell'])delete document.documentElement.dataset[key]; });
+    }
+    await page.evaluate(()=>{ document.querySelector('#home').innerHTML=codexHome; entry.refresh(); });
+    await tick();
+    assert.equal(await page.locator('[data-minecodex-plain-home]').count(),0);
     await page.evaluate(()=>entry.dispose());
     assert.ok(await shown('#art'));
     assert.equal(await page.locator('[data-minecodex-overlay]').count(),0);

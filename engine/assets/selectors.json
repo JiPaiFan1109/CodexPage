@@ -53,8 +53,9 @@
     ]
   },
   "appearanceSignal": {
-    "dark": "html.electron-dark",
-    "light": "html.electron-light",
+    "dark": "html:is(.electron-dark, [data-theme=\"dark\"])",
+    "light": "html:is(.electron-light, [data-theme=\"light\"])",
+    "notes": "Codex 26.1215 起去掉了 electron-dark/light 类，只在 html[data-theme] 标明明暗",
     "warning": "html.electron-opaque 随窗口聚焦/毛玻璃状态闪动，与明暗无关，禁止用作外观信号"
   },
   "scopeVocabulary": {

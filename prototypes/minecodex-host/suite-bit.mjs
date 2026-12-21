@@ -34,9 +34,6 @@ export async function bit({ embedded, launch, track, todo, send, HOME_CHAT }) {
     { id: 'glint', name: '桥上灯火', type: 'shape', scenes: HOME_CHAT, x: 57, y: 64, w: 39, h: 12, opacity: .42,
       props: { kind: 'blob', color: '@gold', blur: 26 }, blend: 'screen', react: { done: 'only' },
       motion: { enter: 'fade', ed: .35, loop: 'breathe', speed: .8 } },
-    { id: 'ember', name: '星火', type: 'particles', scenes: HOME_CHAT, y: 8, h: 65, opacity: .75,
-      props: { kind: 'firefly', count: 16, speed: .31, size: .53, wind: .1, color: '@gold' },
-      react: { thinking: 'speed', done: 'glow', error: 'hide' } },
     media('signature', '校标水印', 'amarkd', { region: 'side', scenes: HOME_CHAT, x: 19, y: 66, w: 62, h: 27, opacity: .11 }),
     { id: 'shade', name: '对话衬底', type: 'gradient', scenes: ['chat'], region: 'main', opacity: .62,
       props: { kind: 'linear', c1: '#061d18', c2: '#061d18', c3: '#07281e', angle: 93 } },
@@ -86,12 +83,11 @@ export async function bit({ embedded, launch, track, todo, send, HOME_CHAT }) {
   ]);
   return { raw: {
     v: 1, meta: { name: '北理工', author: '北理学子', nick: '北理人', license: 'remix', tags: ['北理工', '延河', '星轨'],
-      desc: '群山上方，星盘缓缓对准校徽。思考时星火加速，完成时桥灯照亮河面。' },
+      desc: '群山上方，星盘缓缓对准校徽。完成时桥灯照亮河面。' },
     theme: { look: 'bit', ink: 'dark', accent: '#f2ce80', panel: '#05251f', panelA: .13, sideA: .71,
       blur: 0, radius: 13, font: 'sans', bubble: 'glass', input: 'card', hideGreeting: true },
     palette: [{ id: 'gold', name: '星火金', v: '#f5d995' }],
     assets, layers: [...layers, ...opening], launch: { duration, skip: true, when: 'always', style: 'bit' },
-    params: [{ key: 'theme.accent', label: '主题色' }, { key: 'palette.#gold.v', label: '星火颜色' },
-      { key: 'layers.#ember.props.count', label: '星火数量' }],
+    params: [{ key: 'theme.accent', label: '主题色' }, { key: 'palette.#gold.v', label: '灯火颜色' }],
   } };
 }

@@ -75,6 +75,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
+| 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | Codex opens faster, support for Codex 26.1215, clearer wallpapers in light mode, and drag-and-drop import |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | New icon and percentage for loading and downloads, plus a fix for the white flash in the gallery in dark mode |
 | 2026-12-18 | [4.1.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.1) | Slow update windows stay responsive and can be cancelled after the former 15-second limit |
 | 2026-12-17 | [4.1.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.0) | Combined library and projects, favorites, search and more reliable appearance restoration |
@@ -88,7 +89,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | Clearer messages, retry actions and copyable error details |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | Animated thumbnails and three video wallpapers |
 
-[4.1.2 release notes](docs/releases/v4.1.2.en.md) · [Full changelog](CHANGELOG.md)
+[4.2.0 release notes](docs/releases/v4.2.0.en.md) · [Full changelog](CHANGELOG.md)
 
 ## Media and troubleshooting
 

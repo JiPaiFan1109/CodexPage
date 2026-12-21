@@ -47,7 +47,8 @@ function Start-DynamicCloudJob {
     Update-DynamicCloudCards
   }
   $body = {
-    param($InstallRoot, $StateRoot, $ModuleRoot, $Kind, $Id, $Queue)
+    param($InstallRoot, $StateRoot, $ModuleRoot, $Kind, $Id, $Queue, $Cancellation)
+    $script:DynamicCloudCancellation = $Cancellation
     $ErrorActionPreference = 'Stop'
     . (Join-Path $ModuleRoot 'media.ps1'); Initialize-DynamicMedia -InstallRoot $InstallRoot
     . (Join-Path $ModuleRoot 'wallpaper-library.ps1')
@@ -64,11 +65,12 @@ function Start-DynamicCloudJob {
   $worker = $runspace = $null
   try {
     $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $cancel = [hashtable]::Synchronized(@{ Cancel = $false; Request = $null })
     $worker = [PowerShell]::Create()
     $runspace = [RunspaceFactory]::CreateRunspace(); $runspace.ApartmentState = 'STA'; $runspace.Open()
     $worker.Runspace = $runspace
-    $null = $worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Kind).AddArgument($id).AddArgument($queue)
-    $ui.CloudJob = @{ Worker = $worker; Runspace = $runspace; Queue = $queue; Async = $worker.BeginInvoke(); Kind = $Kind; Id = $id }
+    $null = $worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Kind).AddArgument($id).AddArgument($queue).AddArgument($cancel)
+    $ui.CloudJob = @{ Cancellation = $cancel; Worker = $worker; Runspace = $runspace; Queue = $queue; Async = $worker.BeginInvoke(); Kind = $Kind; Id = $id }
   } catch {
     if ($worker) { $worker.Dispose() }
     if ($runspace) { $runspace.Dispose() }
@@ -132,10 +134,13 @@ function Complete-DynamicCloudWork {
     if ($failure) {
       $ui.CloudProgress.Remove($job.Id)
       Update-DynamicCloudCards
-      $text = [string]$failure.Message
-      if ($failure.InnerException) { $text = [string]$failure.InnerException.Message }
-      # Our own messages are already written for users; anything else gets a plain explanation.
-      if ($text -notmatch '[一-鿿]') { $text = '下载失败，请检查网络后重试。已下载的部分会保留。' }
+      # Localized system errors can still contain URLs, account names or file paths.
+      $diagnosis = Get-DynamicUserFailure $failure CloudDownload
+      $text = switch -Regex ($diagnosis.Code) {
+        '^unknown$' { '壁纸下载未完成，请稍后重试。' }
+        '^(network|G11(-404|-500)?)$' { '暂时无法连接云端，已下载的部分会保留，请稍后重试。' }
+        default { $diagnosis.Message }
+      }
       Show-DynamicManagerToast $text Error
     } else {
       $ui.CloudProgress[$job.Id] = 100
@@ -201,7 +206,19 @@ function Stop-DynamicCloudWork {
   if ($ui.CloudReady) { $ui.CloudReady.Clear() }
   $job = $ui.CloudJob
   if (-not $job) { return }
-  # A partial download stays on disk and continues next time.
-  try { if (-not $job.Async.IsCompleted) { $null = $job.Worker.BeginStop($null, $null) } else { $job.Worker.Dispose(); $job.Runspace.Dispose() } } catch { }
+  # Stop the HTTP call itself. BeginStop alone cannot interrupt GetResponse or Read.
+  if ($job.Cancellation) {
+    $job.Cancellation.Cancel = $true
+    $request = $job.Cancellation.Request
+    if ($request) {
+      # Only a network read can be abandoned here, never an in-progress library commit.
+      $ui.ExitAfterWorkerStop = $true
+      try { $request.Abort() } catch { }
+    }
+  }
+  try {
+    if (-not $job.Async.IsCompleted) { $null = $job.Worker.BeginStop($null, $null) }
+    else { $job.Worker.Dispose(); $job.Runspace.Dispose() }
+  } catch { }
   $ui.CloudJob = $null
 }

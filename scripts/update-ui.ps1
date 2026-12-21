@@ -19,13 +19,14 @@ function Set-DynamicUpdateDialog {
     $card.BeginAnimation([Windows.UIElement]::OpacityProperty,[Windows.Media.Animation.DoubleAnimation]::new(0.65,1,[Windows.Duration]::new([timespan]::FromMilliseconds(140))))
   }
   if($Mode -eq 'Notice'){$c.InstallUpdateButton.Content='下载并更新'}
-  if($changed){if($Mode -eq 'Message'){$c.LaterUpdateButton.Focus()|Out-Null}else{$c.InstallUpdateButton.Focus()|Out-Null}}
+  if($changed -and $c.ConfirmationOverlay.Visibility -ne 'Visible'){if($Mode -eq 'Message'){$c.LaterUpdateButton.Focus()|Out-Null}else{$c.InstallUpdateButton.Focus()|Out-Null}}
 }
 
 function Close-DynamicUpdateDialog {
   $ui=$script:SkinManager
   $ui.Controls.UpdateBanner.Visibility='Collapsed'
-  if($ui.UpdatePreviousFocus){[Windows.Input.Keyboard]::Focus($ui.UpdatePreviousFocus)|Out-Null;$ui.UpdatePreviousFocus=$null}
+  if($ui.UpdatePreviousFocus -and $ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible'){[Windows.Input.Keyboard]::Focus($ui.UpdatePreviousFocus)|Out-Null}
+  $ui.UpdatePreviousFocus=$null
 }
 
 function Set-DynamicUpdateProgress {
@@ -41,7 +42,7 @@ function Set-DynamicUpdateProgress {
   }
   $heading=($Message -replace '[…\.\s]*\d{1,3}%','').TrimEnd([char[]]'… ')
   $ui.Controls.UpdateText.Text=$heading
-  $hint=if($ui.UpdateOperation -eq 'Check'){'正在检查是否有新版本，尚未下载或安装。'}else{'下载后将检查安装文件并自动安装，壁纸库与设置会保留。'}
+  $hint=if($ui.UpdateOperation -eq 'Check'){'本次只检查版本，不会自动下载或安装。'}else{'校验通过后将自动安装，壁纸库和设置会保留。'}
   Set-DynamicUpdateDialog Progress $heading $hint
   $bar=$ui.Controls.UpdateProgress
   $bar.Visibility='Visible'
@@ -49,12 +50,17 @@ function Set-DynamicUpdateProgress {
   if($match.Success){$Stage=[int]$match.Groups[1].Value}
   # A transferred payload still requires verification and a successful handoff.
   $bar.Value=[Math]::Max(0,[Math]::Min(99,$Stage))
-  $ui.Controls.UpdateStageDetail.Text=if($match.Success){'下载完成后会检查文件并自动安装'}elseif($ui.UpdateOperation -eq 'Check'){'正在核对版本信息'}else{''}
+  $ui.Controls.UpdateStageDetail.Text=''
 }
 
 function Show-DynamicUpdateNotice {
   $ui=$script:SkinManager
   if(-not $ui.AvailableUpdate){return}
+  if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -or ($ui.Busy -and !$ui.UpdateManual)){
+    $ui.PendingUpdateNotice=$true
+    return
+  }
+  $ui.PendingUpdateNotice=$false
   $ui.Controls.UpdateText.Text='新版本 '+$ui.AvailableUpdate.version+'    当前版本：'+$ui.AppVersion
   $ui.Controls.UpdateNotes.Text=$ui.AvailableUpdate.notes
   $ui.Controls.UpdateVersionText.Text=('新版本 {0}    ·    当前版本 {1}' -f $ui.AvailableUpdate.version,$ui.AppVersion)
@@ -79,7 +85,7 @@ function Start-DynamicUpdateWork {
   $ui.UpdateCancellation=[hashtable]::Synchronized(@{Cancel=$false;Request=$null})
   if($Operation -eq 'Download'){
     Save-DynamicManagerOpacity
-    if($ui.PendingOpacity){Show-DynamicManagerToast '背景强度尚未保存。请先返回预览并重试保存，再更新。' Error;return}
+    if($ui.PendingOpacity){Close-DynamicUpdateDialog;Show-DynamicManagerToast '背景强度尚未保存。请先返回预览并重试保存，再更新。' Error;return}
     $ui.Controls.InstallUpdateButton.Content='取消下载'
   }
   $ui.UpdateOperation=$Operation;$ui.UpdateManual=[bool]$Manual
@@ -167,7 +173,11 @@ function Complete-DynamicUpdateWork {
       else{$ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion}
     }
   }catch{
-    if(($ui.UpdateManual -or $ui.UpdateOperation -eq 'Download') -and -not $ui.UpdateCancellation.Cancel){Close-DynamicUpdateDialog;Show-DynamicManagerFailure $_.Exception $ui.UpdateOperation}
+    if(($ui.UpdateManual -or $ui.UpdateOperation -eq 'Download') -and -not $ui.UpdateCancellation.Cancel){
+      $ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion
+      Close-DynamicUpdateDialog
+      Show-DynamicManagerFailure $_.Exception $ui.UpdateOperation
+    }
     else{$ui.Controls.UpdateText.Text='版本 '+$ui.AppVersion+' · 暂时无法检查更新，可稍后手动重试。'}
   }finally{
     Reset-DynamicAutomaticCheckProgress
@@ -180,7 +190,7 @@ function Complete-DynamicUpdateWork {
     }
     $ui.UpdateCancellation=$null;$ui.Controls.InstallUpdateButton.Content='下载并更新'
     Update-DynamicManagerButtons
-    if($ui.Controls.UpdateBanner.Visibility -eq 'Visible' -and -not $ui.Controls.UpdateBanner.IsKeyboardFocusWithin){
+    if($ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and $ui.Controls.UpdateBanner.Visibility -eq 'Visible' -and -not $ui.Controls.UpdateBanner.IsKeyboardFocusWithin){
       if($ui.UpdateDialogMode -eq 'Message'){$ui.Controls.LaterUpdateButton.Focus()|Out-Null}
       else{$ui.Controls.InstallUpdateButton.Focus()|Out-Null}
     }
@@ -297,11 +307,12 @@ function Start-DynamicUpdateHandoff {
   if(!$Stage -or $ui.UpdateHandoff -or $ui.UpdateClosing){return}
   if($ui.Busy -or $ui.UpdateWorker -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){
     $ui.PendingHandoff=$Stage
+    if($ui.Controls.UpdateBanner.Visibility -eq 'Visible'){Close-DynamicUpdateDialog}
     return
   }
   $ui.PendingHandoff=$null
   Save-DynamicManagerOpacity
-  if($ui.PendingOpacity){Show-DynamicManagerToast '背景强度尚未保存。请先返回预览并重试保存，再安装。' Error;return}
+  if($ui.PendingOpacity){Close-DynamicUpdateDialog;Show-DynamicManagerToast '背景强度尚未保存。请先返回预览并重试保存，再安装。' Error;return}
   Stop-DynamicManagerPreview
   $ui.UpdateHandoff=@{Process=$null;ReadyPath=$null;Watch=[Diagnostics.Stopwatch]::StartNew();LastSecond=-1;Stopping=$false;StopFailed=$false;Failure=$null}
   $ui.Busy=$true
@@ -338,7 +349,7 @@ function Initialize-DynamicUpdateUI {
   $ui.Controls.UpdateDialogWordmark.Source=$ui.Window.FindName('BrandWordmark').Source
   $ui.Window.Add_PreviewKeyDown({param($sender,$e)
     $ui=$script:SkinManager
-    if($ui.Controls.UpdateBanner.Visibility -eq 'Visible' -and $e.Key -eq 'Escape'){
+    if($ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and $ui.Controls.UpdateBanner.Visibility -eq 'Visible' -and $e.Key -eq 'Escape'){
       if($ui.UpdateHandoff){Stop-DynamicUpdateHandoff}
       elseif(-not $ui.UpdateWorker -and -not $ui.Busy){Close-DynamicUpdateDialog}
       $e.Handled=$true
@@ -370,7 +381,16 @@ function Initialize-DynamicUpdateUI {
   })
   # Wait for the initial library refresh; automatic checking has its own worker and does not block editing.
   $startup=New-Object Windows.Threading.DispatcherTimer;$startup.Interval=[timespan]::FromSeconds(1)
-  $startup.Add_Tick({$ui=$script:SkinManager;$ui.UpdateStartupTimer.Interval=[timespan]::FromMinutes(1);if(-not $ui.Busy -and -not $ui.UpdateWorker -and -not $ui.ReadyUpdateStage){$ui.UpdateStartupTimer.Stop();if(Test-DynamicUpdateDue (Read-DynamicUpdateState $ui.StateRoot)){Start-DynamicUpdateWork Check}}});$ui.UpdateStartupTimer=$startup
+  $startup.Add_Tick({
+    $ui=$script:SkinManager
+    if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){return}
+    $ui.UpdateStartupTimer.Interval=[timespan]::FromMinutes(1)
+    if(-not $ui.Busy -and -not $ui.UpdateWorker -and -not $ui.ReadyUpdateStage){
+      $ui.UpdateStartupTimer.Stop()
+      if(Test-DynamicUpdateDue (Read-DynamicUpdateState $ui.StateRoot)){Start-DynamicUpdateWork Check}
+    }
+  })
+  $ui.UpdateStartupTimer=$startup
   if(-not $ui.PrepareOnly){$startup.Start();Remove-DynamicStaleUpdateStages $ui.InstallRoot}
   $resultPath=Join-Path $ui.InstallRoot 'update-result.json'
   if(Test-Path -LiteralPath $resultPath){

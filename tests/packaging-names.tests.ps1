@@ -20,6 +20,12 @@ foreach($old in @('Codex Dream Skin.lnk','Codex Dream Skin - Tray.lnk','CodexPag
 }
 Assert ($cleanup.Contains('Type: dirifempty; Name: "{#ProgramsRoot}\CodexPage"')) 'Only remove the old menu folder when empty.'
 Assert (-not $cleanup.Contains('filesandordirs')) 'Menu migration must not recursively delete user files.'
+# The converter cache is shared by every copy on this account. Only the released build may remove it.
+$uninstall=($installer -split '\[UninstallDelete\]')[1] -split '\[InstallDelete\]' | Select-Object -First 1
+$shared=[regex]::Match($uninstall,'(?s)#ifndef TestInstallRoot(.+?)#endif').Groups[1].Value
+Assert ($shared.Contains('Type: filesandordirs; Name: "{localappdata}\CodexPage\MediaTools\ffmpeg-8.1"')) 'Uninstall must remove the downloaded converter.'
+Assert (-not ($uninstall.Replace($shared,'')).Contains('{localappdata}')) 'A test build must not remove the shared converter.'
+Assert (@($uninstall -split '\r?\n' | Where-Object {$_ -match '^Type: filesandordirs' -and $_ -notmatch '\\(editor-runtime|ffmpeg-8\.1|download-\*)"\s*$'}).Count -eq 0) 'Uninstall must keep wallpapers, works and settings.'
 Assert ($installer -match '(?m)^OutputBaseFilename=CodexPage-Setup\s*$') 'Compiler must emit the canonical installer name.'
 Assert ($app -match 'Write-Output \$canonicalSetup\b') 'Build output must return the canonical installer path.'
 foreach($readme in @('README.md','README.en.md')){

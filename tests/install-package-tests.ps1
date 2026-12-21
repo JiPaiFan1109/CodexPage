@@ -22,6 +22,8 @@ try {
   }
   $managerModules=@('connection','dialogs','gallery','preview','window','work','application','studio','studio-controls','work-actions') |
     ForEach-Object { "scripts/manager/$_.ps1" }
+  # Both shell entry points dot-source the proxy helper from the packaged host.
+  $managerModules+=@('scripts/minecodex/workspace-view.ps1','scripts/minecodex/run-probe.ps1','scripts/minecodex/worker-proxy.ps1')
   $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
   try {
     $byPath=@{}

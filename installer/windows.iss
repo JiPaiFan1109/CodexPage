@@ -70,6 +70,14 @@ Source: "{#SourceRoot}\installed-files.json"; DestDir: "{app}"; Flags: ignorever
 [UninstallDelete]
 ; MineCodex editor WebView2 cache only. User wallpapers and works are kept, as before.
 Type: filesandordirs; Name: "{app}\editor-runtime"
+#ifndef TestInstallRoot
+; The downloaded converter belongs to the Windows account, not to one folder, so
+; isolated test builds must leave it alone. CodexPage downloads it again on demand.
+Type: filesandordirs; Name: "{localappdata}\CodexPage\MediaTools\ffmpeg-8.1"
+Type: filesandordirs; Name: "{localappdata}\CodexPage\MediaTools\download-*"
+Type: dirifempty; Name: "{localappdata}\CodexPage\MediaTools"
+Type: dirifempty; Name: "{localappdata}\CodexPage"
+#endif
 
 [InstallDelete]
 ; Retired 4.0.4 payload only. Preserve edited files, user libraries and offline caches.

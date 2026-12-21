@@ -32,7 +32,13 @@ try{
   $rejected=$false
   try{$null=& $prepare -Destination $target -ArchivePath $bad}catch{$rejected=$true}
   Assert ($rejected -and (Test-Path $probePath)) 'Failed repair destroyed old cache'
-  $null=& $prepare -Destination $target -ArchivePath $ArchivePath
+  # Real-time scanners keep a program open after its first run. Hold one old file
+  # well past the unpacking, so replacing the cache has to wait for it.
+  $scanned=[IO.File]::Open((Join-Path $target 'LICENSE.txt'),'Open','Read','ReadWrite')
+  $scanner=[PowerShell]::Create();$null=$scanner.AddScript('param($handle) Start-Sleep -Seconds 15;$handle.Dispose()').AddArgument($scanned)
+  $scanning=$scanner.BeginInvoke()
+  try{$null=& $prepare -Destination $target -ArchivePath $ArchivePath}
+  finally{$null=$scanner.EndInvoke($scanning);$scanner.Dispose();$scanned.Dispose()}
   Assert ((Get-Item $probePath).Length -eq $probeSize) 'Truncated executable was not repaired'
   $global:MediaDownloadPin=Get-Content (Join-Path $repo 'scripts/ffmpeg-runtime.json') -Raw|ConvertFrom-Json
   $global:downloadRequests=@()
@@ -52,7 +58,7 @@ try{
   $offline=Join-Path $root 'offline'
   $failed=$false;try{$null=& $prepare -Destination $offline}catch{$failed=$true}
   Assert ($failed -and -not (Test-Path $offline) -and @(Get-ChildItem $root -Directory -Filter 'download-*').Count -eq 0) 'Network failure leaked partial runtime'
-  'PASS verified acquisition, corrupt archive rejection, cache repair, failed repair preservation, interrupted network cleanup, cache reuse and fail-closed expired pin'
+  'PASS verified acquisition, corrupt archive rejection, cache repair while a file is scanned, failed repair preservation, interrupted network cleanup, cache reuse and fail-closed expired pin'
 }finally{
   if([IO.Path]::GetFullPath($root).StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $root -Recurse -Force}
 }

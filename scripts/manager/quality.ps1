@@ -51,7 +51,7 @@ function Initialize-DynamicAnimationQuality {
     $text='推荐 · 启用作品后，根据动画流畅度自动选择档位。'
     try{
       if(Test-Path -LiteralPath (Join-Path $StateRoot 'paused')){
-        $text='动态皮肤已暂停，恢复后自动检测。'
+        $text='壁纸已暂停，恢复后自动检测。'
       }else{
         $status=Read-DynamicQualityFile $StateRoot 'animation-quality-status.json'
         if($status -and $status.revision -ceq $state.Revision -and

@@ -51,7 +51,7 @@
   },
   {
     "Code": "D07-dimensions",
-    "Pattern": "媒体没有可用画面，或尺寸超过安全上限",
+    "Pattern": "媒体没有可用画面，或尺寸超过安全上限|Image metadata is invalid or exceeds",
     "Message": "无法读取媒体画面，或画面尺寸过大。请确认文件能正常打开，降低分辨率后重新导入。"
   },
   {
@@ -197,7 +197,7 @@
   {
     "Code": "C06",
     "Pattern": "Steam 壁纸引用无效|Steam 源文件已改变或丢失|Steam 源文件内容已改变",
-    "Message": "这张 Wallpaper Engine 壁纸的文件已变化或找不到了。请确认它已下载完成，再在此页点击“刷新”。"
+    "Message": "这张 Wallpaper Engine 壁纸的文件已变化或找不到了。请确认它已下载完成，再回到图库按 F5 刷新。"
   },
   {
     "Code": "C07",
@@ -305,6 +305,11 @@
     "Message": "转换工具仍未准备好。请等其他下载结束后再试；若一直没有进展，请重新打开 CodexPage。"
   },
   {
+    "Code": "D15-damaged",
+    "Pattern": "媒体转换失败.*(Invalid data found|moov atom not found|could not find codec parameters)",
+    "Message": "文件已损坏或没有下载完整，无法读取。请确认它能正常播放，重新下载或导出后再导入。"
+  },
+  {
     "Code": "D15",
     "Pattern": "媒体处理超时|媒体转换失败",
     "Message": "转换未完成。请尝试较短的视频或较小的图片，再重新导入。"
@@ -347,7 +352,7 @@
   {
     "Code": "E09",
     "Pattern": "Steam 源文件在转换时改变",
-    "Message": "壁纸文件在转换时发生变化，导入已停止。请等下载或修改完成后点击“刷新”。"
+    "Message": "壁纸文件在转换时发生变化，导入已停止。请等下载或修改完成后重新导入。"
   },
   {
     "Code": "F05",
@@ -477,7 +482,7 @@
   {
     "Code": "G29",
     "Pattern": "安装后的版本校验|安装文件清单",
-    "Message": "安装后的文件不完整或与预期版本不一致。请重新下载安装包并安装。"
+    "Message": "安装程序已运行，但无法确认安装后的文件完整。请重新运行当前版本或更新版本的安装包进行修复。"
   },
   {
     "Code": "G31",

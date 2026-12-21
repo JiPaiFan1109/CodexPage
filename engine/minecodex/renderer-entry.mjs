@@ -33,6 +33,8 @@ export function createRendererEntry(document, contract) {
     },
     update(work) { return active?.update(work) ?? false; },
     refresh() { active?.refresh(); },
+    // Whether the work was drawn, and with it its opening. Before that it only waits for the page.
+    get started() { return active?.started ?? false; },
     setQuality(preference) {
       if (!active) return null;
       active.quality.configure(preference);

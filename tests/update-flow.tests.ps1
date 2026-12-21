@@ -41,7 +41,7 @@ try{
   Copy-Item $key (Join-Path $stage 'update-public-key.xml')
   $setup=Join-Path $stage 'setup.exe'
   # A real executable exercises process arguments, exit codes, read locking and version validation.
-  $source='using System; using System.IO; class Setup { static int Main(string[] args) { string root=Path.GetDirectoryName(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location)); File.WriteAllLines(Path.Combine(root,"args.txt"),args); if(File.Exists(Path.Combine(root,"fail"))) return 9; File.WriteAllText(Path.Combine(root,"VERSION"),"0.4.0"); return 0; } }'
+  $source='using System; using System.IO; class Setup { static int Main(string[] args) { string root=Path.GetDirectoryName(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location)); File.WriteAllLines(Path.Combine(root,"args.txt"),args); if(File.Exists(Path.Combine(root,"fail"))) return int.Parse(File.ReadAllText(Path.Combine(root,"fail"))); File.WriteAllText(Path.Combine(root,"VERSION"),"0.4.0"); return 0; } }'
   Add-Type -TypeDefinition $source -OutputAssembly $setup -OutputType ConsoleApplication
   $manifest=@{schema=1;version='0.4.0';url='https://github.com/JiPaiFan1109/Codex-Dynamic-Skin/releases/download/v0.4.0/Codex-Skin-Manager-Setup.exe';sha256=(Get-FileHash $setup).Hash.ToLowerInvariant();size=(Get-Item $setup).Length;notes='fixture'}
   $json=Join-Path $stage 'update.json';[IO.File]::WriteAllText($json,($manifest|ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
@@ -52,7 +52,31 @@ try{
   $installBody=${function:Invoke-DynamicUpdateInstall}.ToString().Replace("'CodexDynamicSkinManager'",("'"+$fixtureMutex+"'"))
   Set-Item function:Invoke-DynamicUpdateInstall ([scriptblock]::Create($installBody))
   [IO.File]::WriteAllText((Join-Path $root 'wallpaper.txt'),'keep')
-  [IO.File]::WriteAllText((Join-Path $root 'fail'),'')
+  # Run the progress window's worker against a signed test executable. No real installer or manager is started.
+  . (Join-Path $repo 'scripts/update-progress.ps1')
+  $assignment=(Get-Command Show-DynamicUpdateInstallProgress).ScriptBlock.Ast.Find({param($n)
+    $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$body'
+  },$true)
+  $progressBody=& ([scriptblock]::Create($assignment.Right.Extent.Text))
+  foreach($name in 'user-messages.ps1','user-messages.json','app-update.ps1'){Copy-Item (Join-Path $repo ('scripts/'+$name)) $stage}
+  $finish=[IO.File]::ReadAllText((Join-Path $repo 'scripts/finish-update.ps1')).Replace("'CodexDynamicSkinManager'",("'"+$fixtureMutex+"'"))
+  [IO.File]::WriteAllText((Join-Path $stage 'finish-update.ps1'),$finish,[Text.UTF8Encoding]::new($true))
+  $issues=[Collections.Generic.List[string]]::new()
+  function Assert-ProgressFailure([string]$Expected){
+    $queue=[Collections.Concurrent.ConcurrentQueue[object]]::new()
+    $result=& $progressBody $stage $root '0.4.0' 0 $queue
+    $expectedText=((Get-DynamicMessageCatalog)|Where-Object Code -eq $Expected|Select-Object -First 1).Message
+    if(!$expectedText){throw "Missing catalog entry $Expected"}
+    if($result.Success -or $result.Message -cne $expectedText -or $result.Details -notmatch $Expected -or $result.Details.Contains($root)){
+      $issues.Add("Expected $Expected, got $($result.Message)")
+    }
+  }
+  $codes='G22','G23','G24','G25','G26','G26','G27','G28'
+  foreach($exitCode in 1..8){
+    [IO.File]::WriteAllText((Join-Path $root 'fail'),[string]$exitCode)
+    Assert-ProgressFailure $codes[$exitCode-1]
+  }
+  [IO.File]::WriteAllText((Join-Path $root 'fail'),'9')
   Reject {Invoke-DynamicUpdateInstall $root $stage '0.4.0' 0}
   Assert ((Get-Content (Join-Path $root 'VERSION')) -eq '0.3.0') 'Failed install changed version'
   Remove-Item (Join-Path $root 'fail')
@@ -69,6 +93,18 @@ try{
   try{$hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('0.4.0'))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
   $inventory+=@{path='VERSION';size=5;sha256=$hash}
   [IO.File]::WriteAllText((Join-Path $root 'installed-files.json'),(@{schema=1;version='0.4.0';files=$inventory}|ConvertTo-Json -Depth 4))
+  $installed=Join-Path $root 'CodexSkinManager.exe'
+  [IO.File]::WriteAllText($installed,'changed')
+  Assert-ProgressFailure G29
+  Assert ((Get-Content (Join-Path $root 'VERSION')) -eq '0.4.0') 'The post-install test must run setup before rejecting the damaged file'
+  [IO.File]::WriteAllText((Join-Path $root 'VERSION'),'0.3.0')
+  [IO.File]::WriteAllText($installed,'fixture')
+  $original=[IO.File]::ReadAllBytes($setup)
+  [IO.File]::WriteAllText($setup,'damaged')
+  Assert-ProgressFailure G14
+  [IO.File]::WriteAllBytes($setup,$original)
+  Assert (!$issues.Count) ($issues -join ' | ')
+  'PASS installer exits 1-8, pre-install verification and post-install integrity diagnostics'
   $installMessages=[Collections.Generic.List[string]]::new()
   Invoke-DynamicUpdateInstall $root $stage '0.4.0' 0 {param($Message)$installMessages.Add($Message)}
   Assert ($installMessages.Count -ge 3 -and $installMessages[-1] -eq '正在检查安装结果…') 'Installer did not report its actual stages'

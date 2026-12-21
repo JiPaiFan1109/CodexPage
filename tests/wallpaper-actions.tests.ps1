@@ -2,6 +2,7 @@
 . (Join-Path $PSScriptRoot '../scripts/media.ps1')
 Initialize-DynamicMedia -InstallRoot (Join-Path $PSScriptRoot '..')
 . (Join-Path $PSScriptRoot '../scripts/wallpaper-library.ps1')
+. (Join-Path $PSScriptRoot 'support/isolated-media-locks.ps1')
 function Assert($Condition,$Message){if(-not $Condition){throw $Message}}
 function Reject([scriptblock]$Action){$failed=$false;try{& $Action}catch{$failed=$true};Assert $failed 'Expected protected action to fail'}
 if(-not (Get-Command Use-DynamicWallpaper -ErrorAction SilentlyContinue)){throw 'Wallpaper actions are not implemented.'}
@@ -42,7 +43,9 @@ try {
   $script:attempts=0
   Reject {Use-DynamicWallpaper $root $video.Id { $script:attempts++;if($script:attempts -eq 1){throw 'cancelled restart'} }}
   Assert ((Get-DynamicWallpaperStatus $root).CurrentId -eq $image.Id) 'Failure lost previous current marker'
-  Use-DynamicWallpaper $root $video.Id {}|Out-Null
+  $progress=[Collections.Generic.List[string]]::new()
+  Use-DynamicWallpaper $root $video.Id {$progress.Add('apply')} -Report {param($message) $progress.Add($message)} | Out-Null
+  Assert (($progress -like '@stage:*') -join ',' -eq '@stage:42,@stage:45' -and $progress[-1] -eq 'apply') 'Media verification must precede engine progress'
   Assert ((Get-DynamicWallpaperStatus $root).CurrentId -eq $video.Id) 'Current video not recognized'
   Reject {Remove-DynamicWallpaper $root $video.Id}
   $saved=Save-DynamicCurrentWallpaper $root

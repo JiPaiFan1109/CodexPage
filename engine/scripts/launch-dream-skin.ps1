@@ -1,5 +1,6 @@
 ﻿[CmdletBinding()]
-param()
+# AttachOnly: the launcher has already opened the connected Codex window.
+param([switch]$AttachOnly)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'loopback-http.ps1')
 
@@ -65,7 +66,7 @@ function Test-DynamicQuickCodexState {
 }
 
 function Start-DynamicFullLauncher {
-  param([string]$ScriptRoot)
+  param([string]$ScriptRoot,[switch]$AttachOnly)
   $script=Join-Path $ScriptRoot 'start-dream-skin.ps1'
   $quoted='"'+$script.Replace('"','\"')+'"'
   $logs=Join-Path (Split-Path (Split-Path $ScriptRoot -Parent) -Parent) 'logs'
@@ -73,7 +74,7 @@ function Start-DynamicFullLauncher {
   $child=$null
   try {
     [void][IO.Directory]::CreateDirectory($logs)
-    $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File $quoted -FromShortcut" -WindowStyle Hidden -PassThru `
+    $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File $quoted -FromShortcut$(if($AttachOnly){' -WindowOpened'})" -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $logs ($attempt+'-output.log')) `
       -RedirectStandardError (Join-Path $logs ($attempt+'-error.log'))
     # A redirected Codex shortcut must observe startup failure, including errors
@@ -84,6 +85,11 @@ function Start-DynamicFullLauncher {
     throw "Wallpaper startup exited with code $($child.ExitCode)."
   } catch {
     $failure=$_.Exception.Message
+    if($AttachOnly){
+      # The user already has a window. Record why it has no wallpaper.
+      try{[IO.File]::AppendAllText((Join-Path $logs 'quick-launch.log'),(Get-Date).ToString('o')+' attach: '+$failure+[Environment]::NewLine)}catch{}
+      return
+    }
     try {
       $opened=Start-DynamicNativeFallback -ScriptRoot $ScriptRoot
       $outcome=if($opened){'native-activation-requested'}else{'existing-codex-preserved'}
@@ -214,6 +220,7 @@ if($MyInvocation.InvocationName-ne'.'){
   $updateGate=$null
   try{
     $updateGate=[IO.File]::Open((Join-Path $root '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
-    [void](Invoke-DynamicQuickLauncher)
+    if($AttachOnly){Start-DynamicFullLauncher -ScriptRoot $PSScriptRoot -AttachOnly}
+    else{[void](Invoke-DynamicQuickLauncher)}
   }finally{if($updateGate){$updateGate.Dispose()}}
 }

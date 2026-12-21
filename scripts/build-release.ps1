@@ -69,7 +69,7 @@ try {
     'engine/minecodex/state-file.mjs','engine/minecodex/quality-state.mjs','engine/minecodex/animation-quality.mjs','engine/minecodex/cloud-share.mjs',
     'engine/minecodex/football-send.mjs','engine/minecodex/send-marks.cjs','engine/minecodex/work-summary.cjs','engine/minecodex/fortune-cards.cjs',
     'engine/minecodex/icon-progress.cjs',
-    'engine/minecodex/theme-catalog.mjs','engine/minecodex/preset-library.mjs','engine/minecodex/companion-library.mjs','engine/minecodex/buddy-sheet.cjs'
+    'engine/minecodex/theme-catalog.mjs','engine/minecodex/theme-particles.mjs','engine/minecodex/preset-library.mjs','engine/minecodex/companion-library.mjs','engine/minecodex/buddy-sheet.cjs'
   )
   $files += @('engine/assets/default-wallpapers/manifest.json','engine/assets/default-wallpapers/SOURCE.md')
   $defaults=Get-Content -LiteralPath (Join-Path $repo 'engine/assets/default-wallpapers/manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -132,7 +132,8 @@ try {
   $esbuildArchive=& $pinnedInput $EsbuildPackage $mineCodexPin.esbuild 'esbuild'
   $esbuildRoot=Join-Path $temp 'esbuild'
   New-Item -ItemType Directory -Path $esbuildRoot -Force | Out-Null
-  & tar.exe -xzf $esbuildArchive -C $esbuildRoot $mineCodexPin.esbuild.entry
+  # Git for Windows may put its own tar first, which reads C:\ as a remote host.
+  & (Join-Path $env:SystemRoot 'System32/tar.exe') -xzf $esbuildArchive -C $esbuildRoot $mineCodexPin.esbuild.entry
   if($LASTEXITCODE -ne 0){throw 'esbuild package could not be extracted.'}
   $bundle=Join-Path $stage 'engine/minecodex/renderer-bundle.js'
   & (Join-Path $repo 'tools/isolated-host/build-minecodex-renderer.ps1') -EsbuildPath (Join-Path $esbuildRoot $mineCodexPin.esbuild.entry) -OutputPath $bundle -VerifyCheckedIn | Out-Null
@@ -151,7 +152,7 @@ try {
   }finally{$sdkZip.Dispose()}
   $hostTarget=Join-Path $stage 'scripts/minecodex'
   New-Item -ItemType Directory -Path $hostTarget -Force | Out-Null
-  foreach($name in 'workspace-view.ps1','run-probe.ps1','editor-adapter.js','editor.html','buddy-library.js','buddy-art.js','buddy-play.js','buddy-controls.js','live-buddy.js','community-launch-assets.js','line-md-license.txt','svg-loaders-license.txt'){
+  foreach($name in 'workspace-view.ps1','run-probe.ps1','worker-proxy.ps1','editor-adapter.js','editor.html','buddy-library.js','buddy-art.js','buddy-play.js','buddy-controls.js','live-buddy.js','community-launch-assets.js','line-md-license.txt','svg-loaders-license.txt'){
     Copy-Item -LiteralPath (Join-Path $repo ('prototypes/minecodex-host/'+$name)) -Destination (Join-Path $hostTarget $name)
   }
   $null=New-DynamicSkinQuickLauncher -StageRoot $stage

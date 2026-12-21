@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { createHash, webcrypto } from 'node:crypto';
-import { maintainSession } from '../engine/scripts/injector.mjs';
+import { applyToSession, createVideoProgressReporter, maintainSession, reapplyToSession } from '../engine/scripts/injector.mjs';
 import { installVideoBlob } from '../engine/scripts/video-blob.mjs';
 import { persistVideoCache } from '../engine/scripts/video-cache.mjs';
 
@@ -45,6 +45,34 @@ test('uploads exact bytes as MP4 and avoids duplicate upload and fetch', async t
   assert.ok(f.state.videoBlobKey); assert.equal(f.state.videoUpload, undefined);
   await installVideoBlob(f.session, config);
   assert.equal(f.blobs.length, 1); assert.equal(calls(), 1); assert.equal(f.attached.length, 1);
+});
+
+test('load fallback and health audit cannot start a second writer during video reads', async t => {
+  const {bytes,config} = fixture();
+  const f = sessionFixture(), evaluate = f.session.evaluate;
+  f.state.ensure = () => {};
+  let installs=0;
+  f.session.evaluate=async expr=>{
+    if(expr.includes('excludedPetSurface')) return {codex:true};
+    if(expr==='true') installs++;
+    return evaluate(expr);
+  };
+  const entered=Promise.withResolvers(), release=Promise.withResolvers();
+  t.mock.method(globalThis,'fetch',async()=>{
+    entered.resolve();
+    await release.promise;
+    return new Response(bytes);
+  });
+  const first=applyToSession(f.session,'true',config);
+  await entered.promise;
+  const reload=reapplyToSession(f.session,'true',config);
+  const audit=maintainSession(f.session,'true',config);
+  await new Promise(ok=>setImmediate(ok));
+  release.resolve();
+  const results=await Promise.allSettled([first,reload,audit]);
+  assert.equal(installs,1);
+  assert.equal(f.attached.length,1);
+  for(const result of results)assert.deepEqual(result,{status:'fulfilled',value:true});
 });
 test('rejects SHA mismatch without attaching media', async t => {
   const { bytes, config } = fixture(); config.fileSha256 = '0'.repeat(64);
@@ -249,6 +277,72 @@ test('stream overrun or truncation without content length never reaches the rend
   }
 });
 
+test('local video may keep reading past 30s, but idle and trickle reads are bounded', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let delays, responseSignal, cancelled;
+  t.mock.method(globalThis, 'fetch', async (url, {signal}) => {
+    responseSignal = signal;
+    return { ok:true, headers: new Headers(), body: { getReader: () => ({
+      async read() {
+        if (!delays.length) return {done:true};
+        const [ms, count] = delays.shift();
+        t.mock.timers.tick(ms);
+        signal.throwIfAborted();
+        return {done:false, value:Buffer.alloc(count, 7)};
+      },
+      async cancel() { cancelled = true; }, releaseLock() {},
+    }) } };
+  });
+  const {config} = fixture(Buffer.alloc(6, 7));
+  config.persistentCache = false;
+  const f = sessionFixture(), events = [];
+  delays = [[20000, 2], [20000, 2], [20000, 2]];
+  await installVideoBlob(f.session, config, (...args) => events.push(args));
+  assert.deepEqual(events, [['read',2,6], ['read',4,6], ['read',6,6], ['upload',6,6]]);
+  assert.equal(f.attached.length,1);
+  t.mock.timers.tick(130000);
+  assert.equal(responseSignal.aborted, false, 'success must release both timers');
+  for (const [times, error] of [
+    [[[20000, 2], [20000, 0], [11000, 1]], /stalled/],
+    [Array(6).fill([21000, 1]), /timed out/],
+  ]) {
+    delays = times; cancelled = false;
+    const slow = sessionFixture();
+    await assert.rejects(installVideoBlob(slow.session, config), error);
+    assert.equal(cancelled,true);
+    assert.equal(slow.attached.length,0);
+  }
+});
+
+test('the injector reports attachment only after the renderer accepts the complete video', async t => {
+  const { bytes, config } = fixture();
+  mockFetch(t, bytes);
+  const f = sessionFixture(), evaluate = f.session.evaluate;
+  f.session.evaluate = expr => expr.includes('excludedPetSurface') ? {codex:true} : evaluate(expr);
+  const phases = [];
+  const report = phase => phases.push(phase);
+  const attach = f.state.attachVideoBlob;
+  f.state.attachVideoBlob = () => false;
+  await assert.rejects(applyToSession(f.session,'true',config,report), /refus/);
+  assert.deepEqual([...new Set(phases)], ['read','upload']);
+  f.state.attachVideoBlob = attach;
+  await applyToSession(f.session,'true',config,report);
+  assert.equal(phases.at(-1),'attached');
+  assert.equal(f.attached.length,1);
+});
+
+test('watcher reports only its first transfer in bounded increments without media details', () => {
+  const lines = [], report = createVideoProgressReporter(line => lines.push(line));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (const phase of ['read','upload']) for (let n = 1; n <= 1000; n++) report(phase,n,1000);
+    report('attached',1,1);
+  }
+  assert.equal(lines.length,43);
+  assert.equal(lines[0],`@video:${process.pid}:read:0`);
+  assert.equal(lines[21],`@video:${process.pid}:upload:0`);
+  assert.equal(lines.at(-1),`@video:${process.pid}:attached:100`);
+});
+
 test('video transfer bounds in-flight bytes and orders a partial tail despite reversed delivery', async t => {
   const block = 256 * 1024;
   const {bytes,config} = fixture(Buffer.alloc(4 * block + 177));
@@ -269,7 +363,11 @@ test('video transfer bounds in-flight bytes and orders a partial tail despite re
     order.push(index);
     try { return await evaluate(expression); } finally { active--; }
   };
-  await installVideoBlob(f.session,config);
+  const acknowledged = [];
+  await installVideoBlob(f.session,config,(phase,n,total) => {
+    if (phase === 'upload') acknowledged.push([n,total,active]);
+  });
+  assert.deepEqual(acknowledged,[[2*block,bytes.length,0],[4*block,bytes.length,0],[bytes.length,bytes.length,0]]);
   assert.equal(peak,2);
   assert.deepEqual(order,[1,0,3,2,4]);
   assert.deepEqual(Buffer.from(await f.blobs[0].arrayBuffer()),bytes);

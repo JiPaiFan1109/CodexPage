@@ -99,7 +99,7 @@ function Show-DynamicUpdateInstallProgress {
       $message=$report.Text
       $status.Text=$message
       if($null -ne $report.Percent){$bar.Value=[Math]::Max([int]$bar.Value,[Math]::Min(99,[int]$report.Percent))}
-      if($message.StartsWith('安装仍在进行')){$detail.Text='安装耗时较长，可最小化窗口继续工作。请勿重复安装或强制结束安装进程。';$button.Content='查看安装日志';$button.Visibility='Visible'}
+      if($message.StartsWith('安装仍在进行')){$detail.Text='完成后将自动打开 CodexPage，壁纸库和设置会保留。';$button.Content='查看安装日志';$button.Visibility='Visible'}
     }
     if($state.Done){
       if($state.Result.Success -and ([datetime]::UtcNow-$state.CompletedAt).TotalSeconds -ge 1.5){$window.Close()}

@@ -20,6 +20,13 @@ try{
  Assert ((Get-DynamicDragRegion $w.FindName('ApplyLabel')).Kind -eq 'Control') 'Button area cannot drag window'
  Assert ((Get-DynamicDragRegion $w.FindName('WallpaperList')).Kind -eq 'Window') 'Gallery blank space is not draggable'
  Assert ((Get-DynamicDragRegion $w.FindName('ResizeTopLeft')).Kind -eq 'Excluded') 'Corner resizing intercepted'
+ $slider=$w.FindName('WallpaperOpacitySlider')
+ $null=$slider.ApplyTemplate()
+ $track=$slider.Template.FindName('PART_Track',$slider)
+ foreach($part in $track.DecreaseRepeatButton,$track.IncreaseRepeatButton,$track.Thumb,$track,$slider){
+  $region=Get-DynamicDragRegion $part
+  Assert ($region.Kind -eq 'Excluded' -and !(Test-DynamicWindowDrag $region.Kind 200 5 0) -and !(Test-DynamicWindowDrag $region.Kind 1200 60 0)) ('Slider starts a window drag: '+$part.GetType().Name)
+ }
  $card=New-Object Windows.Controls.ListBoxItem;$card.Content='fixture'
  Assert ((Get-DynamicDragRegion $card).Kind -eq 'Card') 'Card drag not separated'
  Assert ($null -eq $w.FindName('ConnectionText')) 'Duplicate Codex version still in settings'

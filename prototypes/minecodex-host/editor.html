@@ -63,9 +63,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .lname{flex:1;min-width:3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lrow .chip{flex:none}
 .lrow .ib{flex:none}
-.lrow:not(:hover) .ib:not(.keep){width:0;margin:0;overflow:hidden}
+.lrow:not(:hover,:focus-within) .ib:not(.keep){width:0;margin:0;overflow:hidden}
 .lrow .ib{width:26px;height:26px;opacity:0}
-.lrow:hover .ib,.lrow .ib.keep{opacity:1}
+.lrow:is(:hover,:focus-within) .ib,.lrow .ib.keep{opacity:1}
+.lrow .lname:focus-visible{outline:none}
+.lrow:has(>.lname:focus-visible){outline:2px solid var(--blue);outline-offset:-2px}
 .chip{font-size:11px;color:var(--mute);background:var(--line2);border-radius:5px;padding:0 5px;line-height:18px;white-space:nowrap}
 .lrow.drop-before{box-shadow:inset 0 2px 0 var(--blue)}
 .lgroup{font-size:11px;color:var(--mute);margin:10px 8px 4px;letter-spacing:.5px}
@@ -88,6 +90,10 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .acard .ak{position:absolute;left:5px;top:5px;font-size:10px;background:rgba(23,33,52,.7);color:#fff;border-radius:4px;padding:0 4px}
 .drophint{border:1.5px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--mute);font-size:12px;margin-bottom:10px;transition:border-color .2s,background .2s}
 .drophint.hot{border-color:var(--blue);background:var(--blue-soft)}
+.filedrop{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;pointer-events:none;background:rgba(7,17,33,.28)}
+.filedrop b,.filedrop span{width:min(340px,80vw);box-sizing:border-box;text-align:center;background:var(--card);border:2px solid var(--blue)}
+.filedrop b{padding:22px 24px 4px;border-bottom:0;border-radius:16px 16px 0 0;color:var(--ink);font-size:16px;font-weight:600}
+.filedrop span{padding:4px 24px 22px;border-top:0;border-radius:0 0 16px 16px;color:var(--sub,var(--mute));font-size:13px;line-height:1.6}
 /* templates */
 .tcard{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-bottom:10px;cursor:pointer;background:#fff;transition:border-color .15s,box-shadow .2s}
 .tcard:hover{border-color:var(--blue);box-shadow:0 6px 18px rgba(53,100,220,.12)}
@@ -2890,6 +2896,46 @@ stage.addEventListener('dblclick',e=>{
   if(!l||l.type!=='text'||l.locked||(!feat('layers')&&!feat('props')&&!isModule(l)))return;
   e.preventDefault();inlineEdit(l);
 });
+function bindInlineEditor(field,commit,multiline=false){
+  let done=false,composing=false,blurred=false,deadline,resolve;
+  const committed=new Promise(r=>{resolve=r});
+  const finish=keep=>{
+    if(done)return;
+    done=true;
+    clearTimeout(deadline);
+    if(S.inline===finish)S.inline=null;
+    try{commit(keep)}finally{resolve()}
+  };
+  const blur=()=>{
+    if(done||blurred)return;
+    blurred=true;
+    // Some IMEs deliver their final input after blur. Keep the field alive
+    // until compositionend, with a bound for WebViews that omit the event.
+    if(composing)deadline=setTimeout(()=>finish(true),180);
+    else finish(true);
+  };
+  finish.commit=()=>{field.blur();blur();return committed};
+  S.inline=finish;
+  field.addEventListener('compositionstart',()=>{composing=true});
+  field.addEventListener('compositionend',()=>{
+    composing=false;
+    if(blurred&&!done){
+      clearTimeout(deadline);
+      deadline=setTimeout(()=>finish(true),0);
+    }
+  });
+  field.addEventListener('keydown',ev=>{
+    ev.stopPropagation();
+    if(composing||ev.isComposing||ev.keyCode===229)return;
+    if(ev.key==='Escape'){ev.preventDefault();finish(false)}
+    else if(ev.key==='Enter'&&(!multiline||!ev.shiftKey)){ev.preventDefault();finish(true)}
+  });
+  field.addEventListener('blur',blur);
+  field.focus();field.select();
+}
+async function commitInlineEditor(){
+  if(S.inline)await S.inline.commit();
+}
 function inlineEdit(l){
   if(S.inline)S.inline(true);
   const node=$(`.ly[data-id="${l.id}"]`,stage);if(!node)return;
@@ -2898,13 +2944,10 @@ function inlineEdit(l){
   const ta=h('textarea',{class:'inl','aria-label':'修改「'+l.name+'」的文字',spellcheck:'false'});ta.value=l.props.text;
   if(cs)Object.assign(ta.style,{fontFamily:cs.fontFamily,fontSize:cs.fontSize,fontWeight:cs.fontWeight,lineHeight:cs.lineHeight,letterSpacing:cs.letterSpacing,color:cs.color,textAlign:l.props.align||'left'});
   node.classList.add('inline-editing');node.append(ta);
-  let done=false;
-  const finish=keep=>{if(done)return;done=true;S.inline=null;const v=ta.value;ta.remove();node.classList.remove('inline-editing');
-    if(keep&&v!==l.props.text)edit(()=>{const x=W().layers.find(q=>q.id===l.id);if(x)x.props.text=v},null,{insp:true});else placeSelTools()};
-  S.inline=finish;
-  ta.addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.isComposing)return;if(ev.key==='Escape'){ev.preventDefault();finish(false)}else if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();finish(true)}});
-  ta.addEventListener('blur',()=>finish(true));
-  ta.focus();ta.select();
+  bindInlineEditor(ta,keep=>{
+    const v=ta.value;ta.remove();node.classList.remove('inline-editing');
+    if(keep&&v!==l.props.text)edit(()=>{const x=W().layers.find(q=>q.id===l.id);if(x)x.props.text=v},null,{insp:true});else placeSelTools();
+  },true);
   toast('改完按 Enter；Shift+Enter 换行，Esc 取消。',2600);
 }
 // A small toolbar above the selected element: edit text, copy, bring to front, lock, delete.
@@ -2917,8 +2960,8 @@ function placeSelTools(){
   const b=(ic,title,fn,cls='')=>h('button',{class:cls,title,'aria-label':title,onclick:e=>{e.stopPropagation();fn()}},icon(ic));
   const bar=h('div',{class:'seltools',id:'selTools',role:'toolbar','aria-label':'「'+l.name+'」的快捷操作'});
   if(l.type==='text'&&!l.locked)bar.append(b('edit','改字（也可以双击文字）',()=>inlineEdit(l)));
-  bar.append(b('dup','复制一份',()=>{dupLayer(l);toast(`已复制「${l.name}」。`)}),
-    b('front','放到最上层',()=>bringFront(l)),
+  if(canDupLayer(l))bar.append(b('dup','复制一份',()=>{dupLayer(l);toast(`已复制「${l.name}」。`)}));
+  bar.append(b('front','放到最上层',()=>bringFront(l)),
     b(l.locked?'lock':'unlock',l.locked?'解锁，可以再拖动':'锁定位置，防止误拖',()=>{edit(()=>{const x=W().layers.find(q=>q.id===l.id);if(x)x.locked=!x.locked},null,{insp:true});toast(selL()?.locked?'已锁定位置。':'已解锁。')}),
     h('span',{class:'sep'}),
     b('trash','删除',()=>removeLayer(l),'danger'));
@@ -2946,8 +2989,34 @@ function hintSeen(){if($('#app').classList.contains('hint-seen'))return;$('#app'
 seg('#leftTabs',v=>{S.left=v;$$('#leftTabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));renderLeft()});
 const REG={full:'窗口背景',side:'侧栏',main:'主面板',front:'最前方',launch:'启动'};
 const TIME={all:'',day:'白天',night:'夜晚'};
+// Arrow keys move between rows, or between cards line by line.
+function moveFocus(e,list){
+  const all=$$('#leftBody '+list),i=all.indexOf(e.currentTarget),top=n=>n.getBoundingClientRect().top;
+  const line=all.filter(n=>top(n)===top(all[0])).length;
+  const to={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-line,ArrowDown:i+line,Home:0,End:all.length-1}[e.key];
+  if(to===undefined)return false;
+  e.preventDefault();all[to]?.focus();
+  return true;
+}
+function cardKeys(e,list){
+  if(e.ctrlKey||e.altKey||e.metaKey||e.target!==e.currentTarget||moveFocus(e,list)||(e.key!=='Enter'&&e.key!==' '))return;
+  e.preventDefault();
+  if(!e.repeat)e.currentTarget.click();
+}
+function layerKeys(e,l){
+  if(e.key==='F2'){e.preventDefault();renameRow(e,l,true)}
+  else if(e.key==='Delete'||e.key==='Backspace'){
+    e.preventDefault();
+    const all=$$('#leftBody .lname'),i=all.indexOf(e.currentTarget),near=(all[i+1]||all[i-1])?.dataset.key;
+    removeLayer(l);focusLeft(near);
+  }else cardKeys(e,'.lname');
+}
+function focusLeft(key){if(key)$(`#leftBody [data-key="${CSS.escape(key)}"]`)?.focus()}
 function renderLeft(){
-  const b=$('#leftBody'),f=$('#leftFoot');b.innerHTML='';f.innerHTML='';
+  const b=$('#leftBody'),f=$('#leftFoot');
+  // Every change redraws this panel. Keep the keyboard in place. After a mouse click the arrow keys still move the layer.
+  const held=document.activeElement,key=b.contains(held)&&held.matches(':focus-visible')?held.dataset.key:null;
+  b.innerHTML='';f.innerHTML='';
   if(S.left==='layers'){
     const RO={front:0,main:1,side:2,full:3,launch:4};const list=W().layers.filter(l=>editable(l)&&!CARRIER_LAYERS.has(l.name)).reverse().sort((a,b)=>S.scene==='launch'?0:RO[a.region]-RO[b.region]);
     if(!list.length)b.append(h('div',{class:'empty'},'这个场景还没有图层',h('br'),'点下方“添加模块”开始'));
@@ -2957,11 +3026,11 @@ function renderLeft(){
       if(reg!==lastReg&&S.scene!=='launch'){b.append(h('div',{class:'lgroup'},REG[reg]));lastReg=reg}
       const row=h('div',{class:'lrow'+(l.id===S.sel?' sel':'')+(l.visible?'':' off'),draggable:'true','data-id':l.id,onclick:()=>select(l.id)},
         h('span',{class:'ty'},icon(TYPES[l.type].icon)),
-        h('span',{class:'lname',title:l.name,ondblclick:e=>renameRow(e,l)},l.name),
+        h('span',{class:'lname',title:l.name,role:'button',tabindex:'0','aria-pressed':String(l.id===S.sel),'data-key':l.id,ondblclick:e=>renameRow(e,l),onkeydown:e=>layerKeys(e,l)},l.name),
         TIME[l.time]?h('span',{class:'chip'},TIME[l.time]):null,
         Object.values(l.react).some(v=>v!=='none')?h('span',{class:'chip',title:'有状态联动'},'联动'):null,
-        h('button',{class:'ib'+(l.locked?' keep':''),title:l.locked?'解锁':'锁定',onclick:e=>{e.stopPropagation();edit(()=>l.locked=!l.locked,null,{insp:true})}},icon(l.locked?'lock':'unlock')),
-        h('button',{class:'ib'+(l.visible?'':' keep'),title:l.visible?'隐藏':'显示',onclick:e=>{e.stopPropagation();edit(()=>l.visible=!l.visible)}},icon(l.visible?'eye':'eyeoff')));
+        h('button',{class:'ib'+(l.locked?' keep':''),'data-key':l.id+':lock',title:l.locked?'解锁':'锁定',onclick:e=>{e.stopPropagation();edit(()=>l.locked=!l.locked,null,{insp:true})}},icon(l.locked?'lock':'unlock')),
+        h('button',{class:'ib'+(l.visible?'':' keep'),'data-key':l.id+':eye',title:l.visible?'隐藏':'显示',onclick:e=>{e.stopPropagation();edit(()=>l.visible=!l.visible)}},icon(l.visible?'eye':'eyeoff')));
       row.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/layer',l.id);e.dataTransfer.effectAllowed='move'});
       row.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('text/layer')){e.preventDefault();row.classList.add('drop-before')}});
       row.addEventListener('dragleave',()=>row.classList.remove('drop-before'));
@@ -2970,15 +3039,19 @@ function renderLeft(){
     }
     f.append(h('button',{class:'btn pri','aria-haspopup':'true','aria-expanded':'false',onclick:e=>toggleAdd(e.currentTarget)},icon('plus'),'添加模块'));
   }else if(S.left==='assets'){
-    const dz=h('div',{class:'drophint'},'把图片、动图或视频拖到这里',h('br'),'支持 PNG JPG WebP GIF APNG MP4 WebM');
-    dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('hot')});dz.addEventListener('dragleave',()=>dz.classList.remove('hot'));
-    dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('hot');S.assetCb=null;importFiles(e.dataTransfer.files)});
-    b.append(dz);
+    if(window.mcNativeImport&&!window.mcFileDrop){
+      b.append(h('p',{class:'note'},'请点击下方的「导入素材」或从壁纸库选择。'));
+    }else{
+      const dz=h('div',{class:'drophint'},'把图片、动图或视频拖到这里',h('br'),window.mcNativeImport?'支持 PNG JPG WebP GIF MP4 WebM':'支持 PNG JPG WebP GIF APNG MP4 WebM');
+      dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('hot')});dz.addEventListener('dragleave',()=>dz.classList.remove('hot'));
+      dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('hot');S.assetCb=null;importFiles(e.dataTransfer.files)});
+      b.append(dz);
+    }
     const g=h('div',{class:'agrid'});
     for(const a of W().assets){
       const url=assetUrl(W(),a.id);
       const th=h('div',{class:'th'},url?(a.kind==='video'?h('video',{src:url,muted:true,loop:true,autoplay:!reduceStageMotion(),playsinline:true}):h('img',{src:url,alt:''})):'需重新关联',h('span',{class:'ak'},a.kind==='video'?'视频':a.anim?'动图':'图片'));
-      g.append(h('div',{class:'acard',title:`${a.name} · ${(a.size/1024).toFixed(0)} KB\n点击添加到当前场景`,onclick:()=>useAsset(a)},th,h('div',{class:'an'},a.name)));
+      g.append(h('div',{class:'acard',role:'button',tabindex:'0','data-key':a.id,onkeydown:e=>cardKeys(e,'.acard'),title:`${a.name} · ${(a.size/1024).toFixed(0)} KB\n点击添加到当前场景`,onclick:()=>useAsset(a)},th,h('div',{class:'an'},a.name)));
     }
     if(!W().assets.length)g.append(h('div',{class:'empty',style:{gridColumn:'1/-1'}},'素材库是空的'));
     b.append(g);
@@ -2988,13 +3061,25 @@ function renderLeft(){
     b.append(h('p',{class:'note'},'从模板开始会替换当前画布，当前作品可通过撤销找回。'));
     offeredLooks().forEach(([,n,fn],i)=>{
       const st=h('div',{class:'stage'});const tw=fn();
-      const card=h('div',{class:'tcard',onclick:()=>{edit(()=>{S.work=fn();S.sel=null},null,{insp:true});toast(`已载入模板「${n}」`)}},st,h('div',{class:'tm'},h('b',{},n),h('span',{},tw.meta.desc)));
+      const card=h('div',{class:'tcard',role:'button',tabindex:'0','aria-label':n,'data-key':'tpl'+i,onkeydown:e=>cardKeys(e,'.tcard'),onclick:()=>{edit(()=>{S.work=fn();S.sel=null},null,{insp:true});toast(`已载入模板「${n}」`)}},st,h('div',{class:'tm'},h('b',{},n),h('span',{},tw.meta.desc)));
       b.append(card);requestAnimationFrame(()=>renderStage(st,tw,{key:'tpl'+i,scene:'home',state:'idle',tod:i===1?'day':'night'}));
     });
     f.append(h('button',{class:'btn',onclick:()=>{edit(()=>{S.work=baseWork('未命名作品');S.work.layers=[L('gradient',{name:'背景'})];S.sel=null},null,{insp:true})}},icon('plus'),'空白作品'));
   }
+  focusLeft(key);
 }
-function renameRow(e,l){e.stopPropagation();const sp=e.currentTarget;const inp=h('input',{class:'field',value:l.name,style:{height:'26px',padding:'0 6px'}});sp.replaceWith(inp);inp.focus();inp.select();const done=()=>{const v=inp.value.trim();if(v&&v!==l.name)edit(()=>l.name=v,null,{insp:true});else renderLeft()};inp.addEventListener('blur',done);inp.addEventListener('keydown',ev=>{if(ev.key==='Enter')inp.blur();if(ev.key==='Escape'){inp.value=l.name;inp.blur()}})}
+function renameRow(e,l,byKey=false){
+  e.stopPropagation();
+  if(S.inline)S.inline(true);
+  const inp=h('input',{class:'field',value:l.name,style:{height:'26px',padding:'0 6px'}});
+  e.currentTarget.replaceWith(inp);
+  bindInlineEditor(inp,keep=>{
+    const v=inp.value.trim();
+    if(keep&&v&&v!==l.name)edit(()=>l.name=v,null,{insp:true});
+    else renderLeft();
+    if(byKey)setTimeout(()=>{if(document.activeElement===document.body)focusLeft(l.id)},0);
+  });
+}
 
 /* add popover */
 const ADD=[
@@ -3048,12 +3133,23 @@ function bringFront(l){
   toast(`已把「${l.name}」放到最上层。`);
 }
 function delLayer(id){edit(()=>{W().layers=W().layers.filter(x=>x.id!==id);W().params=W().params.filter(p=>!p.key.includes('#'+id+'.'));S.sel=null},null,{insp:true})}
-function dupLayer(l){if(l.type==='sendButton'){toast('一个作品可设置一个发送按钮。');return}const c=clone(l);c.id=uid();c.name=l.name+' 副本';if(c.part==='theme')c.part='mine';c.x+=3;c.y+=3;edit(()=>{const arr=W().layers;arr.splice(arr.indexOf(l)+1,0,c);S.sel=c.id},null,{insp:true})}
+function dupLayer(l){
+  if(!canDupLayer(l)){
+    toast(l.type==='todo'?'一件作品只能放一张待办清单。':'一个作品可设置一个发送按钮。');
+    return;
+  }
+  const c=clone(l);c.id=uid();c.name=l.name+' 副本';if(c.part==='theme')c.part='mine';c.x+=3;c.y+=3;
+  edit(()=>{const arr=W().layers;arr.splice(arr.indexOf(l)+1,0,c);S.sel=c.id},null,{insp:true});
+}
+function canDupLayer(l){return l.type!=='todo'&&l.type!=='sendButton'}
 
 /* assets */
+// A picture dragged out of the page itself would look like a dropped file. Rows with their own drag keep it.
+document.addEventListener('dragstart',e=>{if(e.target.tagName==='IMG')e.preventDefault()},true);
 $('#fileIn').addEventListener('cancel',()=>{S.assetCb=null});
 $('#fileIn').addEventListener('change',e=>{importFiles(e.target.files);e.target.value=''});
 async function importFiles(files){
+  if(window.mcNativeImport){toast('请点击「导入素材」选择文件。');return}
   const added=[];
   for(const f of files){
     const isV=f.type.startsWith('video/'),isI=f.type.startsWith('image/');
@@ -3134,7 +3230,7 @@ function renderInsp(){
   }
   const P=`layers.#${l.id}.`,pl=l.name+' · ';
   box.append(h('div',{class:'ihead'},h('span',{class:'ty'},icon(TYPES[l.type].icon)),h('b',{},l.name),
-    h('button',{class:'ib',title:'复制图层',onclick:()=>dupLayer(l)},icon('dup')),
+    canDupLayer(l)&&h('button',{class:'ib',title:'复制图层',onclick:()=>dupLayer(l)},icon('dup')),
     h('button',{class:'ib',title:'删除图层',onclick:()=>delLayer(l.id)},icon('trash')),
     h('button',{class:'ib',title:'取消选择',onclick:()=>select(null)},icon('x'))));
   const tabs=h('div',{class:'seg sm',style:{width:'100%',marginBottom:'8px'}});
@@ -3507,17 +3603,20 @@ function downloadTile(key,name){
     renderQuick();
     try{
       const result=await installTheme(key,installingProgress.setProgress);
+      if(result.error){toast(result.error);return;}
       setLocalThemes([result],assetLimit,openingTimings);
       if(!KEPT_LOOKS.includes(key))throw new Error('主题加载失败');
       installingProgress.setProgress(100);
-      if(S.work===before&&S.qopen===page&&S.work.theme.look===current)applyLook(key);
+      if(!S.inline&&!result.libraryOnly&&S.work===before&&S.qopen===page&&S.work.theme.look===current)applyLook(key);
       else toast(name+' 已下载到作品库');
-    }catch{toast('下载失败，请检查网络后重试');}
+    }catch{toast('主题下载未完成，请稍后重试。');}
     finally{
       installingKey='';
       installingProgress=null;
       renderQuick();
-      if(S.qopen==='theme')requestAnimationFrame(()=>$('#quick [data-look="'+key+'"]')?.focus({preventScroll:true}));
+      if(S.qopen==='theme')requestAnimationFrame(()=>{
+        if(!S.inline&&document.activeElement===document.body)$('#quick [data-look="'+key+'"]')?.focus({preventScroll:true});
+      });
     }
   });
   button.dataset.look=key;
@@ -3987,8 +4086,10 @@ function applyFeatures(save){
 }
 
 /* asset pickers: the next imported or library item goes to the waiting card */
-function pickAsset(cb){S.assetCb=cb;$('#fileIn').click()}
-function openLib(cb){if(!window.mcOpenLibrary){toast('从 CodexPage 打开编辑器时，可以从壁纸库选择。');return}S.assetCb=cb;window.mcOpenLibrary()}
+// Only one import runs at a time. A second request must not take over the card the first one is for.
+function importPending(){return !!$('.topl .pending-asset')}
+function pickAsset(cb){if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;$('#fileIn').click()}
+function openLib(cb){if(!window.mcOpenLibrary){toast('从 CodexPage 打开编辑器时，可以从壁纸库选择。');return}if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;window.mcOpenLibrary()}
 function assetAdded(a){const cb=S.assetCb;S.assetCb=null;if(cb&&a)cb(a);return !!cb}
 
 function renderThemeHead(w){
@@ -4155,7 +4256,8 @@ function themeEdits(w){
   if(!w.theme.look||!LOOKS.some(x=>x[0]===w.theme.look))return[];
   const orig=freshLook(w.theme.look).layers.filter(l=>!isLaunchL(l));
   return w.layers.filter(l=>!isLaunchL(l)&&l.part==='theme').filter(l=>{
-    const o=orig.find(x=>x.type===l.type&&x.name===l.name);if(!o)return false;
+    // Themes no longer bring particles. Those that are left here were changed by the user.
+    const o=orig.find(x=>x.type===l.type&&x.name===l.name);if(!o)return l.type==='particles';
     if(['x','y','w','h','opacity','rotate','scale'].some(k=>Math.abs((+l[k]||0)-(+o[k]||0))>.05)||l.visible!==o.visible)return true;
     return Object.keys(o.props).some(k=>k in l.props&&String(l.props[k])!==String(o.props[k]))})}
 function applyLook(k){
@@ -4219,6 +4321,7 @@ function quickBackground(){
     h('div',{class:'qrow'},
       h('button',{class:'btn sm',onclick:()=>pickAsset(setBackground)},icon('pc'),'从电脑选择'),
       h('button',{class:'btn sm',disabled:!lib,title:lib?null:'从 CodexPage 打开编辑器时可用',onclick:()=>openLib(setBackground)},icon('lib'),'从壁纸库选择')),
+    !l&&window.mcFileDrop&&!feat('layers')?h('p',{class:'qnote'},'也可以把图片或视频直接拖进来。'):null,
     l?h('p',{class:'qnote'},'正在使用自己的背景。',h('button',{class:'link',onclick:clearBackground},'改回主题背景')):null);
 }
 function setBackground(a){

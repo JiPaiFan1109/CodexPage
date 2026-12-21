@@ -69,6 +69,7 @@ function Invoke-DynamicUpdateInstall {
       $progress=$script:testWindow.FindName('InstallProgress')
       Assert (!$progress.IsIndeterminate -and $progress.Value -eq 50 -and $progress.Template -eq $script:testWindow.Resources['IconProgressTemplate']) 'Waiting must not advance confirmed installation progress'
       Assert ($script:testWindow.ResizeMode -eq 'CanMinimize') 'Slow install must allow minimizing'
+      $script:slowDetail=$script:testWindow.FindName('InstallDetail').Text
       Save-ProgressPreview 'update-slow'
       $script:testWindow.Close()
       Assert ($script:testWindow.WindowState -eq 'Minimized') 'Closing an active update must hide the window without killing setup'
@@ -92,6 +93,7 @@ function Invoke-DynamicUpdateInstall {
   $result=Show-DynamicUpdateInstallProgress $root $root '1.0.2' 0 $ready
   Assert (-not $result.Success -and $result.Message -match '请' -and $result.Message -notmatch '测试安装失败') ('Failure must not display success: '+($result|ConvertTo-Json -Compress))
   Assert ($script:testWindow.FindName('InstallProgress').Visibility -eq 'Collapsed') 'Failure must stop the progress animation'
+  Assert ($script:slowDetail -notmatch '请勿重复|安装耗时|可最小化') 'Slow install repeats the same instruction in the detail and status'
   'PASS measured download progress, icon verification, detached UI success, failure, ready handshake and return action'
 }finally{
   if($observer){$observer.Stop()}

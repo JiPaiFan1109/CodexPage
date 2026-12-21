@@ -9,8 +9,11 @@ function Wait-DreamSkinExistingEndpoint {
     $advertised=@($Processes | Where-Object {
       (Test-DreamSkinPathEqual $_.ExecutablePath $Codex.Executable) -and
       $_.CommandLine -match '--remote-debugging-port(?:=|\s+)\d+'
-    }).Count -gt 0
-    if(-not $advertised -or [datetime]::UtcNow -ge $deadline){return $null}
+    })
+    # The list is a snapshot. Nobody has to wait for a window that was closed again.
+    if($WaitMilliseconds -gt 4000 -and $advertised.Count -and
+       -not @($advertised | Where-Object { Get-Process -Id ([int]$_.ProcessId) -ErrorAction SilentlyContinue }).Count){return $null}
+    if(-not $advertised.Count -or [datetime]::UtcNow -ge $deadline){return $null}
     Start-Sleep -Milliseconds 200
   } while($true)
 }
