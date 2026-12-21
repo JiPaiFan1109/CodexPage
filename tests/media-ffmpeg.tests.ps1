@@ -1,13 +1,22 @@
-﻿$ErrorActionPreference='Stop'
+﻿param([string]$ArchivePath)
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'support/media-runtime-cleanup.ps1')
 $repo=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $repo 'scripts/media.ps1');Initialize-DynamicMedia $repo
 . (Join-Path $repo 'scripts/wallpaper-library.ps1')
 . (Join-Path $PSScriptRoot 'support/legacy-media-fixture.ps1')
 function Assert($condition,$message){if(-not $condition){throw $message}}
-if(-not (Get-DynamicMediaTool ffmpeg -Optional)){throw 'Prepare the pinned FFmpeg runtime before running media-ffmpeg.tests.ps1.'}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('media-ffmpeg-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
 try{
+  if($ArchivePath){
+    $tools=Join-Path $root 'engine/runtime/ffmpeg'
+    $null=& (Join-Path $repo 'scripts/prepare-media-tools.ps1') -Destination $tools -ArchivePath $ArchivePath
+    $assets=[IO.Directory]::CreateDirectory((Join-Path $root 'engine/assets'))
+    Copy-Item -LiteralPath (Join-Path $repo 'engine/assets/demo-background.png') -Destination $assets.FullName
+    $script:DynamicInstallRoot=$root
+  }
+  if(-not (Get-DynamicMediaTool ffmpeg -Optional)){throw 'Pass -ArchivePath with the pinned FFmpeg ZIP or prepare the runtime before running media-ffmpeg.tests.ps1.'}
   foreach($format in @('webm','gif','apng')){
     $project=Join-Path $root ('Steam/'+$format);[void][IO.Directory]::CreateDirectory($project)
     $source=Join-Path $project ('中文 空格 & test.'+$format)
@@ -47,4 +56,4 @@ try{
   Assert $failed 'Invalid video was imported'
   Assert (@(Get-ChildItem (Join-Path $root 'state/wallpaper-library/staging')).Count -eq 0) 'Failed video conversion leaked temporary files'
   'PASS: real VP9+Opus WebM/GIF/APNG conversions, one-cycle duration, H.264 compatibility, deduplication and failure cleanup'
-}finally{if([IO.Path]::GetFullPath($root).StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $root -Recurse -Force}}
+}finally{Remove-MediaRuntimeFixture -Root $root}

@@ -16,7 +16,7 @@ CodexPage 通过现有 `Get-DreamSkinCodexInstall` 检测当前用户注册的�
 
 开始菜单只保留一个 **CodexPage** 入口。3.2.0 会备份可确认的普通 Codex 快捷方式并接入壁纸启动流程；带自定义参数的入口保留，卸载时恢复未被用户再次修改的入口。官方应用列表、更新器和任务栏入口不保证全部接管；缺少连接参数的现有会话仍需用户确认才能重启。
 
-卸载程序在删除文件前调用 `scripts/uninstall-app.ps1`，检查换肤状态并执行原有恢复流程。取消或失败阻止卸载。静默卸载遇到换肤状态会拒绝执行，用户需先在 CodexPage 恢复外观。卸载仅移除安装程序登记的文件，壁纸库和其他用户状态保留。编译器仅是开发工具，不包含在发行包中。
+卸载程序在删除文件前调用 `scripts/uninstall-app.ps1`，检查换肤状态并执行原有恢复流程。取消或失败阻止卸载。静默卸载遇到换肤状态会拒绝执行，用户需先在 CodexPage 恢复外观。卸载保留壁纸库和其他用户状态。除了安装程序登记的文件，卸载还会清理可确认归属的缓存。编译器仅是开发工具，不包含在发行包中。
 
 ## 源码构建
 
@@ -31,6 +31,14 @@ CodexPage 通过现有 `Get-DreamSkinCodexInstall` 检测当前用户注册的�
 .\scripts\test.ps1 -NodeRuntimePath .\dist\app-package\engine\runtime\node\node.exe
 .\installer\verify-setup.ps1 -IsccPath 'C:\path\to\ISCC.exe'
 ```
+
+卸载只清除与固定版本完全匹配的转换工具。下载临时目录须以 `download-` 加 32 位小写十六进制标识命名，且为空或只含 `runtime.zip`。链接、修复备份及其他内容保留。修复损坏的转换工具前，会再次核对旧目录中的项目是否属于新版文件清单。
+
+更新 `scripts/ffmpeg-runtime.json` 时同时更新 `payloadSha256`。先验证上游 ZIP 的 `sha256`，再按每个文件相对于解压所得顶层目录的路径、制表符、文件内容的小写 SHA-256 组成各行。路径使用 `/`。按字符串的序号值（Ordinal）排序后用 LF 连接，以 UTF-8 编码计算 SHA-256，不带 BOM 和末尾换行。清单不含本机生成的 `codexpage-source.json`。带固定 ZIP 的下载测试会实际检查完整工具的卸载和修改文件的保留。
+
+在干净的源码目录中，给 `scripts/test.ps1` 加上 `-MediaArchivePath` 并指定 `scripts/ffmpeg-runtime.json` 对应的 ZIP。测试会校验文件并在临时目录准备转换工具。未指定时，转码测试需要已有的运行环境，下载集成测试会跳过。
+
+公开源码不含开发用的隔离启动工具。有可信本地副本时，可用 `-IsolatedHostHelper` 指定 `tools/isolated-host/common.ps1` 的完整路径。未提供且源码目录中找不到该文件时，测试入口会列出跳过的用例。
 
 输出目录应为空，构建不会覆盖已有安装程序。默认下载并校验固定 Node.js 运行环境，也可使用 `-NodeRuntimePath` 指定已经校验过的官方可执行文件。输出 EXE、ZIP、各自的 SHA-256 文件及用于检查的 `app-package`。发行附件包括安装 EXE、ZIP、兼容别名、校验文件，以及 `update.json` 和 `update.sig`；不上传用户状态或构建工具。
 

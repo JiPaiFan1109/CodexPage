@@ -60,8 +60,14 @@ async function downloadVerified(config, key, report) {
   // A large local file can take over 30 seconds on a busy machine. Renew the
   // idle timer only on actual bytes, retaining a hard limit for trickle reads.
   const controller = new AbortController();
-  const stalled = () => controller.abort(Error('Video read stalled'));
-  let idle = setTimeout(stalled, READ_IDLE_MS);
+  // Recheck elapsed time when the timer fires instead of allocating a timer per chunk.
+  let lastRead = performance.now();
+  const checkIdle = () => {
+    const remaining = READ_IDLE_MS - (performance.now() - lastRead);
+    if (remaining > 0) idle = setTimeout(checkIdle, Math.ceil(remaining));
+    else controller.abort(Error('Video read stalled'));
+  };
+  let idle = setTimeout(checkIdle, READ_IDLE_MS);
   const limit = setTimeout(() => controller.abort(Error('Video read timed out')), READ_LIMIT_MS);
   let reader;
   let length = 0;
@@ -81,8 +87,7 @@ async function downloadVerified(config, key, report) {
       bytes.set(value, length);
       length += value.byteLength;
       if (value.byteLength) {
-        clearTimeout(idle);
-        idle = setTimeout(stalled, READ_IDLE_MS);
+        lastRead = performance.now();
         report?.('read', length, bytes.length);
       }
     }

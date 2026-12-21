@@ -3,6 +3,18 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../scripts/skin-manager.ps1')
 function Assert($ok,$message){if(-not $ok){throw $message}}
 function ColorHex([Windows.Media.Color]$color){return ('#{0:X2}{1:X2}{2:X2}{3:X2}' -f $color.A,$color.R,$color.G,$color.B)}
+function Assert-ConnectionFallbackContrast($window,[string]$mode){
+ # The icon can be missing or unreadable. Its fallback stays on a light tile in both themes.
+ $fg=$window.FindName('CodexIconFallback').Foreground.Color
+ $bg=$window.FindName('OpenButton').Background.Color
+ # WPF ScRGB channels are linear, so no second gamma conversion is needed.
+ $text=0.2126*$fg.ScR+0.7152*$fg.ScG+0.0722*$fg.ScB
+ $tile=0.2126*$bg.ScR+0.7152*$bg.ScG+0.0722*$bg.ScB
+ $ratio=([Math]::Max($text,$tile)+0.05)/([Math]::Min($text,$tile)+0.05)
+ $result=('{0} connection fallback {1} on {2} contrast {3:F2}' -f $mode,(ColorHex $fg),(ColorHex $bg),$ratio)
+ Assert ($fg.A -eq 255 -and $bg.A -eq 255 -and $ratio -ge 4.5) $result
+ Write-Output ('PASS '+$result)
+}
 function Pump([int]$ms=50){
  $frame=[Windows.Threading.DispatcherFrame]::new();$timer=[Windows.Threading.DispatcherTimer]::new();$timer.Interval=[timespan]::FromMilliseconds($ms)
  $timer.Add_Tick({$timer.Stop();$frame.Continue=$false}.GetNewClosure());$timer.Start();[Windows.Threading.Dispatcher]::PushFrame($frame)
@@ -43,6 +55,7 @@ try{
  $window.FindName('ThemesLine').Visibility='Visible'
  $window.FindName('ConnectionLabel').Text='隔离验证';$window.FindName('ConnectionDetail').Text='未连接生产';$window.FindName('ApplyButton').IsEnabled=$true
  $window.Show();Pump 100;Render $window 'day-1440';Render $window 'day-900' 900 525
+ Assert-ConnectionFallbackContrast $window 'Day'
  $selected=$window.FindName('WallpaperList').SelectedItem
  $toggle.IsChecked=$true;Pump 90
  $expectedDuration=if([Windows.SystemParameters]::ClientAreaAnimation -and -not $ReducedMotionFixture){300}else{0}
@@ -60,6 +73,7 @@ try{
  Settle { $theme.ThumbX -eq 46 -and (ColorHex $window.FindName('DesignSurface').Background.GradientStops[0].Color) -eq '#FF101B2B' } 'animation endpoint'
  Settle { (Read-DynamicManagerTheme $state) -eq 'Night' } 'debounced preference save'
  Assert ($window.FindName('WallpaperList').SelectedItem -eq $selected) 'Theme lost gallery selection'
+ Assert-ConnectionFallbackContrast $window 'Night'
  $primary=$window.FindName('EmptyActionButton')
  Assert ((ColorHex $primary.Background.Color) -eq '#FF3463DF' -and (ColorHex $primary.Foreground.Color) -eq '#FFFFFFFF') 'Night primary button must keep contrast with white text'
  Assert ((ColorHex $window.Resources['MutedBrush'].Color) -eq '#FFA7B7CC') 'Secondary text did not follow theme'

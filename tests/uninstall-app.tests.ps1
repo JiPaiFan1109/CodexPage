@@ -63,6 +63,26 @@ try{
   [IO.File]::Delete($other)
   Remove-DynamicUninstallUpdateCache $root
   Assert (![IO.Directory]::Exists($cache)) 'Empty update cache was left behind'
+  $tools=Join-Path $root 'MediaTools'
+  $owned=Join-Path $tools 'download-00000000000000000000000000000001'
+  $unknown=Join-Path $tools 'download-00000000000000000000000000000002'
+  $otherCache=Join-Path $tools 'download-notes'
+  foreach($dir in $owned,$unknown,$otherCache){[void][IO.Directory]::CreateDirectory($dir)}
+  [IO.File]::WriteAllText("$owned\runtime.zip",'partial')
+  foreach($path in "$unknown\runtime.zip","$unknown\keep.txt","$otherCache\memo.txt","$tools\download-manual.zip"){
+    [IO.File]::WriteAllText($path,'preserve')
+  }
+  $lease=[IO.File]::Open("$owned\runtime.zip",'Open','Read','None')
+  try{
+    Remove-DynamicUninstallMediaCache -ProfileRoot $root -WarningAction SilentlyContinue
+    Assert ([IO.File]::Exists("$owned\runtime.zip")) 'Locked download was removed'
+  }finally{$lease.Dispose()}
+  Remove-DynamicUninstallMediaCache -ProfileRoot $root
+  Assert (![IO.Directory]::Exists($owned)) 'Unclaimed download not removed'
+  foreach($path in "$unknown\runtime.zip","$unknown\keep.txt","$otherCache\memo.txt","$tools\download-manual.zip"){
+    Assert ([IO.File]::ReadAllText($path) -ceq 'preserve') 'Unrelated media download content was removed'
+  }
+  'PASS locked download, non-identifier names and unrelated media cache files preserved'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)
   $expectedPrefix=Join-Path ([IO.Path]::GetFullPath([IO.Path]::GetTempPath())) 'skin-uninstall-'

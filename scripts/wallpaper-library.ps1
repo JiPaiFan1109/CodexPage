@@ -486,17 +486,48 @@ function Use-DynamicWallpaper {
   }
 }
 
+function Get-DynamicWallpaperDeleteSnapshot {
+  param([string]$Directory)
+  Assert-DreamSkinNoReparseComponents -Path $Directory
+  $order={switch($_.Name){'item.json'{2}'thumbnail.png'{1}default{0}}}
+  $files=@(Get-ChildItem -LiteralPath $Directory -Force -ErrorAction Stop|Sort-Object $order,Name)
+  $mediaCount=0
+  $stamp=foreach($file in $files){
+    if($file.PSIsContainer){throw '壁纸目录含未知子目录，不能自动删除。'}
+    Assert-DreamSkinNoReparseComponents -Path $file.FullName
+    if($file.Name -notin 'item.json','thumbnail.png'){
+      if($file.Name -notmatch '^wallpaper\.(png|jpg|jpeg|webp|mp4)$' -or $mediaCount){throw '壁纸目录含未知文件，不能自动删除。'}
+      $mediaCount++
+    }
+    '{0}:{1}:{2}' -f $file.Name,$file.Length,$file.LastWriteTimeUtc.Ticks
+  }
+  [pscustomobject]@{Files=$files;Stamp=($stamp -join '|')}
+}
+
 function Remove-DynamicWallpaperDirectory {
   param([string]$Directory)
-  # Windows Media and scanners let go of a video a moment after the gallery closed
-  # it. Remove the media first and its record last: a lasting lock then leaves the
-  # wallpaper complete, so it keeps its name and can be deleted later.
-  $order={switch($_.Name){'item.json'{2}'thumbnail.png'{1}default{0}}}
+  # A player, thumbnail reader or metadata writer can keep any file busy.
+  # Reserve every file before removing the first one. FileShare.Delete allows
+  # our deletes while keeping new readers and writers out until we finish.
   $clock=[Diagnostics.Stopwatch]::StartNew()
+  $expected=$null
   while([IO.Directory]::Exists($Directory)){
     try{
-      foreach($file in @(Get-ChildItem -LiteralPath $Directory -File -Force|Sort-Object $order)){Remove-Item -LiteralPath $file.FullName -Force}
-      Remove-Item -LiteralPath $Directory -Recurse -Force
+      $snapshot=Get-DynamicWallpaperDeleteSnapshot $Directory
+      if($null -eq $expected){$expected=$snapshot.Stamp}
+      if($snapshot.Stamp -cne $expected){throw '壁纸目录内容发生变化，不能自动删除。'}
+      $held=@()
+      try{
+        foreach($file in $snapshot.Files){
+          $held+=[IO.File]::Open($file.FullName,'Open','Read','Delete')
+        }
+        # A retry may wait several seconds. Never expand it to a different set of files.
+        if((Get-DynamicWallpaperDeleteSnapshot $Directory).Stamp -cne $expected){throw '壁纸目录内容发生变化，不能自动删除。'}
+        foreach($file in $snapshot.Files){Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop}
+        $expected=''
+      }finally{foreach($stream in $held){$stream.Dispose()}}
+      # A newly created file or folder is outside the checked inventory.
+      [IO.Directory]::Delete($Directory,$false)
     }catch{
       # 145: a file that another program is still closing keeps the folder in use.
       $code=$_.Exception.GetBaseException().HResult -band 0xffff
@@ -516,11 +547,6 @@ function Remove-DynamicWallpaper {
     $video=Read-DynamicCurrentVideo $StateRoot
     if($video -and [IO.Path]::GetFullPath($video.filePath).StartsWith($directory+'\',[StringComparison]::OrdinalIgnoreCase)){throw '视频背景仍引用此壁纸，请先切换或在 CodexPage 恢复原始外观。'}
     if(Test-Path -LiteralPath $directory){
-      # Refuse unexpected nested folders or reparse files before recursive deletion.
-      foreach($child in Get-ChildItem -LiteralPath $directory -Force){
-        Assert-DreamSkinNoReparseComponents -Path $child.FullName
-        if($child.PSIsContainer){throw '壁纸目录含未知子目录，不能自动删除。'}
-      }
       Remove-DynamicWallpaperDirectory $directory
     }
   }

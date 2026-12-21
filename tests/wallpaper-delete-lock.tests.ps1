@@ -26,19 +26,48 @@ try{
   $null=$worker.EndInvoke($release)
   Assert (!(Test-Path -LiteralPath $item.Directory)) 'Released wallpaper was not deleted'
 
-  # A lasting lock is reported, and the wallpaper stays complete for another attempt.
-  $item=Add-Wallpaper;$handle=Open-Media $item.Media;$failure=$null
-  $clock=[Diagnostics.Stopwatch]::StartNew()
+  # An unrelated file must not be swept up, even if it arrives while the player is closing.
+  $item=Add-Wallpaper
+  $extra=Join-Path $item.Directory 'keep[1].txt'
+  [IO.File]::WriteAllText($extra,'unrelated')
+  [IO.File]::SetAttributes($extra,[IO.FileAttributes]::Hidden)
+  $failure=$null
   try{Remove-DynamicWallpaper $state $item.Id}catch{$failure=$_.Exception}
-  Assert ($failure -and $clock.Elapsed.TotalSeconds -lt 25) 'A locked wallpaper must fail in bounded time'
-  Assert ((Get-DynamicUserFailure $failure Delete).Code -eq 'file-busy') ('Wrong advice for a locked wallpaper: '+(Get-DynamicUserFailure $failure Delete).Message)
-  $left=(Get-ChildItem -LiteralPath $item.Directory -File|Sort-Object Name|ForEach-Object Name) -join ','
-  Assert ($left -eq 'item.json,thumbnail.png,wallpaper.mp4') "A failed deletion left only: $left"
-  Assert (Get-DynamicWallpaperItem $state $item.Id).IsAvailable 'A failed deletion damaged the wallpaper'
-  $handle.Dispose()
+  Assert ($failure -and (Get-DynamicUserFailure $failure Delete).Code -eq 'C04') 'Unknown files must stop deletion'
+  Assert ((Get-DynamicWallpaperItem $state $item.Id).IsAvailable -and [IO.File]::ReadAllText($extra) -eq 'unrelated') 'Unexpected file or wallpaper was removed'
+  [IO.File]::Delete($extra)
+
+  # A thumbnail that was not in the original inventory must not join a retry.
+  $thumb=Join-Path $item.Directory 'thumbnail.png'
+  [IO.File]::Delete($thumb)
+  $handle=Open-Media $item.Media
+  $worker.Dispose()
+  $worker=[PowerShell]::Create()
+  $null=$worker.AddScript('param($held,$file) Start-Sleep -Milliseconds 1500;[IO.File]::WriteAllText($file,"new");$held.Dispose()').AddArgument($handle).AddArgument($thumb)
+  $release=$worker.BeginInvoke()
+  $failure=$null
+  try{Remove-DynamicWallpaper $state $item.Id}catch{$failure=$_.Exception}
+  $null=$worker.EndInvoke($release)
+  Assert ($failure -and (Get-DynamicUserFailure $failure Delete).Code -eq 'C04') 'Changed inventory must stop deletion'
+  Assert ((Get-DynamicWallpaperItem $state $item.Id).IsAvailable -and [IO.File]::ReadAllText($thumb) -eq 'new') 'A concurrent update was lost'
   Remove-DynamicWallpaper $state $item.Id
-  Assert (!(Test-Path -LiteralPath $item.Directory)) 'Wallpaper could not be deleted after the lock ended'
-  'PASS deletion waits for a released video, and a lasting lock leaves the wallpaper complete'
+  Assert (![IO.Directory]::Exists($item.Directory)) 'A new request should accept a stable thumbnail'
+
+  # A lasting lock is reported, and the wallpaper stays complete for another attempt.
+  foreach($locked in 'wallpaper.mp4','thumbnail.png','item.json'){
+    $item=Add-Wallpaper;$handle=Open-Media (Join-Path $item.Directory $locked);$failure=$null
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    try{Remove-DynamicWallpaper $state $item.Id}catch{$failure=$_.Exception}
+    Assert ($failure -and $clock.Elapsed.TotalSeconds -lt 25) 'A locked wallpaper must fail in bounded time'
+    Assert ((Get-DynamicUserFailure $failure Delete).Code -eq 'file-busy') ('Wrong advice for a locked wallpaper: '+(Get-DynamicUserFailure $failure Delete).Message)
+    $left=(Get-ChildItem -LiteralPath $item.Directory -File|Sort-Object Name|ForEach-Object Name) -join ','
+    Assert ($left -eq 'item.json,thumbnail.png,wallpaper.mp4') "A failed deletion with $locked locked left only: $left"
+    $handle.Dispose()
+    Assert (Get-DynamicWallpaperItem $state $item.Id).IsAvailable "After releasing $locked the wallpaper must still be available"
+    Remove-DynamicWallpaper $state $item.Id
+    Assert (!(Test-Path -LiteralPath $item.Directory)) 'Wallpaper could not be deleted after the lock ended'
+  }
+  'PASS deletion waits for a released video; unknown files, changed inventory and persistent locks preserve the item'
 }finally{
   if($handle){$handle.Dispose()};if($worker){$worker.Dispose()}
   if([IO.Path]::GetFullPath($state).StartsWith((Join-Path ([IO.Path]::GetTempPath()) 'wallpaper-delete-lock-'),[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $state)){Remove-Item -LiteralPath $state -Recurse -Force}

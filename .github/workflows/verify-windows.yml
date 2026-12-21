@@ -60,6 +60,7 @@ jobs:
             'proportional-window.tests.ps1', 'manager-motion.tests.ps1', 'navigation-ui.tests.ps1',
             'studio-cover.tests.ps1', 'manager-review.tests.ps1', 'connection-icon.tests.ps1',
             'legacy-external-dialog.tests.ps1', 'release-client-config.tests.ps1', 'cloud-gallery-ui.tests.ps1',
+            'wallpaper-delete-lock.tests.ps1', 'manager-import.tests.ps1', 'update-confirmation-order.tests.ps1',
             'wallpaper-concurrency.tests.ps1', 'restore-helper-exit.tests.ps1', 'restore-retry.tests.ps1',
             'restore-manager.tests.ps1', 'update-orphans.tests.ps1', 'update-progress-window.tests.ps1'
           )

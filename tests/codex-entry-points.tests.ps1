@@ -24,7 +24,9 @@ try{
   Assert ((Resolve-Entry @((New-Entry 'Other' $null),(New-Entry 'App' $null))).ApplicationId -ceq 'App') 'Of several plain entries only the known one may be opened'
   Assert (!(Resolve-Entry @((New-Entry 'One' $null),(New-Entry 'Two' $null)))) 'An ambiguous package must not be guessed'
   Assert (!(Resolve-Entry @((New-Entry 'Skydive' '--open-skydive'),(New-Entry 'Mini' '--mini')))) 'A package without a plain entry must not be opened'
-  'PASS: one, two and ambiguous entry points of the Codex package'
+  Assert (!(Resolve-Entry @((New-Entry 'Skydive' '--open-skydive'),$helper))) 'A sole fixed-argument entry is not the main Codex application'
+  Assert (!(Resolve-Entry @((New-Entry 'App' '--special-mode')))) 'The usual id does not make a fixed-argument entry safe to open'
+  'PASS: one, two, fixed-only and ambiguous entry points of the Codex package'
 }finally{
   if([IO.Path]::GetFullPath($root).StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $root)){Remove-Item -LiteralPath $root -Recurse -Force}
 }

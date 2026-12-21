@@ -49,6 +49,10 @@ try {
   $restarted = '"C:\pkg\app\ChatGPT.exe" --codex-update-attempt=0f3a-19'
   Assert ((Decide (New-Fixture 10 1 $restarted)) -eq 'replace') 'A restart after an update must get the wallpaper back'
   Assert ((Decide (New-Fixture 10 1 "$restarted --single-argument codex://threads/abc")) -eq 'replace') 'It may carry a link as well'
+  foreach ($unexpected in @('ChatGPT.exe --single-argument "codex://threads/abc" --codex-update-attempt=7',
+      "$restarted --codex-update-attempt=another", "$restarted --single-argument codex://a --codex-update-attempt=8")) {
+    Assert ((Decide (New-Fixture 10 1 $unexpected)) -eq 'other-profile') 'Leave the original launch alone when the link is not last or the update marker is ambiguous'
+  }
   Assert ((Decide (New-Fixture 10 1 "$restarted --open-skydive")) -eq 'other-profile' -and (Decide (New-Fixture 10 1 '"C:\pkg\app\ChatGPT.exe" --codex-update-attempt=a;b')) -eq 'other-profile') 'Nothing else may be lost'
 
   # --- Started by Windows at sign-in ----------------------------------------
@@ -111,7 +115,7 @@ try {
   }
   $script:connected = @()
   $script:snapshot = @(); $script:native = 0; $script:missing = $false
-  function Start-DreamSkinCodex { param($Codex, $Arguments) if (@($Arguments) -match '^--remote-debugging-port=') { $script:connected += , @($Arguments); return 900 } else { $script:native++; return 901 } }
+  function Start-DreamSkinCodex { param($Codex, $Arguments) if (@($Arguments) -match '^--remote-debugging-port=') { $script:connected += , @($Arguments); return 900 } else { $script:nativeArgs = @($Arguments); $script:native++; return 901 } }
   function Test-DreamSkinPortAvailable { param($Port) $true }
   function Get-DreamSkinCodexSnapshot { return $script:snapshot }
   function Test-DreamSkinWallpaperSourceMissing { param($StateRoot) return $script:missing }
@@ -140,6 +144,7 @@ try {
   Assert ($script:connected.Count -eq 2 -and $script:native -eq 1 -and !$guard.Opened) 'A Codex that does not stay with a connection opens the ordinary way'
   $null = Restore-DreamSkinLostLaunch @lost -Guard $guard -Processes @()
   Assert ($script:native -eq 1) 'Nothing is opened again after that'
+  Assert (($script:nativeArgs -join ' ') -ceq '--single-argument codex://threads/42') 'An ordinary retry must still take the user to the selected thread'
   foreach ($line in @((New-Fixture 903 1 '')), @((New-Fixture 904 1 'ChatGPT.exe'))) {
     # Another folder after an update, or a process that does not tell its path yet.
     $line[0].ExecutablePath = if ($line[0].CommandLine) { 'C:\Program Files\WindowsApps\OpenAI.Codex_9_x64__test\app\ChatGPT.exe' } else { $null }
@@ -295,11 +300,24 @@ try {
   } finally { $gate.Dispose() }
 
   # Opening the connected Codex failing reopens Codex the ordinary way.
-  function Start-DreamSkinCodex { param($Codex, $Arguments) if (@($Arguments) -match '^--remote-debugging-port=') { throw 'fixture activation failure' } else { $script:native++ } }
+  function Start-DreamSkinCodex { param($Codex, $Arguments) if (@($Arguments) -match '^--remote-debugging-port=') { throw 'fixture activation failure' } else { $script:nativeArgs = @($Arguments); $script:native++ } }
   $script:native = 0
   $script:alive[34] = $now.AddSeconds(-1).ToLocalTime()
   $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes @((New-Fixture 34 1)) -Guard @{} -LogDirectory $root -Now $now
   Assert ($result.Decision -eq 'start-failed' -and $script:native -eq 1) 'Codex must never disappear after a failed replacement'
+  $script:alive[61] = $now.AddSeconds(-1).ToLocalTime()
+  $replay = '--codex-update-attempt=0f3a-19 --single-argument codex://threads/42?tab=2'
+  $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes @((New-Fixture 61 1 "ChatGPT.exe $replay")) -Guard @{} -LogDirectory $root -Now $now
+  Assert ($result.Decision -eq 'start-failed' -and $script:native -eq 2 -and ($script:nativeArgs -join ' ') -ceq $replay) 'Keep the update marker and the link when activation fails'
+  foreach ($answer in 'absent', 'starting') {
+    $script:snapshot = @(if ($answer -eq 'starting') { New-Fixture 905 0 'ChatGPT.exe --remote-debugging-port=9345' })
+    $script:native = 0; $script:nativeArgs = @()
+    $guard = @{ Opened = @{ At = [datetime]::UtcNow; Install = $install; ForwardUrl = 'codex://threads/42?tab=2'; UpdateAttempt = '--codex-update-attempt=0f3a-19'; Again = $false } }
+    $null = Restore-DreamSkinLostLaunch @lost -Guard $guard -Processes @()
+    Assert (!$guard.Opened) 'A failed retry must finish the recovery'
+    if ($answer -eq 'absent') { Assert ($script:native -eq 1 -and ($script:nativeArgs -join ' ') -ceq $replay) 'A failed retry must reopen the same request without the connection' }
+    else { Assert (!$script:native) 'Do not duplicate a window Windows started despite an activation error' }
+  }
   $script:snapshot = @((New-Fixture 59 600)); $script:native = 0
   $script:alive[36] = $now.AddSeconds(-1).ToLocalTime()
   $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes @((New-Fixture 59 600), (New-Fixture 36 1)) -Guard @{} -LogDirectory $root -Now $now

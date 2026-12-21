@@ -5,6 +5,26 @@ $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/finish-update.ps1')
 if(-not $PackagePath){$PackagePath=Join-Path $repo 'dist/app-package'}
 if(-not $IsccPath){$IsccPath=Join-Path $repo '.tools/inno/compiler/ISCC.exe'}
+function New-MediaUninstallFixture([string]$ProfileRoot){
+  $media=Join-Path $ProfileRoot 'MediaTools'
+  $download=Join-Path $media 'download-0123456789abcdef0123456789abcdef/runtime.zip'
+  $keep=@('download-notes/keep.txt','download-annotations.txt','download-0123456789abcdef0123456789abcdee/memo.txt',
+          'ffmpeg-8.1/bin/ffmpeg.exe','ffmpeg-8.1/keep.txt')|ForEach-Object {Join-Path $media $_}
+  foreach($path in @($download)+$keep){
+    $null=[IO.Directory]::CreateDirectory((Split-Path $path -Parent))
+    [IO.File]::WriteAllText($path,'media fixture')
+  }
+  return @{Download=$download;Keep=$keep}
+}
+
+function Assert-MediaUninstallFixture($Fixture){
+  if(Test-Path -LiteralPath (Split-Path $Fixture.Download -Parent)){throw 'The isolated download remains after uninstall.'}
+  foreach($path in $Fixture.Keep){
+    if(![IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -cne 'media fixture'){throw 'Uninstall damaged unrelated media cache files.'}
+  }
+  'PASS isolated download removed and unrecognized media files preserved'
+}
+
 function Assert-FreshAnimationQuality([string]$InstallRoot){
   $path=Join-Path $InstallRoot 'animation-quality.json'
   if([IO.File]::ReadAllText($path) -cne '{"schema":1,"mode":"auto","revision":"initial"}'){
@@ -77,16 +97,13 @@ if($HostedRelease){
   }
   Test-InstalledManager -Installed $installed -NormalLaunch
   # Uninstalling removes what CodexPage downloaded for itself and keeps the user's files.
-  $converter=Join-Path $installed 'MediaTools/ffmpeg-8.1/bin/ffmpeg.exe'
-  $download=Join-Path $installed 'MediaTools/download-0123456789abcdef0123456789abcdef/runtime.zip'
+  $mediaFixture=New-MediaUninstallFixture $installed
   $wallpaper=Join-Path $installed 'wallpaper-library/user-image.txt'
-  foreach($path in $converter,$download,$wallpaper){
-    $null=[IO.Directory]::CreateDirectory((Split-Path $path -Parent))
-    [IO.File]::WriteAllText($path,'fixture')
-  }
+  $null=[IO.Directory]::CreateDirectory((Split-Path $wallpaper -Parent))
+  [IO.File]::WriteAllText($wallpaper,'fixture')
   Run-Setup (Join-Path $installed 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
   if(Test-Path -LiteralPath (Join-Path $installed 'CodexSkinManager.exe')){throw 'Installed EXE remains after uninstall.'}
-  if(Test-Path -LiteralPath (Join-Path $installed 'MediaTools')){throw 'The downloaded converter remains after uninstall.'}
+  Assert-MediaUninstallFixture $mediaFixture
   if(-not (Test-Path -LiteralPath $wallpaper)){throw 'Uninstall removed the wallpaper library.'}
   if((Get-FileHash -LiteralPath $setup).Hash -ine $digest){throw 'Installer changed during verification.'}
   "PASS downloadable installer, default directory, installed payload, normal launch and uninstall: $digest"
@@ -188,18 +205,21 @@ try{
   if([IO.File]::ReadAllText($qualityPath) -cne $manualQuality){throw 'Upgrade changed the manual quality preference'}
   'PASS automatic quality on fresh install, legacy defaults and manual quality on upgrade'
   $uninstallScript=Join-Path $installed 'scripts/uninstall-app.ps1'
+  $mediaFixture=New-MediaUninstallFixture (Join-Path $installed 'test-profile')
   $originalUninstall=[IO.File]::ReadAllBytes($uninstallScript)
   try{
     foreach($failureCode in @(2,1)){
       [IO.File]::WriteAllText($uninstallScript,('exit '+$failureCode))
       $attempt=Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -PassThru
       Wait-SetupTestProcess $attempt 'Uninstall with restoration cancelled or failed'
+      if(![IO.File]::Exists($mediaFixture.Download)){throw 'Cancelled uninstall changed the media cache'}
       if(-not(Test-Path (Join-Path $installed 'CodexSkinManager.exe')) -or -not(Test-Path $kept)){throw 'Uninstall removed files despite a cancelled or failed restore'}
     }
     'PASS cancelled and failed restoration abort uninstall before deleting files'
   }finally{[IO.File]::WriteAllBytes($uninstallScript,$originalUninstall)}
   Run-Setup (Join-Path $installed 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
   $uninstalled=$true
+  Assert-MediaUninstallFixture $mediaFixture
   # The uninstall loader exits before its temporary worker removes the original EXE.
   $deadline=[datetime]::UtcNow.AddSeconds(15)
   while((Test-Path (Join-Path $installed 'unins000.exe')) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 150}

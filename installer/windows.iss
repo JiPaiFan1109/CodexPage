@@ -71,11 +71,7 @@ Source: "{#SourceRoot}\installed-files.json"; DestDir: "{app}"; Flags: ignorever
 ; MineCodex editor WebView2 cache only. User wallpapers and works are kept, as before.
 Type: filesandordirs; Name: "{app}\editor-runtime"
 #ifndef TestInstallRoot
-; The downloaded converter belongs to the Windows account, not to one folder, so
-; isolated test builds must leave it alone. CodexPage downloads it again on demand.
-Type: filesandordirs; Name: "{localappdata}\CodexPage\MediaTools\ffmpeg-8.1"
-Type: filesandordirs; Name: "{localappdata}\CodexPage\MediaTools\download-*"
-Type: dirifempty; Name: "{localappdata}\CodexPage\MediaTools"
+; The uninstall helper has already checked ownership of the shared media cache.
 Type: dirifempty; Name: "{localappdata}\CodexPage"
 #endif
 
@@ -219,6 +215,11 @@ begin
   if CurUninstallStep <> usUninstall then Exit;
   { This event runs after uninstall confirmation and before any files are deleted. }
   Params := '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + ExpandConstant('{app}\scripts\uninstall-app.ps1') + '"';
+#ifdef TestInstallRoot
+  Params := Params + ' -MediaCache Isolated';
+#else
+  Params := Params + ' -MediaCache Account';
+#endif
   if UninstallSilent then Params := Params + ' -Silent';
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     RaiseException('卸载已停止。请先打开 CodexPage，在“管理与更新”中恢复原始外观，完成后再卸载。');

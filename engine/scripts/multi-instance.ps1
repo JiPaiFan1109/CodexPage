@@ -370,9 +370,23 @@ function Get-DreamSkinLaunchForwardUrl {
   return $url
 }
 
-# Windows restarts Codex with this after an update. It is no choice of the user, and
-# Codex wants it back to finish the record of that update.
-$script:DreamSkinUpdateAttempt = '(?<=^|\s)--codex-update-attempt=[0-9A-Za-z-]{1,64}(?=\s|$)'
+# Only replace requests that can be replayed exactly. Windows may add one
+# update marker before the link. Everything after --single-argument belongs
+# to that link, so leave an ambiguous launch in its original process.
+function Get-DreamSkinLaunchRequest {
+  param([string]$CommandLine)
+  $match = [regex]::Match($CommandLine, '^\s*(?:"[^"]+"|[^\s"]+)(?:\s+(?<attempt>--codex-update-attempt=[0-9A-Za-z-]{1,64}))?(?:\s+(?<link>--single-argument\s+(?:"[^"]+"|[^\s"]+)))?\s*$')
+  if (!$match.Success) { return $null }
+  $forward = Get-DreamSkinLaunchForwardUrl $match.Groups['link'].Value
+  if ($match.Groups['link'].Success -and !$forward) { return $null }
+  return [pscustomobject]@{ ForwardUrl = $forward; UpdateAttempt = $match.Groups['attempt'].Value }
+}
+
+function Get-DreamSkinReplayArguments {
+  param([string]$ForwardUrl, [string]$UpdateAttempt)
+  if ($UpdateAttempt) { $UpdateAttempt }
+  if ($ForwardUrl) { '--single-argument'; $ForwardUrl }
+}
 
 # Pure decision function; every input is passed in so tests can cover each rule.
 function Get-DreamSkinLaunchGuardDecision {
@@ -412,11 +426,7 @@ function Get-DreamSkinLaunchGuardDecision {
       $Process.CommandLine -match '(?i)--(?:remote-debugging|user-data-dir|profile-directory|type[= ])') { return 'other-profile' }
   # Only a plain launch and one supported deep link can be replayed
   # without silently discarding a file, profile or other startup options.
-  $match = [regex]::Match($Process.CommandLine, '^\s*(?:"[^"]+"|\S+)(?:\s+(?<args>.+?))?\s*$')
-  if (!$match.Success) { return 'other-profile' }
-  $tail = ($match.Groups['args'].Value -creplace $script:DreamSkinUpdateAttempt, '').Trim()
-  if ($tail -and ($tail -cnotmatch '^--single-argument\s+(?:"[^"]+"|[^\s"]+)$' -or
-      !(Get-DreamSkinLaunchForwardUrl $tail))) { return 'other-profile' }
+  if (!(Get-DreamSkinLaunchRequest $Process.CommandLine)) { return 'other-profile' }
   return 'replace'
 }
 
@@ -542,8 +552,7 @@ function Start-DreamSkinLaunchGuardConnection {
   elseif ($State.port -and [int]$State.port -ge 1024 -and (Test-DreamSkinPortAvailable -Port ([int]$State.port))) { $port = [int]$State.port }
   if (-not $port) { $port = Select-DreamSkinRandomPort }
   $arguments = @('--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$port", ('--user-data-dir=' + (Join-Path $StateRoot 'cdp-profile')))
-  if ($UpdateAttempt) { $arguments += $UpdateAttempt }
-  if ($ForwardUrl) { $arguments += @('--single-argument', $ForwardUrl) }
+  $arguments += @(Get-DreamSkinReplayArguments $ForwardUrl $UpdateAttempt)
   $opened = Start-DreamSkinCodex -Codex $Install -Arguments $arguments
   return [pscustomobject]@{ Port = $port; ProcessId = [int]"$(@($opened)[-1])" }
 }
@@ -630,8 +639,10 @@ function Invoke-DreamSkinLaunchGuard {
       $result = [pscustomobject]@{ Decision = $decision; ProcessId = $process.ProcessId; At = $Now.ToString('o') }
       continue
     }
-    $forward = Get-DreamSkinLaunchForwardUrl $process.CommandLine
-    $attempt = [regex]::Match("$($process.CommandLine)", $script:DreamSkinUpdateAttempt).Value
+    $request = Get-DreamSkinLaunchRequest $process.CommandLine
+    if (!$request) { continue }
+    $forward = $request.ForwardUrl
+    $attempt = $request.UpdateAttempt
     if (-not (Stop-DreamSkinUnconnectedCodex $process $Processes -MainOnly)) {
       $Guard.Seen[$key] = 'stop-failed'
       Write-DreamSkinLaunchGuardLog $LogDirectory ("pid=$($process.ProcessId) decision=stop-failed")
@@ -657,7 +668,11 @@ function Invoke-DreamSkinLaunchGuard {
       # Never leave the user without Codex: open it the ordinary way. An activation
       # can also report an error although Windows is already starting the program.
       Write-DreamSkinLaunchGuardLog $LogDirectory ("pid=$($process.ProcessId) decision=start-failed error=$($_.Exception.Message)")
-      try { if ($install -and !@(Get-DreamSkinRunningCodex $install -Except $background).Count) { $null = Start-DreamSkinCodex -Codex $install } } catch { }
+      try {
+        if ($install -and !@(Get-DreamSkinRunningCodex $install -Except $background).Count) {
+          $null = Start-DreamSkinCodex -Codex $install -Arguments @(Get-DreamSkinReplayArguments $forward $attempt)
+        }
+      } catch { Write-DreamSkinLaunchGuardLog $LogDirectory 'decision=plain-start-failed' }
       $result = [pscustomobject]@{ Decision = 'start-failed'; ProcessId = $process.ProcessId; At = $Now.ToString('o') }
     }
     break
@@ -692,18 +707,21 @@ function Restore-DreamSkinLostLaunch {
     return
   }
   if ($age -gt 15 -or (Test-Path -LiteralPath (Join-Path $StateRoot 'paused')) -or (Test-DreamSkinUpdateGateBusy $StateRoot)) { $Guard.Opened = $null; return }
-  try {
-    if (!$opened.Again) {
+  if (!$opened.Again) {
+    try {
       $next = Start-DreamSkinLaunchGuardConnection -StateRoot $StateRoot -ForwardUrl $opened.ForwardUrl -UpdateAttempt $opened.UpdateAttempt -Install $opened.Install -State $State
       $opened.ProcessId = $next.ProcessId; $opened.At = [datetime]::UtcNow; $opened.Again = $true; $opened.Handed = $false
       Write-DreamSkinLaunchGuardLog $LogDirectory "decision=reopened port=$($next.Port)"
       return $next
-    }
-    $Guard.Opened = $null
-    $null = Start-DreamSkinCodex -Codex $opened.Install
+    } catch { Write-DreamSkinLaunchGuardLog $LogDirectory 'decision=connected-retry-failed' }
+  }
+  $Guard.Opened = $null
+  try {
+    # Activation can report a failure while Windows is already opening the app.
+    if (@(Get-DreamSkinRunningCodex $opened.Install -Except @($opened.Beside | Where-Object { $_ })).Count) { return }
+    $null = Start-DreamSkinCodex -Codex $opened.Install -Arguments @(Get-DreamSkinReplayArguments $opened.ForwardUrl $opened.UpdateAttempt)
     Write-DreamSkinLaunchGuardLog $LogDirectory 'decision=reopened-plain'
   } catch {
-    $Guard.Opened = $null
     Write-DreamSkinLaunchGuardLog $LogDirectory "decision=reopen-failed error=$($_.Exception.Message)"
   }
 }

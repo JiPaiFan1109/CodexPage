@@ -538,7 +538,8 @@
             <Grid Width="82" Height="78" HorizontalAlignment="Center">
               <Button x:Name="OpenButton" AutomationProperties.Name="检测或连接 Codex" Padding="12" Background="{DynamicResource ThemeBrush74}" ToolTip="正在检测 Codex 连接…" FontSize="14" FontWeight="SemiBold">
                 <Grid>
-                  <TextBlock x:Name="CodexIconFallback" Text="›_" FontSize="36" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <!-- The icon tile stays light in both themes. Keep the daytime navy for its fallback. -->
+                  <TextBlock x:Name="CodexIconFallback" Text="›_" Foreground="#23344C" FontSize="36" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   <Image x:Name="CodexIcon" Width="54" Height="54" />
                 </Grid>
               </Button>

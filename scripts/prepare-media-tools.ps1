@@ -28,7 +28,7 @@ function Move-DynamicMediaRuntime {
 }
 
 $mutex=[Threading.Mutex]::new($false,'Local\CodexPage-MediaTools-Download')
-$locked=$false;$temp=$null;$backup=$null
+$locked=$false;$temp=$null;$backup=$null;$committed=$false
 try{
   $waiting=[Diagnostics.Stopwatch]::StartNew()
   do{
@@ -78,16 +78,21 @@ try{
   }
   Assert-DreamSkinNoReparseComponents -Path $target
   if(Test-Path -LiteralPath $target){
-    foreach($item in Get-ChildItem -LiteralPath $target -Recurse -Force){Assert-DreamSkinNoReparseComponents -Path $item.FullName}
+    Assert-DynamicMediaReplacement $target $source
     $backup=Join-Path $temp 'previous-runtime'
     Move-DynamicMediaRuntime $target $backup
+    Assert-DynamicMediaReplacement $backup $source
   }
   Move-DynamicMediaRuntime $source $target
+  $committed=$true
   return $target
 }finally{
   try{
-  if($backup -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $target)){
-    Move-DynamicMediaRuntime $backup $target
+  if(!$committed -and $backup -and (Test-Path -LiteralPath $backup)){
+    if(Test-Path -LiteralPath $target){
+      # A different directory appeared. Never discard the previous one.
+      $temp=$null
+    }else{Move-DynamicMediaRuntime $backup $target}
   }
   if($temp -and [IO.Path]::GetFullPath($temp).StartsWith($parent+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){
     # The same scanners can delay this removal. Leftovers must neither fail a

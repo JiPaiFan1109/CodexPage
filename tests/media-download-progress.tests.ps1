@@ -1,5 +1,6 @@
 ﻿param([string]$PreviewDirectory,[string]$ArchivePath)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'support/media-runtime-cleanup.ps1')
 $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'scripts/skin-manager.ps1')
 function Assert($condition,$message){if(!$condition){throw $message}}
@@ -91,7 +92,10 @@ function Initialize-DynamicMedia {
     $null=[IO.Directory]::CreateDirectory($assets)
     Copy-Item -LiteralPath (Join-Path $repo 'engine/assets/demo-background.png') -Destination $assets
     $clip=Join-Path $root 'sample.gif'
-    & (Join-Path $repo 'engine/runtime/ffmpeg/bin/ffmpeg.exe') -v error -nostdin -f lavfi -i testsrc2=size=64x48:rate=10:duration=1 -loop 0 $clip
+    # The GIF generator must not populate the cache whose download we exercise below.
+    $generator=Join-Path $root 'fixture-tools'
+    $null=& (Join-Path $repo 'scripts/prepare-media-tools.ps1') -Destination $generator -ArchivePath $archive.FullName
+    & (Join-Path $generator 'bin/ffmpeg.exe') -v error -nostdin -f lavfi -i testsrc2=size=64x48:rate=10:duration=1 -loop 0 $clip
     Assert (!$LASTEXITCODE -and [IO.File]::Exists($clip)) 'Could not make the isolated animated GIF'
     $cases+='conversion'
   }
@@ -210,7 +214,5 @@ function Initialize-DynamicMedia {
   $env:LOCALAPPDATA=$local
   if($ui){$ui.Timer.Stop();if($ui.ToastTimer){$ui.ToastTimer.Stop()};if($ui.Worker){$ui.Worker.Dispose();$ui.Runspace.Dispose()};$ui.Busy=$false}
   if($window -and $window.IsVisible){$window.Close()}
-  if([IO.Path]::GetFullPath($root).StartsWith((Join-Path ([IO.Path]::GetTempPath()) 'tool-transfer-'),[StringComparison]::OrdinalIgnoreCase)){
-    Remove-Item -LiteralPath $root -Recurse -Force
-  }
+  Remove-MediaRuntimeFixture -Root $root
 }

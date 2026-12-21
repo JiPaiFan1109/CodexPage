@@ -464,7 +464,7 @@ chrome.webview.addEventListener('message', event => {
       $adapter=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'editor-adapter.js'))
       $setup=$core.AddScriptToExecuteOnDocumentCreatedAsync($adapter);Wait-UI {$setup.IsCompleted};$null=$setup.GetAwaiter().GetResult()
     }
-    $replies=@{read=$null;write=$null;capture=$null;outstanding=0;queue=[Collections.Generic.Queue[string]]::new()}
+    $replies=@{read=$null;write=$null;capture=$null;saveId=$null;outstanding=0;queue=[Collections.Generic.Queue[string]]::new()}
     $thumbnailRoot=Join-Path $WorkRoot 'minecodex/works'
     $saveThumbnail={
       param($result,$id)
@@ -554,6 +554,11 @@ chrome.webview.addEventListener('message', event => {
         return
       }
       $replies.outstanding--
+      # Saves are serialized by the editor. A concurrent download's reply
+      # must not clear the save that was in progress when the user closed.
+      if($replies.saveId -and $answer.post -and (ConvertFrom-Json -InputObject $answer.post).re -ceq $replies.saveId){
+        $replies.saveId=$null
+      }
       if($answer.thumbnail.workId -cmatch '^[a-f0-9]{32}$'){
         $dpi=[Windows.Media.VisualTreeHelper]::GetDpi($view).DpiScaleX
         $clip=@{x=0;y=[int]$answer.thumbnail.top;width=384;height=240;scale=(1/$dpi)}
@@ -575,15 +580,34 @@ chrome.webview.addEventListener('message', event => {
         if(!$Smoke){$layout.Close()}
       }
     }.GetNewClosure())
-    $windowClose=@{token=$null;persisted=$false;showingFailure=$false;requests=0;failures=0;elapsedMs=$null;clock=[Diagnostics.Stopwatch]::new()}
+    $windowClose=@{token=$null;renderer=$null;sawSave=$false;extended=$false;persisted=$false;showingFailure=$false;requests=0;failures=0;elapsedMs=$null;clock=[Diagnostics.Stopwatch]::new()}
     $closeTimer=[Windows.Threading.DispatcherTimer]::new()
     $closeTimer.Interval=[TimeSpan]::FromSeconds(2)
-    $finishWindowClose={param([bool]$saved)
+    # WebView2 can deliver ProcessFailed late. Resolve only this editor's
+    # single renderer once, then check the cached process without rescanning.
+    $rendererCheck=[Windows.Threading.DispatcherTimer]::new()
+    $watchRenderer={param([int]$milliseconds)
+      if($report.processFailed -or $report.editorClosed){return}
+      try{
+        if(!$windowClose.renderer){
+          $renderers=@($core.Environment.GetProcessInfos()|Where-Object Kind -eq 'Renderer')
+          if($renderers.Count -ne 1){return}
+          $windowClose.renderer=[Diagnostics.Process]::GetProcessById([int]$renderers[0].ProcessId)
+        }
+        $rendererCheck.Interval=[TimeSpan]::FromMilliseconds($milliseconds)
+        $rendererCheck.Start()
+      }catch{
+        # Process information is optional. The WebView2 event and close deadline remain in force.
+      }
+    }.GetNewClosure()
+    $finishWindowClose={param([bool]$saved,[bool]$unconfirmed=$false)
       # GetNewClosure() only captures this block's own locals. When run-probe.ps1 is called with & from the
       # manager (workspace-view.ps1), $layout, $report and $windowClose are not locals here, so the inner
       # closures below would see $null. Copy them first.
-      $layout=$layout;$report=$report;$windowClose=$windowClose
+      $layout=$layout;$report=$report;$windowClose=$windowClose;$watchRenderer=$watchRenderer
       $closeTimer.Stop()
+      $rendererCheck.Stop()
+      if($windowClose.renderer){$windowClose.renderer.Dispose();$windowClose.renderer=$null}
       $windowClose.token=$null
       if($saved){
         $report.editorClosed=$true
@@ -607,16 +631,38 @@ chrome.webview.addEventListener('message', event => {
             $layout.Close()
             return
           }
-          $choice=[Windows.MessageBox]::Show($layout,'未能保存作品。选择“否”继续编辑，选择“是”放弃更改并关闭。','保存失败',
+          $title=if($unconfirmed){'尚未确认保存'}else{'保存失败'}
+          $message=if($unconfirmed){'尚未收到保存确认。选择“否”返回编辑器查看保存状态，选择“是”关闭窗口，未保存的更改可能丢失。'}
+                   else{'未能保存作品。选择“否”继续编辑，选择“是”放弃更改并关闭。'}
+          $choice=[Windows.MessageBox]::Show($layout,$message,$title,
             [Windows.MessageBoxButton]::YesNo,[Windows.MessageBoxImage]::Warning,[Windows.MessageBoxResult]::No)
           if($choice -eq 'Yes'){$report.editorClosed=$true;$layout.Close()}
+          else{& $watchRenderer 1000}
         }finally{$windowClose.showingFailure=$false}
       }.GetNewClosure()
       $null=$layout.Dispatcher.BeginInvoke([Action]$showFailure)
     }.GetNewClosure()
     # Never fail an acknowledged save just because the optional cover is
     # still being captured. New edits invalidate the early acknowledgement.
-    $closeTimer.Add_Tick({& $finishWindowClose ([bool]$windowClose.persisted)}.GetNewClosure())
+    $closeTimer.Add_Tick({
+      # Allow a single extra tick for an actual save and its acknowledgement.
+      # Neither a stalled download nor repeated requests can renew the deadline.
+      if(!$windowClose.persisted -and $windowClose.sawSave -and !$windowClose.extended){
+        $windowClose.extended=$true
+        return
+      }
+      & $finishWindowClose ([bool]$windowClose.persisted) $true
+    }.GetNewClosure())
+    $rendererCheck.Add_Tick({
+      if(!$windowClose.renderer -or $report.processFailed -or $report.editorClosed){$rendererCheck.Stop();return}
+      try{$exited=$windowClose.renderer.HasExited}catch{$rendererCheck.Stop();return}
+      if($exited){
+        $rendererCheck.Stop()
+        $report.processFailed=$true
+        if($windowClose.token){& $finishWindowClose $false}
+        else{$report.editorClosed=$true}
+      }
+    }.GetNewClosure())
     $sendRequest={param($sender,$source,$message,$file)
       if($worker.HasExited){
         $report.workerFailed=$true
@@ -685,6 +731,10 @@ chrome.webview.addEventListener('message', event => {
         $sender.PostWebMessageAsJson(($busy|ConvertTo-Json -Depth 4 -Compress))
         return
       }
+      if($request.type -cin 'work.save','work.saveAsCopy'){
+        $replies.saveId=$request.id
+        if($windowClose.token){$windowClose.sawSave=$true}
+      }
       $kinds=$request.payload.kinds
       $validKinds=$kinds -is [array] -and $kinds.Count -in 1,2 -and @($kinds|Where-Object {$_ -cnotin 'image','video'}).Count -eq 0
       if($opensPicker -and $validKinds -and $request.payload.dropped -is [bool] -and $request.payload.dropped){
@@ -752,18 +802,22 @@ chrome.webview.addEventListener('message', event => {
           return
         }
         $windowClose.persisted=$false
+        $windowClose.sawSave=[bool]$replies.saveId
+        $windowClose.extended=$false
         $windowClose.token='close-'+[guid]::NewGuid().ToString('N')
         $windowClose.requests++
         $windowClose.clock.Restart()
         $closeTimer.Start()
         try{
           $core.PostWebMessageAsJson((@{v=1;type='host.requestClose';payload=@{token=$windowClose.token}}|ConvertTo-Json -Compress))
-        }catch{& $finishWindowClose $false}
+        }catch{& $finishWindowClose $false;return}
+        if($windowClose.token){& $watchRenderer 100}
       }.GetNewClosure())
     }
     $core.add_ProcessFailed({
       param($sender,$eventArgs)
       if([string]$eventArgs.ProcessFailedKind -in 'BrowserProcessExited','RenderProcessExited'){
+        if($report.processFailed){return}
         $report.processFailed=$true
         if($windowClose.token){& $finishWindowClose $false}
         else{$report.editorClosed=$true}
@@ -876,6 +930,7 @@ chrome.webview.addEventListener('message', event => {
       if($openingProgress){$openingProgress.Value=100}
       if($ManagerWindow){$ManagerWindow.Hide()}
       $report.managerHidden=(!$ManagerWindow -or !$ManagerWindow.IsVisible)
+      if(!$Smoke -or $FixtureRendererExit -or $testingWindowClose){& $watchRenderer 1000}
     }
   }
   # Review captures (2026-11-17): run each scene's script, wait, and save the editor as PNG.
@@ -925,7 +980,8 @@ chrome.webview.addEventListener('message', event => {
     if(!$catalog.passed){throw ('Preset catalog failed: '+$catalog.error)}
     if($EditorEvidenceDirectory){
       $null=[IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($EditorEvidenceDirectory))
-      $captureScenes=[ordered]@{
+      # $CaptureScenes is the string parameter for a separate JSON-driven run.
+      $sharedPresetScenes=[ordered]@{
         'theme-catalog'="setScene('home');S.qopen='theme';renderQuick();"
         'launch-catalog'="setScene('home');S.qopen='launch';renderQuick();"
         'fortune-opening'="chooseLaunch('fortune');stopPlay();S.t=1.25;draw({insp:true});"
@@ -933,7 +989,7 @@ chrome.webview.addEventListener('message', event => {
       $report.presetCaptures=@(foreach($size in @(@(1440,840),@(1040,640))){
         $layout.Width=$size[0];$layout.Height=$size[1];$layout.UpdateLayout()
         $scenes=[ordered]@{}
-        foreach($scene in $captureScenes.Keys){$scenes[$scene]=$captureScenes[$scene]}
+        foreach($scene in $sharedPresetScenes.Keys){$scenes[$scene]=$sharedPresetScenes[$scene]}
         if($size[0] -eq 1440){
           foreach($theme in $catalog.themes){
             if($theme.key -cnotmatch '^(?:gallery-[a-z]+|term|bit|fortune)$'){throw 'Unexpected theme key in catalog fixture.'}
@@ -949,6 +1005,9 @@ chrome.webview.addEventListener('message', event => {
           $call=$core.ExecuteScriptAsync('(()=>{'+$scenes[$scene]+'const r=document.querySelector("#stage").getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,innerWidth,innerHeight]})()')
           Wait-UI {$call.IsCompleted}
           $stageRect=$call.GetAwaiter().GetResult()|ConvertFrom-Json
+          if($stageRect.Count -ne 6 -or $stageRect[2] -le $stageRect[0] -or $stageRect[3] -le $stageRect[1]){
+            throw ('Missing editor stage in preset scene: '+$scene)
+          }
           $settle=[Diagnostics.Stopwatch]::StartNew()
           Wait-UI {$settle.ElapsedMilliseconds -ge 200}
           $file=$scene+'-'+$size[0]+'.png'
@@ -965,6 +1024,12 @@ chrome.webview.addEventListener('message', event => {
         Wait-UI {$call.IsCompleted}
         $null=$call.GetAwaiter().GetResult()
       })
+      # Three shared scenes at each size. The large layout also covers every
+      # theme and opening, plus the send module.
+      $expectedCaptures=2*3+$catalog.themes.Count+$catalog.launches.Count+1
+      if(@($report.presetCaptures.file|Sort-Object -Unique).Count -ne $expectedCaptures){
+        throw 'Incomplete preset screenshot coverage.'
+      }
     }
     $motion=$core.CallDevToolsProtocolMethodAsync('Emulation.setEmulatedMedia','{"features":[{"name":"prefers-reduced-motion","value":"reduce"}]}')
     Wait-UI {$motion.IsCompleted}
@@ -1171,6 +1236,7 @@ chrome.webview.postMessage(message('fake-none'));return true})()
         if($FixtureWindowClose -eq 'worker-exit' -and !$report.workerFailed){throw 'Worker failure did not interrupt the pending close.'}
         if($report.editorClosed -or $windowClose.failures -ne 1 -or $windowClose.requests -ne 1){throw 'Failed close did not keep the editor open.'}
       }
+      if($rendererCheck.IsEnabled -or $windowClose.renderer -or $closeTimer.IsEnabled){throw 'Close monitoring was not released.'}
       [pscustomobject]@{fixture=$FixtureWindowClose;closeRequests=$windowClose.requests;failureDialogs=$windowClose.failures;failureMs=$windowClose.elapsedMs;closed=$report.editorClosed}|ConvertTo-Json
       return
     }
@@ -1772,6 +1838,8 @@ chrome.webview.postMessage(message('fake-none'));return true})()
   if($frameSurface.bitmap){$frameSurface.bitmap.Dispose()}
   if($writeMessageLog -and $messageDiagnostics.suppressed){& $writeMessageLog "MineCodex message rejections suppressed: $($messageDiagnostics.suppressed)"}
   if($closeTimer){$closeTimer.Stop()}
+  if($rendererCheck){$rendererCheck.Stop()}
+  if($windowClose.renderer){$windowClose.renderer.Dispose();$windowClose.renderer=$null}
   if($replyTimer){$replyTimer.Stop()}
   if($appearanceTimer){$appearanceTimer.Stop()}
   if($core){try{$core.Stop()}catch{}}

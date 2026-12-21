@@ -613,10 +613,8 @@ function ConvertTo-DreamSkinCodexInstall {
     # Codex 26.1215.5372 registers a second entry point (Skydive) on the same
     # executable, distinguished only by a fixed startup argument. Codex itself is
     # the entry without one. Never guess when that does not single out one entry.
-    if ($applications.Count -gt 1) {
-      $applications = @($applications | Where-Object { [string]::IsNullOrWhiteSpace("$($_.Parameters)") })
-      if ($applications.Count -gt 1) { $applications = @($applications | Where-Object { "$($_.Id)" -ceq 'App' }) }
-    }
+    $applications = @($applications | Where-Object { [string]::IsNullOrWhiteSpace("$($_.Parameters)") })
+    if ($applications.Count -gt 1) { $applications = @($applications | Where-Object { "$($_.Id)" -ceq 'App' }) }
     if ($applications.Count -ne 1) { return $null }
     $applicationId = "$($applications[0].Id)"
   } catch {

@@ -1,4 +1,32 @@
-﻿function Test-DynamicMediaRuntime {
+﻿function Get-DynamicMediaCacheItems {
+  param([Parameter(Mandatory)][string]$Directory)
+  # Never follow a directory link while inspecting an old cache.
+  Assert-DreamSkinNoReparseComponents -Path $Directory
+  $pending=[Collections.Generic.Queue[IO.DirectoryInfo]]::new()
+  $pending.Enqueue([IO.DirectoryInfo]::new($Directory))
+  while($pending.Count){
+    foreach($item in $pending.Dequeue().GetFileSystemInfos()){
+      if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw '转换工具目录中含链接，已保留原文件。'}
+      if($item -is [IO.DirectoryInfo]){$pending.Enqueue($item)}
+      $item
+    }
+  }
+}
+
+function Assert-DynamicMediaReplacement {
+  param([string]$Current,[string]$Verified)
+  # Only replace files belonging to the newly verified distribution. Check again
+  # after the rename because a scanner may have delayed the first move.
+  $Current=[IO.Path]::GetFullPath($Current).TrimEnd('\')
+  foreach($item in Get-DynamicMediaCacheItems $Current){
+    $path=Join-Path $Verified $item.FullName.Substring($Current.Length+1)
+    if($item -is [IO.DirectoryInfo]){$owned=[IO.Directory]::Exists($path)}
+    else{$owned=[IO.File]::Exists($path)}
+    if(!$owned){throw '转换工具目录中含其他文件，已停止自动修复并保留原文件。'}
+  }
+}
+
+function Test-DynamicMediaRuntime {
   param([string]$Directory)
   try{
     Assert-DreamSkinNoReparseComponents -Path $Directory

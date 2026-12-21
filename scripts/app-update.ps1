@@ -343,20 +343,24 @@ function Remove-DynamicStaleUpdateStages {
     $lease=$null
     try{
       $owner=Join-Path $folder.FullName 'owner.json'
-      $items=@(Get-ChildItem -LiteralPath $folder.FullName -Force)
-      # A failed installation keeps its reason in "logs". Any other folder is not ours.
-      $logs=@($items | Where-Object {$_.PSIsContainer -and $_.Name -eq 'logs'})
-      $records=@($logs | ForEach-Object {Get-ChildItem -LiteralPath $_.FullName -Force})
-      if(@($records | Where-Object {$_.Name -notmatch '^update-error\.log(\.previous)?$'}).Count){continue}
-      $items=@($items | Where-Object {$_.Name -ne 'logs'})
-      if(@($items+$logs+$records | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -or @($items+$records | Where-Object PSIsContainer).Count){continue}
+      $entries=@(Get-ChildItem -LiteralPath $folder.FullName -Force -ErrorAction Stop)
+      # Check every entry before descending into the diagnostics directory.
+      if(@($entries | Where-Object {($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($_.PSIsContainer -and $_.Name -ne 'logs')}).Count){continue}
+      $logs=@($entries | Where-Object PSIsContainer)
+      $records=@($logs | ForEach-Object {Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction Stop})
+      if(@($records | Where-Object {$_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -notmatch '^update-error\.log(\.previous)?$'}).Count){continue}
+      $items=@($entries | Where-Object {!$_.PSIsContainer})
+      $known=@('update.json','update.sig','setup.exe','.lease','user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','update-public-key.xml','codexpage-wordmark.png','icon-progress.cs','skin-manager.ico')
       if(Test-Path -LiteralPath $owner){
         if((Get-Item -LiteralPath $owner).Length -gt 16KB){continue}
         if(([IO.File]::ReadAllText($owner)|ConvertFrom-Json).InstallRoot -ine [IO.Path]::GetFullPath($InstallRoot)){continue}
+        $known+=@('owner.json','install.log','ui-ready')
       }else{
         # Older interrupted downloads have no owner. Require a recognizable flat inventory.
-        $known=@('update.json','update.sig','setup.exe','.lease','user-messages.ps1','user-messages.json','app-update.ps1','finish-update.ps1','update-progress.ps1','update-progress.xaml','update-public-key.xml','codexpage-wordmark.png','icon-progress.cs','skin-manager.ico')
-        if($items.Count -and ($items.Name -notcontains 'update.json' -or @($items|Where-Object {$_.Name -notin $known}).Count)){continue}
+        if($logs.Count -or ($items.Count -and $items.Name -notcontains 'update.json')){continue}
+      }
+      if(@($items | Where-Object {$_.Name -notin $known}).Count){continue}
+      if($items.Name -notcontains 'owner.json'){
         foreach($item in $items){
           $probe=[IO.File]::Open($item.FullName,'Open','Read','None')
           $probe.Dispose()

@@ -1,5 +1,11 @@
+param([string]$IsolatedHostHelper = (Join-Path $PSScriptRoot '../tools/isolated-host/common.ps1'))
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../tools/isolated-host/common.ps1')
+if (!(Test-Path -LiteralPath $IsolatedHostHelper -PathType Leaf)) {
+  throw 'This developer-only test requires tools/isolated-host/common.ps1. Pass -IsolatedHostHelper with the trusted local helper path.'
+}
+. (Get-Item -LiteralPath $IsolatedHostHelper).FullName
+# An external helper loads its own engine. Exercise this checkout's argument and path handling.
+. (Join-Path $PSScriptRoot '../engine/scripts/common-windows.ps1')
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('minecodex package fixture ' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($root)

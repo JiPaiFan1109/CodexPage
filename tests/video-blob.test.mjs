@@ -279,13 +279,15 @@ test('stream overrun or truncation without content length never reaches the rend
 
 test('local video may keep reading past 30s, but idle and trickle reads are bounded', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  let delays, responseSignal, cancelled;
+  let delays, responseSignal, cancelled, now = 0;
+  t.mock.method(performance, 'now', () => now);
   t.mock.method(globalThis, 'fetch', async (url, {signal}) => {
     responseSignal = signal;
     return { ok:true, headers: new Headers(), body: { getReader: () => ({
       async read() {
         if (!delays.length) return {done:true};
         const [ms, count] = delays.shift();
+        now += ms;
         t.mock.timers.tick(ms);
         signal.throwIfAborted();
         return {done:false, value:Buffer.alloc(count, 7)};
@@ -300,10 +302,12 @@ test('local video may keep reading past 30s, but idle and trickle reads are boun
   await installVideoBlob(f.session, config, (...args) => events.push(args));
   assert.deepEqual(events, [['read',2,6], ['read',4,6], ['read',6,6], ['upload',6,6]]);
   assert.equal(f.attached.length,1);
+  now += 130000;
   t.mock.timers.tick(130000);
   assert.equal(responseSignal.aborted, false, 'success must release both timers');
   for (const [times, error] of [
     [[[20000, 2], [20000, 0], [11000, 1]], /stalled/],
+    [[[29999, 2], [1, 0], [29999, 1]], /stalled/],
     [Array(6).fill([21000, 1]), /timed out/],
   ]) {
     delays = times; cancelled = false;
