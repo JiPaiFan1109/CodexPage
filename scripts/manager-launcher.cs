@@ -4,6 +4,8 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 
 [assembly: AssemblyTitle("CodexPage")]
 [assembly: AssemblyDescription("CodexPage")]
@@ -31,6 +33,65 @@ namespace CodexDynamicSkin {
       } catch {
         MessageBox.Show(message, "CodexPage", MessageBoxButtons.OK, MessageBoxIcon.Warning);
       }
+    }
+
+    delegate bool WindowVisitor(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(WindowVisitor visitor, IntPtr parameter);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetLastActivePopup(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr window);
+
+    // The window of the running manager. While the editor is open, the manager hides
+    // its own and the editor of the same process stands for it. Zero without a window.
+    static IntPtr FindManager() {
+      IntPtr main = IntPtr.Zero, other = IntPtr.Zero;
+      int manager = 0;
+      EnumWindows((window, parameter) => {
+        if (!IsManagerWindow(window)) return true;
+        GetWindowThreadProcessId(window, out manager);
+        if (IsWindowVisible(window)) main = window;
+        return main == IntPtr.Zero;
+      }, IntPtr.Zero);
+      if (main != IntPtr.Zero || manager == 0) return main;
+      EnumWindows((window, parameter) => {
+        int owner;
+        GetWindowThreadProcessId(window, out owner);
+        var title = new StringBuilder(2);
+        if (owner == manager && IsWindowVisible(window) && GetWindowText(window, title, title.Capacity) > 0) other = window;
+        return other == IntPtr.Zero;
+      }, IntPtr.Zero);
+      return other;
+    }
+
+    static bool IsManagerWindow(IntPtr window) {
+      var text = new StringBuilder(64);
+      GetWindowText(window, text, text.Capacity);
+      if (text.ToString() != "CodexPage") return false;
+      GetClassName(window, text, text.Capacity);
+      return text.ToString().StartsWith("HwndWrapper[", StringComparison.Ordinal);
+    }
+
+    // Nothing here waits for the other process, so this launcher is gone in a moment.
+    static string ShowRunning() {
+      IntPtr window = FindManager();
+      if (window == IntPtr.Zero) return "CodexPage 正在启动或退出，请稍等几秒。如果没有出现窗口，请再打开一次。";
+      if (IsIconic(window)) ShowWindowAsync(window, 9);
+      // A dialog of that window is what can be used now.
+      return SetForegroundWindow(GetLastActivePopup(window)) ? null : "CodexPage 已打开。请从任务栏切换到已有窗口。";
     }
 
     static bool IsUpdating(string root) {
@@ -63,7 +124,7 @@ namespace CodexDynamicSkin {
       }
       bool created;
       using (var mutex = new Mutex(true, "CodexDynamicSkinManager", out created)) {
-        if (!created) { notice = "CodexPage 已打开。请从任务栏切换到已有窗口。"; return 0; }
+        if (!created) { notice = ShowRunning(); return 0; }
         try {
           string script = Path.Combine(root, "scripts", "manage-background.ps1");
           if (!File.Exists(script)) throw new FileNotFoundException("安装文件不完整，请从项目发布页重新下载安装 CodexPage。", script);

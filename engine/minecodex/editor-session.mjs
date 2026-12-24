@@ -89,9 +89,7 @@ export function createEditorSession({ store, workId, library, importAsset, resol
             if (closed) return fail(id, 'cancelled', '编辑器已关闭。');
             return success(id, { theme, assetUrls });
           } catch (error) {
-            if (error.code === 'ENOSPC' || error.code === 'EDQUOT') {
-              return fail(id, 'io-failed', '磁盘空间不足，请释放空间后重试。');
-            }
+            if (error.code === 'ENOSPC' || error.code === 'EDQUOT') throw error;
             return fail(id, 'io-failed', error.code === 'adoption-error' ? error.message : '主题下载未完成，请稍后重试。');
           }
         }
@@ -128,6 +126,7 @@ export function createEditorSession({ store, workId, library, importAsset, resol
           return fail(id, 'unsupported', '编辑器请求暂不受支持。');
       }
     } catch (error) {
+      if (error.code === 'ENOSPC' || error.code === 'EDQUOT') return fail(id, 'io-failed', '磁盘空间不足，请释放空间后重试。');
       if (knownCodes.has(error.code)) return fail(id, error.code, error.message);
       return fail(id, 'io-failed', '无法读取或保存作品，请重试。');
     }

@@ -47,6 +47,7 @@ jobs:
             'animation-quality.tests.ps1', 'cloud-publish.tests.ps1', 'work-read-lock.tests.ps1',
             'launch-argument-fallback.tests.ps1', 'launch-guard.tests.ps1', 'launch-guard-handle.tests.ps1', 'monitor-recovery-intent.tests.ps1',
             'process-query.tests.ps1', 'restart-identity.tests.ps1', 'rollback-confirm.tests.ps1', 'connection-performance.tests.ps1',
+            'port-listeners.tests.ps1', 'user-messages.tests.ps1',
             'monitor-restored.tests.ps1', 'quick-launcher-shim.tests.ps1',
             'quick-open.tests.ps1', 'quick-open-flow.tests.ps1', 'monitor-attach.tests.ps1', 'codex-entry-points.tests.ps1', 'manager-import-tip.tests.ps1',
             'multi-instance.tests.ps1', 'host-update-monitor.tests.ps1', 'host-update-recovery.tests.ps1', 'monitor-orphan.tests.ps1',
@@ -55,7 +56,7 @@ jobs:
             'reviewed-draft.tests.ps1', 'media-pin.tests.ps1', 'legacy-migration.tests.ps1', 'transition-state.tests.ps1',
             'release-docs.tests.ps1', 'cloud-catalog.tests.ps1', 'minecodex-manager-entry.tests.ps1',
             'minecodex-active-pointer.tests.ps1', 'minecodex-editor-placement.tests.ps1',
-            'minecodex-cloud-manager.tests.ps1', 'minecodex-workspace-ui.tests.ps1',
+            'minecodex-cloud-manager.tests.ps1', 'minecodex-workspace-ui.tests.ps1', 'minecodex-editor-close.tests.ps1',
             'studio-data.tests.ps1', 'skin-gallery-layout.tests.ps1', 'manager-accessible-names.tests.ps1',
             'proportional-window.tests.ps1', 'manager-motion.tests.ps1', 'navigation-ui.tests.ps1',
             'studio-cover.tests.ps1', 'manager-review.tests.ps1', 'connection-icon.tests.ps1',
@@ -63,12 +64,19 @@ jobs:
             'wallpaper-delete-lock.tests.ps1', 'manager-import.tests.ps1', 'update-confirmation-order.tests.ps1',
             'batch-converter-failure.tests.ps1', 'update-manual-start.tests.ps1',
             'wallpaper-concurrency.tests.ps1', 'restore-helper-exit.tests.ps1', 'restore-retry.tests.ps1',
-            'restore-manager.tests.ps1', 'update-orphans.tests.ps1', 'update-progress-window.tests.ps1'
+            'restore-manager.tests.ps1', 'update-orphans.tests.ps1', 'update-progress-window.tests.ps1',
+            'start-busy.tests.ps1', 'manager-browse-connecting.tests.ps1', 'manager-catalog-pending.tests.ps1',
+            'manager-transfer-cancel.tests.ps1', 'manager-search-typing.tests.ps1', 'manager-unavailable-items.tests.ps1',
+            'media-convert-cancel.tests.ps1', 'manager-startup-profile.tests.ps1', 'wallpaper-library.tests.ps1', 'default-wallpapers.tests.ps1'
           )
           foreach ($test in @('gallery-context-menu.tests.ps1','gallery-context-integration.tests.ps1','media-process-result.tests.ps1','media-rollback-cleanup.tests.ps1','background-task.tests.ps1','launch-entries.tests.ps1','skin-manager-integration.tests.ps1','button-states.ps1','gallery-interaction.tests.ps1','rename-dialog.tests.ps1','build-inputs.tests.ps1','wallpaper-read-fault.tests.ps1','manager-bitmap-fault.tests.ps1','manager-draft-recovery.tests.ps1','frontend-experience.tests.ps1','manager-feedback.tests.ps1','gallery-pagination.tests.ps1','start-cancellation.tests.ps1','launcher-diagnostics.tests.ps1','start-watcher-health.tests.ps1','ux-cancellation.tests.ps1','upgrade-preflight.tests.ps1','upgrade-helper-cleanup.tests.ps1','media-restore.tests.ps1','restore-result.tests.ps1','wallpaper-actions.tests.ps1','skin-manager.tests.ps1','manager-error.tests.ps1','uninstall-app.tests.ps1','no-config-mutation.ps1','distribution-cleanup.tests.ps1','app-update.tests.ps1','update-flow.tests.ps1','update-ui.tests.ps1','multi-instance-root.tests.ps1','manager-library-first.tests.ps1','codex-connect-worker.tests.ps1','upgrade-duplicate-monitor.tests.ps1','upgrade-duplicate-live.tests.ps1','update-setup-diagnostics.tests.ps1') + $mineCodexTests) {
             & powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File (Join-Path tests $test)
             if ($LASTEXITCODE -ne 0) { $failed += $test }
           }
+          # Say which tests this run leaves out, so that a new test is not forgotten here unnoticed.
+          $listed = (Get-Content .github/workflows/verify-windows.yml -Raw) + ((Get-Content scripts/test-updates.ps1 -Raw) -replace "'([a-z0-9-]+)'", "'`$1.tests.ps1'")
+          $local = @(Get-ChildItem tests -Filter *.ps1 -File | Where-Object { $listed -notmatch ('(?<![\w-])' + [regex]::Escape($_.Name)) } | ForEach-Object { $_.Name })
+          if ($local.Count) { Write-Output ('::notice title=Not run here::' + $local.Count + ' Windows tests only run in the local full suite: ' + ($local -join ', ')) }
           if ($failed.Count) { throw ('Failed: '+($failed -join ', ')) }
       - name: Complete update regressions
         shell: powershell

@@ -287,6 +287,36 @@
       '[class*="max-w-"][class*="rounded-2xl"][class*="text-start"]',
     ) ?? node;
   });
+  // Codex paints the ground of its main area on an empty box behind it. It changed that
+  // twice, and each time the ground covered the wallpaper. Find the box by its place, so
+  // that the next change of its name or its style does not matter. What comes after the
+  // main area or is raised above it lies on top, for example behind a dialog, and is left alone.
+  const level = (node) => {
+    const { position, zIndex } = getComputedStyle(node);
+    return position === "static" ? 0 : Number.parseInt(zIndex, 10) || 0;
+  };
+  const groundNodes = () => {
+    const found = [];
+    const above = (near, main, top) => {
+      let highest = 0;
+      for (let node = main; node !== top.parentElement; node = node.parentElement) highest = Math.max(highest, level(node));
+      return level(near) > highest;
+    };
+    for (const main of [...selectorNodes("shell-main"), ...fallbackMainNodes()]) {
+      const area = main.getBoundingClientRect?.();
+      if (!area?.width || !area.height) continue;
+      for (let node = main; node.parentElement && node.parentElement !== document.body; node = node.parentElement) {
+        for (let near = node.previousElementSibling; near; near = near.previousElementSibling) {
+          if (near.localName !== "div" || near.firstChild) continue;
+          const box = near.getBoundingClientRect();
+          const width = Math.min(box.right, area.right) - Math.max(box.left, area.left);
+          const height = Math.min(box.bottom, area.bottom) - Math.max(box.top, area.top);
+          if (width > area.width * .6 && height > area.height * .6 && !above(near, main, node)) found.push(near);
+        }
+      }
+    }
+    return found;
+  };
   const refreshParts = () => {
     metrics.partPasses += 1;
     const desired = new Map();
@@ -308,6 +338,7 @@
       ...selectorNodes("composer-toolbar"), ...fallbackComposerToolbarNodes(composerNodes),
     ]);
     addPart(desired, "dialog", selectorNodes("overlay-dialog"));
+    addPart(desired, "ground", groundNodes());
     const homeHero = selectorNodes("game-source")[0] ??
       selectorNodes("home-icon")[0]?.parentElement;
     addPart(desired, "home-hero", homeHero ? [homeHero] : []);

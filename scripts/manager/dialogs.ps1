@@ -47,7 +47,13 @@ function Show-DynamicManagerFailure {
     $accept='重新下载'}
   }
   if($failure.Code -eq 'A11'){$failure.Title='暂时无法确认壁纸已显示'
-  $failure.Message='请先切换到 Codex 查看壁纸；若没有显示，请返回这里点击“重新连接”。'}
+  $next=switch($Operation){
+    'ConnectionProbe'{'请返回这里点击“重新检查”。'}
+    'Resume'{'请关闭这个提示，再点一次“继续显示”。'}
+    {$_ -in 'Apply','ApplyWork'}{'请关闭这个提示，再点一次“应用到 Codex”。'}
+    default{'请返回这里点击“重新连接”。'}
+  }
+  $failure.Message='请先切换到 Codex 查看壁纸；若没有显示，'+$next}
   Show-DynamicManagerConfirmation -Title $failure.Title -Message $failure.Message -Action $action -AcceptText $accept -NoticeOnly:($null -eq $action)
   if($action){$ui.Controls.ConfirmCancelButton.Content='稍后处理'}
   $box=$ui.Window.FindName('ProblemDetails')
@@ -142,7 +148,7 @@ function Show-DynamicWallpaperRename {
 function Select-DynamicWallpaperContextTarget {
   param($View)
   $ui=$script:SkinManager
-  if($ui.Busy -or -not $View){return $false}
+  if(!(Test-DynamicManagerBrowsable) -or -not $View){return $false}
   $ui.Controls.WallpaperList.SelectedItem=$View
   # A failed draft save may restore the old selection. Never act on that card.
   return ($null -ne $ui.Selected -and $ui.Selected.Id -eq $View.Id)

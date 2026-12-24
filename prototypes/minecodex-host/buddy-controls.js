@@ -336,12 +336,13 @@
         if (input) this.resize.observe(input);
         if (host) this.styles.observe(host,{ attributes:true, attributeFilter:['style'] });
       }
-      const value = name => parseFloat(host?.style.getPropertyValue('--minecodex-widget-' + name));
+      const sx = bounds.width / (region.offsetWidth || bounds.width);
+      const sy = bounds.height / (region.offsetHeight || bounds.height);
+      // The host writes these lengths inside its zoomed frame, the bounds are window pixels.
+      const value = name => parseFloat(host?.style.getPropertyValue('--minecodex-widget-' + name)) * sy;
       const top = Math.max(bounds.top, value('top') || 0);
       const bottom = Math.min(bounds.bottom, value('bottom') || input?.getBoundingClientRect().top || bounds.bottom);
       const mx = Math.min(10, r.width * .06);
-      const sx = bounds.width / (region.offsetWidth || bounds.width);
-      const sy = bounds.height / (region.offsetHeight || bounds.height);
       this.box = {
         left: bounds.left + mx, top, right: bounds.right - mx - r.width, bottom: bottom - r.height,
         width: r.width, height: r.height, region: { w:bounds.width, h:bounds.height },

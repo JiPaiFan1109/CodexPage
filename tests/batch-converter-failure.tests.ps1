@@ -33,9 +33,20 @@ try{
     Assert ([IO.File]::ReadAllText($calls) -ceq 'xx') "$($case.Name): a later batch did not try again"
   }
 
+  # Stopped while the first file was still read: no converter is downloaded for it any more.
+  [IO.File]::WriteAllText($calls,'')
+  $script:DynamicMediaDownload=@{Batch=$true;Stop=$false;Cancel=$false;CanCancel=$false;Converting=$null;Request=$null}
+  try{
+    $stopped=Import-DynamicWallpaperBatch @($videos[0],$picture) $state {param($message)if($message -like '*正在导入*'){$script:DynamicMediaDownload.Stop=$true}} $script:DynamicMediaDownload
+    Assert ([IO.File]::ReadAllText($calls) -ceq '') 'The converter was downloaded after the user had stopped the import'
+    Assert ($stopped.Skipped -eq 2 -and !$stopped.Cancelled -and !@($stopped.Failed).Count) "Wrong result of a stopped batch: $($stopped|ConvertTo-Json -Compress)"
+    $failure=$null;try{$null=Get-DynamicMediaTool ffmpeg}catch{$failure=$_.Exception}
+    Assert ($failure -is [OperationCanceledException] -and [IO.File]::ReadAllText($calls) -ceq '' -and !$script:DynamicMediaDownload.CanCancel) "A stopped import still asked for the converter: $failure"
+  }finally{$script:DynamicMediaDownload=$null}
+
   $damaged=Get-DynamicUserFailure ([InvalidOperationException]::new("媒体转换失败：[matroska,webm @ 0] EBML header parsing failed`nclip.mkv: Invalid data found when processing input")) Import
   Assert ($damaged.Code -ceq 'D15-damaged') "A damaged file was explained as $($damaged.Code)"
-  'PASS one converter failure per batch, other files imported, later retry and damaged file message'
+  'PASS one converter failure per batch, other files imported, later retry, no download after stopping and damaged file message'
 }finally{
   $env:LOCALAPPDATA=$local;$script:DynamicInstallRoot=$install
   if([IO.Path]::GetFullPath($root).StartsWith((Join-Path ([IO.Path]::GetTempPath()) 'batch-converter-'),[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $root)){Remove-Item -LiteralPath $root -Recurse -Force}

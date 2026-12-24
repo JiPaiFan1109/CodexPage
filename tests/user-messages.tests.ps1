@@ -5,12 +5,13 @@ $private='C:\Users\private-user\secret-token.json password=do-not-share'
 $unknown=[Exception]::new('Get-FileHash Native Call failed '+$private)
 $result=Get-DynamicUserFailure ([Exception]::new('EndInvoke wrapper',$unknown)) Import
 Assert ($result.Message -match '导入壁纸未完成' -and $result.Message -notmatch 'Get-FileHash|private-user|password|EndInvoke') 'Unknown exception escaped the presentation boundary'
-foreach($pair in @(@('renderer-verification-failed','A11'),@('cdp-direct-access-denied','A13'),@('port-unavailable','A15'),@('injector-start-failed','A17'),@('superseded','A18'))){
+foreach($pair in @(@('renderer-verification-failed','A11'),@('cdp-direct-access-denied','A13'),@('port-unavailable','A15'),@('injector-start-failed','A17'),@('superseded','A18'),@('operation-busy','A20'),@('update-busy','A03'),@('codex-close-failed','B10'))){
   $e=[Exception]::new('应用失败：'+$pair[0]);$r=Get-DynamicUserFailure $e Open
   Assert ($r.Code -eq $pair[1] -and $r.Message -notmatch 'CDP|端口|注入|校验|日志目录') ('Unmapped startup failure '+$pair[0])
 }
 $e=[Exception]::new('outer',[Exception]::new('ignored'));$e.Data['DreamSkinStartCategory']='cdp-launch-failed'
 Assert ((Get-DynamicUserFailure $e).Code -eq 'A12') 'Structured category was discarded with its outer exception'
+Assert ((Get-DynamicUserFailure 'Codex changed during restart. The new window was preserved. Close it manually or try again.').Code -eq 'B10') 'A changed session has no message of its own'
 $e=[Exception]::new('新背景应用失败：应用失败：cdp-launch-failed；旧配置已恢复，但重新应用失败：error')
 Assert ((Get-DynamicUserFailure $e Apply).Code -eq 'B08') 'Failed recovery falsely reported as initial failure only'
 foreach($status in @(403,404,429,503)){$e=[Exception]::new($private);$e.Data['UpdateHttpStatus']=$status;$r=Get-DynamicUserFailure $e Update;Assert ($r.Message -notmatch 'private-user|password|403|429|503') 'HTTP diagnostic leaked'}
@@ -32,5 +33,9 @@ try{
   Assert ($details -match '未能保存') 'Diagnostic write failure masked original error'
   $catalog=Get-DynamicMessageCatalog
   foreach($entry in $catalog){if($entry.Pattern){$null=[regex]::new($entry.Pattern)};Assert ($entry.Message.Length -gt 5) 'Empty user message'}
+  # Since 26.1215, closing the window leaves Codex in the tray. Whoever is asked to close it has to learn how.
+  $toClose=@($catalog|Where-Object {$_.Message -match '(关闭|退出)[^。；]{0,6} Codex( |，|。|并|后)|多余的窗口'})
+  foreach($code in 'R02','R03','A16','A19','B10','B11'){Assert ($toClose.Code -contains $code) "$code does not ask to close Codex any more"}
+  foreach($entry in $toClose){Assert ($entry.Message -match '任务栏右下角.*右键.*最后一项退出') "$($entry.Code) leaves Codex running in the tray"}
   'PASS categorized/unknown/nested/system/cancelled errors, failed rollback, privacy and diagnostic failure'
 }finally{if(-not [IO.Path]::GetFullPath($fixture).StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe cleanup'};if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}}

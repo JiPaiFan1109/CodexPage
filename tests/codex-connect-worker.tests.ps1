@@ -4,7 +4,7 @@ $repo=Split-Path $PSScriptRoot -Parent
 function Assert($Condition,$Message){if(-not $Condition){throw $Message}}
 # Isolate unrelated gallery rendering while exercising the real asynchronous worker and completion.
 function Stop-DynamicManagerPreview {}
-function Update-DynamicManagerList {}
+function Update-DynamicManagerList {if($script:SkinManager.PendingOperation -eq 'LibraryLoad'){$script:labelWhileListing=$script:SkinManager.Controls.ConnectionLabel.Text}}
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('codex-connect-worker-'+[guid]::NewGuid().ToString('N'))
 $window=$null
 try{
@@ -32,6 +32,7 @@ function Invoke-DynamicEngine {
     if(!$AutomaticConnection -or !$ConnectionOnly){throw 'Missing automatic connection flag'}
     return $false
   }
+  if($mode -like 'resume*'){return}
   if($mode -eq 'cancel'){throw [OperationCanceledException]::new('cancelled')}
   if($mode -eq 'failure'){throw '应用失败：cdp-endpoint-unavailable'}
   if($mode -eq 'pending' -and -not $ConnectionOnly){throw 'Connect did not forward connection-only mode'}
@@ -43,7 +44,8 @@ function Invoke-DynamicEngine {
   [IO.File]::WriteAllText((Join-Path $fixture 'skin-manager.ps1'),(". '"+(Join-Path $repo 'scripts/skin-manager.ps1').Replace("'","''")+"'"),[Text.UTF8Encoding]::new($true))
   [IO.File]::WriteAllText((Join-Path $fixture 'wallpaper-library.ps1'),@'
 function Initialize-DynamicDefaultWallpapers {param($StateRoot,$InstallRoot)}
-function Get-DynamicWallpaperStatus {param($StateRoot);[pscustomobject]@{CurrentId=$null;Error=$null;Paused=([IO.File]::ReadAllText((Join-Path $StateRoot 'mode')) -eq 'restored')}}
+function Remove-DynamicUnfinishedImports {param($StateRoot)}
+function Get-DynamicWallpaperStatus {param($StateRoot);[pscustomobject]@{CurrentId=$null;Error=$null;Paused=([IO.File]::ReadAllText((Join-Path $StateRoot 'mode')) -in 'restored','resume-missing')}}
 function Get-DynamicWallpaperItems {param($StateRoot);if([IO.File]::ReadAllText((Join-Path $StateRoot 'mode')) -eq 'library-failure'){throw 'fixture library read denied'};return @([pscustomobject]@{Id='saved-wallpaper'})}
 function Test-DynamicOperationCancelled {param($Exception);while($Exception){if($Exception -is [OperationCanceledException]){return $true};$Exception=$Exception.InnerException};return $false}
 '@)
@@ -55,12 +57,14 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
     [IO.File]::WriteAllText((Join-Path $fixture 'mode'),$mode)
     $script:SkinManager=@{Window=$window;Controls=$controls;ModuleRoot=$fixture;InstallRoot=$fixture;StateRoot=$fixture;Busy=$false;PrepareOnly=$false;Selected=$null;Status=[pscustomobject]@{Error=$null;CurrentId=$null};Connection=[pscustomobject]@{Available=$true;Connected=$false};Timer=[Windows.Threading.DispatcherTimer]::new()}
     $controls.ToastMessage.Text=''
+    $controls.ConnectionLabel.Text='Codex';$script:labelWhileListing=$null
     $script:SkinManager.PrepareOnly=$mode -eq 'preview'
     Start-DynamicManagerStartup
     Assert ($script:SkinManager.PendingOperation -eq 'LibraryLoad') 'Startup must load the saved collection before connecting'
     $loadDeadline=[datetime]::UtcNow.AddSeconds(15)
     while(-not $script:SkinManager.Async.IsCompleted){if([datetime]::UtcNow -gt $loadDeadline){throw 'Library load timed out'};Start-Sleep -Milliseconds 30}
     Complete-DynamicManagerWork
+    if($mode -ne 'library-failure'){Assert ($script:labelWhileListing -ceq 'Codex') ('A connection result was shown before the first check: '+$script:labelWhileListing)}
     if($mode -eq 'library-failure'){
       Assert (-not $script:SkinManager.Busy -and $null -eq $script:SkinManager.Worker -and $window.FindName('GalleryCount').Text -eq '未加载') 'Library failure must release work and must not report an empty collection'
       Assert ($controls.EmptyTitle.Text -ceq '暂时无法读取壁纸库') 'Library failure must retain a readable title'
@@ -142,6 +146,19 @@ function Test-DynamicOperationCancelled {param($Exception);while($Exception){if(
     }
     Start-DynamicManagerStartup
     Assert ($null -eq $script:SkinManager.Worker -and -not $script:SkinManager.Busy) 'Completed/cancelled startup was retried automatically'
+    if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()}
+  }
+  # The engine opens Codex in its original look and keeps the pause when the file of the
+  # wallpaper is gone. That start succeeds, but no wallpaper is shown.
+  foreach($mode in 'resume','resume-missing'){
+    [IO.File]::WriteAllText((Join-Path $fixture 'mode'),$mode)
+    Start-DynamicManagerWork Resume
+    Assert ($script:SkinManager.PendingOperation -eq 'Resume' -and $script:SkinManager.Busy) 'Resume did not start'
+    Assert ($script:SkinManager.Async.AsyncWaitHandle.WaitOne(30000)) 'Resume timed out'
+    Complete-DynamicManagerWork
+    $said=$controls.ToastMessage.Text;$sign=$controls.ToastIcon.Text
+    if($mode -eq 'resume'){Assert ($said -eq '已继续显示壁纸。' -and $sign -ne 'i') "Resume was not confirmed: $said"}
+    else{Assert ($said -match '^找不到正在使用的外部壁纸' -and $sign -eq 'i') "A missing wallpaper was reported as shown: $said"}
     if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()}
   }
   'PASS automatic startup worker: gallery failure, cancellation, failure, verified success, healthy reuse, read-only preview, pending recovery, loading and one-shot protection'

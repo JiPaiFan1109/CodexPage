@@ -68,6 +68,12 @@ export async function loadPreset(root, entry, assets) {
   } catch { return null; }
 }
 
+// The names of the pictures in downloaded themes were published with them, unlike the names of the user's own files.
+export async function presetAssetNames(root, entries, assets) {
+  const works = await Promise.all(entries.filter(isDownload).map(entry => loadPreset(root, entry, assets)));
+  return new Set(works.flatMap(work => work?.assets ?? []).map(asset => `${asset.id} ${asset.name}`));
+}
+
 export async function removePresetIndex(root, id, entries) {
   const entry = entries.find(row => isDownload(row) && presetId(row.key) === id);
   // Media can be shared between several templates and the user's own works.
@@ -93,6 +99,9 @@ export async function installPreset({ root, key, entries, assets, store, onProgr
     } finally { await rm(temp, { force: true }).catch(() => {}); }
     // The file keeps what was published. Its hash is checked again on every start.
     withoutThemeParticles(work);
+  } else {
+    // With everything here already, only the short step of saving is left. Like after a download, it cannot be stopped.
+    onProgress?.({ stage: 'download', done: 0, total: 0 });
   }
   // A repeated click never overwrites a previously edited copy.
   if (!(await store.load(id).catch(() => null))) {

@@ -9,7 +9,7 @@ import { createWorkStore } from '../engine/minecodex/work-store.mjs';
 import { createCloudClient, uploadWork } from '../engine/minecodex/cloud-share.mjs';
 import { validateWork } from '../engine/minecodex/schema.mjs';
 import { readCatalog } from '../engine/minecodex/theme-catalog.mjs';
-import { libraryRows, installPreset, loadPreset, presetId, removePresetIndex } from '../engine/minecodex/preset-library.mjs';
+import { libraryRows, installPreset, loadPreset, presetAssetNames, presetId, removePresetIndex } from '../engine/minecodex/preset-library.mjs';
 import { startCloudServer, uploadKey } from './support/cloud-share-server.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
@@ -46,7 +46,7 @@ test('offline failure, retry, integrity check, local editing, and restoration of
     assets:[{id:assetId, name:'图', kind:'image', data:'data:image/png;base64,'+png.toString('base64'), size:png.length}],
     layers:[{id:'wall',type:'media',props:{asset:assetId}},
       {id:'ember',type:'particles',name:'星火',scenes:['home','chat'],y:8,h:65,opacity:.75,react:{thinking:'speed',done:'glow',error:'hide'},props:{kind:'firefly',count:16,speed:.31,size:.53,wind:.1,color:'@gold'}}]});
-  const {code,bytes} = await uploadWork({client,work,store:assets});
+  const {code,bytes} = await uploadWork({client,work,store:assets,publicNames:{has:()=>true}});
   const expected = structuredClone(work);
   delete expected.assets[0].data;
   expected.assets[0].size=png.length;
@@ -64,6 +64,8 @@ test('offline failure, retry, integrity check, local editing, and restoration of
   const saved=await installPreset({...setup,onProgress:p=>track.push(p.done)});
   assert.equal(track.at(-1),bytes);
   assert.equal(saved.id,presetId('bit'));
+  // The names of the theme's own pictures are public, so a shared copy keeps them.
+  assert.deepEqual([...await presetAssetNames(root,[row,{key:'other'}],assets)],[assetId+' 图']);
   const template = await loadPreset(root,row,assets);
   for (const copy of [saved.work, template, (await store.load(saved.id)).work]) assert.deepEqual(copy.layers.map(l=>l.id),['wall']);
   await store.renameWork(saved.id,1,'本机编辑');
@@ -72,7 +74,14 @@ test('offline failure, retry, integrity check, local editing, and restoration of
   assert.equal((await store.load(saved.id)).work.meta.name,'本机编辑');
   assert.equal((await store.list()).length,1);
   await store.deleteWork(saved.id,2);
+  // All files are still here, so the theme is only saved again. The manager has to hear first that nothing can be stopped any more.
+  const steps=[];
+  const watched={...store,create:(...given)=>{steps.push('create');return store.create(...given)}};
+  await installPreset({...setup,client:offline,store:watched,onProgress:p=>steps.push(p.done>=p.total)});
+  assert.deepEqual(steps,[true,'create']);
+  await store.deleteWork(saved.id,(await store.load(saved.id)).revision);
   await removePresetIndex(root,saved.id,[row]);
   assert.equal(await loadPreset(root,row,assets),null);
+  assert.equal((await presetAssetNames(root,[row],assets)).size,0);
   assert.equal(libraryRows(await store.list(),[row])[0].remote,true);
 });

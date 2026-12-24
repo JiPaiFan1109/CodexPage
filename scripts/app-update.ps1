@@ -115,31 +115,68 @@ function Assert-DynamicUpdateProgress {
 }
 
 function Receive-DynamicUpdateFile {
-  param([string]$Url,[string]$Path,[long]$Limit,[scriptblock]$Report)
+  # With -Resume, Limit is the exact signed size. An interrupted transfer then
+  # continues where it stopped, and the caller verifies the whole file.
+  param([string]$Url,[string]$Path,[long]$Limit,[scriptblock]$Report,[switch]$Resume)
   Assert-DynamicUpdateNotCancelled
   [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-  $request=[Net.HttpWebRequest]::Create($Url);$request.UserAgent='CodexPage-Updater';$request.Timeout=15000;$request.ReadWriteTimeout=15000
-  $response=$null;$inputStream=$null;$outputStream=$null;$complete=$false
+  $outputStream=$null;$complete=$false;$buffer=New-Object byte[] 65536
+  $total=0L;$lastReport=-1;$retries=0;$furthest=0L
   try{
-    if($script:DynamicUpdateCancellation){$script:DynamicUpdateCancellation.Request=$request}
-    Assert-DynamicUpdateNotCancelled
-    $response=$request.GetResponse()
-    if($response.ResponseUri.Scheme -ne 'https' -or $response.ContentLength -gt $Limit){throw '更新下载地址或大小无效。'}
-    $inputStream=$response.GetResponseStream();$outputStream=[IO.File]::Create($Path)
-    $buffer=New-Object byte[] 65536;$total=0L;$watch=[Diagnostics.Stopwatch]::StartNew();$lastReport=-1
-    $checkpoint=@{Bytes=0L;Seconds=0.0}
-    while(($count=$inputStream.Read($buffer,0,$buffer.Length)) -gt 0){
-      Assert-DynamicUpdateNotCancelled
-      $total+=$count
-      Assert-DynamicUpdateProgress $total $Limit $checkpoint $watch.Elapsed.TotalSeconds
-      $outputStream.Write($buffer,0,$count)
-      if($Report){
-        $percent=[int][Math]::Min(100,[Math]::Floor(100.0*$total/$Limit))
-        if($percent -ne $lastReport){& $Report ('正在下载更新… '+$percent+'%');$lastReport=$percent}
+    while(-not $complete){
+      $response=$null;$inputStream=$null;$network=$false
+      $request=[Net.HttpWebRequest]::Create($Url);$request.UserAgent='CodexPage-Updater';$request.Timeout=15000;$request.ReadWriteTimeout=15000
+      if($total -gt 0){$request.AddRange($total)}
+      try{
+        if($script:DynamicUpdateCancellation){$script:DynamicUpdateCancellation.Request=$request}
+        Assert-DynamicUpdateNotCancelled
+        $network=$true;$response=$request.GetResponse();$network=$false
+        # A server may ignore the range and send everything again.
+        if([int]$response.StatusCode -ne 206){$total=0L}
+        elseif([string]$response.Headers['Content-Range'] -notmatch ('^bytes '+$total+'-')){throw '更新下载地址或大小无效。'}
+        if($response.ResponseUri.Scheme -ne 'https' -or $total+$response.ContentLength -gt $Limit){throw '更新下载地址或大小无效。'}
+        $inputStream=$response.GetResponseStream()
+        if(-not $outputStream){$outputStream=[IO.File]::Create($Path)}
+        $outputStream.SetLength($total);$outputStream.Position=$total
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        $checkpoint=@{Bytes=$total;Seconds=0.0}
+        while($true){
+          $network=$true;$count=$inputStream.Read($buffer,0,$buffer.Length);$network=$false
+          if($count -le 0){break}
+          Assert-DynamicUpdateNotCancelled
+          $total+=$count
+          Assert-DynamicUpdateProgress $total $Limit $checkpoint $watch.Elapsed.TotalSeconds
+          $outputStream.Write($buffer,0,$count)
+          if($Report){
+            $percent=[int][Math]::Min(100,[Math]::Floor(100.0*$total/$Limit))
+            if($percent -ne $lastReport){& $Report ('正在下载更新… '+$percent+'%');$lastReport=$percent}
+          }
+        }
+        Assert-DynamicUpdateNotCancelled
+        if($Resume -and $total -lt $Limit){
+          $network=$true
+          throw [Net.WebException]::new('The connection was closed early.',[Net.WebExceptionStatus]::ReceiveFailure)
+        }
+        $complete=$true
+      }catch{
+        Assert-DynamicUpdateNotCancelled
+        $status=Get-DynamicUpdateHttpStatus $_.Exception
+        # Only a lost connection or a server fault is worth another try, never a local error.
+        if(-not $Resume -or -not $network -or ($status -and $status -lt 500)){throw}
+        if($total-$furthest -ge 256KB){$furthest=$total;$retries=0}
+        if($retries -ge 4){throw}
+        $retries++
+        if($Report){& $Report ('连接中断，正在继续下载… '+[Math]::Floor(100.0*$total/$Limit)+'%');$lastReport=-1}
+      }finally{
+        if($script:DynamicUpdateCancellation){$script:DynamicUpdateCancellation.Request=$null}
+        if(-not $complete){$request.Abort()}
+        if($inputStream){$inputStream.Dispose()};if($response){$response.Dispose()}
+      }
+      if(-not $complete){
+        # 2, 4, 8 and 16 seconds, in short steps so that cancelling stays immediate.
+        for($step=0;$step -lt 10*[Math]::Pow(2,$retries);$step++){Assert-DynamicUpdateNotCancelled;Start-Sleep -Milliseconds 100}
       }
     }
-    Assert-DynamicUpdateNotCancelled
-    $complete=$true
   }catch{
     Assert-DynamicUpdateNotCancelled
     $failure=$_.Exception
@@ -153,8 +190,7 @@ function Receive-DynamicUpdateFile {
     }
     throw $reported
   }finally{
-    if($script:DynamicUpdateCancellation){$script:DynamicUpdateCancellation.Request=$null}
-    if($outputStream){$outputStream.Dispose()};if($inputStream){$inputStream.Dispose()};if($response){$response.Dispose()}
+    if($outputStream){$outputStream.Dispose()}
     if(-not $complete -and (Test-Path -LiteralPath $Path)){Remove-Item -LiteralPath $Path -Force}
   }
 }
@@ -251,7 +287,7 @@ function Save-DynamicAppUpdate {
       $validCache=$false
       if(Test-Path -LiteralPath $cached){try{Assert-DynamicUpdateFile $cached $verified;$validCache=$true}catch{Remove-Item -LiteralPath $cached -Force}}
       if($validCache){Copy-Item -LiteralPath $cached -Destination $setup}
-      else{Receive-DynamicUpdateFile $verified.url $setup $verified.size $Report;Assert-DynamicUpdateFile $setup $verified;Copy-Item -LiteralPath $setup -Destination $cached}
+      else{Receive-DynamicUpdateFile $verified.url $setup $verified.size $Report -Resume;Assert-DynamicUpdateFile $setup $verified;Copy-Item -LiteralPath $setup -Destination $cached}
       Get-ChildItem -LiteralPath $cache -Filter '*.exe' -File | Where-Object {$_.Name -match '^[a-f0-9]{64}\.exe$' -and $_.FullName -ne $cached} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 1 | Remove-Item -Force
     }finally{$cacheGuard.Dispose()}
     Assert-DynamicUpdateNotCancelled

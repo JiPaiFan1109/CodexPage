@@ -44,10 +44,14 @@ function New-DynamicSkinManagerWindow {
       Assert $emptyRequest.Handled 'Right-click on empty gallery space must not use stale card target'
       $keyboard=$ctor.Invoke(@($card,$true,[double]-1,[double]-1));$list.RaiseEvent($keyboard)
       Assert (-not $keyboard.Handled) 'Keyboard context request must use selected wallpaper'
-      $ui.Busy=$true
+      $previous=$ui.PendingOperation
+      $ui.Busy=$true;$ui.PendingOperation='Apply'
       $busyRequest=$ctor.Invoke(@($card,$true,[double]-1,[double]-1));$list.RaiseEvent($busyRequest)
       Assert $busyRequest.Handled 'Busy context request must be rejected'
-      $ui.Busy=$false
+      $ui.PendingOperation='Open'
+      $connecting=$ctor.Invoke(@($card,$true,[double]-1,[double]-1));$list.RaiseEvent($connecting)
+      Assert (!$connecting.Handled -and $ui.Controls.ContextPreviewButton.IsEnabled -and !$ui.Controls.DeleteButton.IsEnabled -and !$ui.Controls.RenameButton.IsEnabled) 'The menu while connecting must open with only harmless entries'
+      $ui.Busy=$false;$ui.PendingOperation=$previous
       $list.ContextMenu.PlacementTarget=$card;$list.ContextMenu.Placement='Bottom';$list.ContextMenu.IsOpen=$true
       $script:step=1
      }

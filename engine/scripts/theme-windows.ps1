@@ -218,9 +218,19 @@ function Test-DreamSkinExternalSourceMissing {
   param([string]$StateRoot)
   $metadata=Join-Path $StateRoot 'active-theme/theme.json'
   if(-not (Test-Path -LiteralPath $metadata -PathType Leaf)){return $false}
+  # A setting that is being saved, a backup or a sync program holds this file for a moment.
+  # Only one that stays unreadable counts as missing: Codex then opens in its original look.
+  $theme=$null
+  for($attempt=1;;$attempt++){
+    try{
+      Assert-DreamSkinNoReparseComponents -Path $metadata
+      $theme=Read-DreamSkinUtf8File -Path $metadata|ConvertFrom-Json -ErrorAction Stop
+    }catch{}
+    if($null -ne $theme){break}
+    if($attempt -ge 5){return $true}
+    Start-Sleep -Milliseconds 100
+  }
   try{
-    Assert-DreamSkinNoReparseComponents -Path $metadata
-    $theme=Read-DreamSkinUtf8File -Path $metadata|ConvertFrom-Json
     if($theme.PSObject.Properties['sourceDependencies'] -and (Test-DreamSkinSourceDependenciesMissing $theme.sourceDependencies)){return $true}
     if(-not $theme.externalSource){return $false}
     $source=$theme.externalSource

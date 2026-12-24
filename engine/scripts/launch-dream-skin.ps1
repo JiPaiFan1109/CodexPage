@@ -215,12 +215,36 @@ function Invoke-DynamicQuickLauncher {
   }
 }
 
-if($MyInvocation.InvocationName-ne'.'){
-  $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+function Open-DynamicUpdateGate {
+  param([string]$Root,[int]$Milliseconds)
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  while($true){
+    try{return [IO.File]::Open((Join-Path $Root '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)}
+    catch [IO.IOException]{if($watch.ElapsedMilliseconds -ge $Milliseconds){throw}}
+    Start-Sleep -Milliseconds 250
+  }
+}
+
+function Invoke-DynamicShortcut {
+  param([string]$ScriptRoot,[switch]$AttachOnly,[int]$GateMilliseconds=90000)
+  $root=Split-Path (Split-Path $ScriptRoot -Parent) -Parent
   $updateGate=$null
   try{
-    $updateGate=[IO.File]::Open((Join-Path $root '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
-    if($AttachOnly){Start-DynamicFullLauncher -ScriptRoot $PSScriptRoot -AttachOnly}
-    else{[void](Invoke-DynamicQuickLauncher)}
+    # Setup holds the gate alone while it replaces files, for some seconds up to a
+    # minute. A click made meanwhile waits for it instead of leading to nothing.
+    try{$updateGate=Open-DynamicUpdateGate -Root $root -Milliseconds $GateMilliseconds}
+    catch{
+      $outcome=if($AttachOnly){'left to the monitor'}else{'native start'}
+      try{
+        $logs=Join-Path $root 'logs';[void][IO.Directory]::CreateDirectory($logs)
+        [IO.File]::AppendAllText((Join-Path $logs 'quick-launch.log'),(Get-Date).ToString('o')+' update still running, '+$outcome+': '+$_.Exception.Message+[Environment]::NewLine)
+      }catch{}
+      if(-not $AttachOnly){[void](Start-DynamicNativeFallback -ScriptRoot $ScriptRoot)}
+      return
+    }
+    if($AttachOnly){Start-DynamicFullLauncher -ScriptRoot $ScriptRoot -AttachOnly}
+    else{[void](Invoke-DynamicQuickLauncher -ScriptRoot $ScriptRoot)}
   }finally{if($updateGate){$updateGate.Dispose()}}
 }
+
+if($MyInvocation.InvocationName-ne'.'){Invoke-DynamicShortcut -ScriptRoot $PSScriptRoot -AttachOnly:$AttachOnly}

@@ -49,7 +49,7 @@ CodexPage is an **independent community project unaffiliated with OpenAI**. Inst
 Requires **Windows x64** and **Codex from the Microsoft Store**. The app takes about 100 MiB before downloaded wallpapers, themes and caches.
 
 1. [Download the Windows installer](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe) and run it.
-2. Pick a wallpaper under 全部主题 (All themes), or open 导入 (Import) and choose 导入图片 (Image) or 导入视频 (Video). Choose Video for GIF and APNG files.
+2. Pick a wallpaper under 全部主题 (All themes), or drag one or more of your own images and videos into the window. You can also open 导入 (Import) and choose 导入图片 (Image) or 导入视频 (Video). Choose Video for GIF and APNG files.
 3. Choose 专注预览 (Preview), then 应用到 Codex (Apply to Codex). Save your work before confirming a restart.
 
 **Upgrading** — Exit CodexPage and install in the same folder to keep your settings and library. You can upgrade without uninstalling. Reapply your wallpaper afterward.
@@ -75,6 +75,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
+| 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | Support for Codex 26.1218, wallpapers from every way of opening Codex, automatic saving in the editor, and imports and shares you can cancel |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | Codex opens faster, support for Codex 26.1215, clearer wallpapers in light mode, and drag-and-drop import |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | New icon and percentage for loading and downloads, plus a fix for the white flash in the gallery in dark mode |
 | 2026-12-18 | [4.1.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.1) | Slow update windows stay responsive and can be cancelled after the former 15-second limit |
@@ -89,7 +90,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | Clearer messages, retry actions and copyable error details |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | Animated thumbnails and three video wallpapers |
 
-[4.2.0 release notes](docs/releases/v4.2.0.en.md) · [Full changelog](CHANGELOG.md)
+[4.3.0 release notes](docs/releases/v4.3.0.en.md) · [Full changelog](CHANGELOG.md)
 
 ## Media and troubleshooting
 
@@ -97,7 +98,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Type | Formats and limits |
 | --- | --- |
-| Images | PNG, JPG/JPEG, WebP, BMP, TIFF and AVIF up to 10 MiB per image |
+| Images | PNG, JPG/JPEG/JFIF, WebP, BMP, TIFF and AVIF up to 10 MiB per image |
 | Video and animation | Common video formats, GIF and APNG up to 2 GiB per file. Both previews and wallpapers play muted. |
 | Existing external references | Keep the original files available to continue using them. |
 
@@ -114,9 +115,10 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 ### Uninstalling and troubleshooting
 
 - **Uninstalling** — Use Installed apps in Windows. The uninstaller restores the original appearance first and stops if you cancel or restoration fails. It keeps your wallpaper library by default.
-- **Codex missing** — Check that Codex from the Microsoft Store is installed for your Windows account, then click the connection icon at the bottom left to retry.
+- **Codex missing** — Check that Codex from the Microsoft Store is installed for your Windows account. Then click the Codex icon at the bottom left, choose 选择文件 (Choose file) and pick the shortcut you normally open Codex with, or `ChatGPT.exe` in the Codex installation folder.
 - **Wallpaper missing** — Reapply it, save your work and reopen Codex. If the issue persists, [report it](https://github.com/JiPaiFan1109/CodexPage/issues) with both versions and a screenshot with private details removed.
 - **Theme download or sharing failed** — Downloads, imports and sharing require internet access. The installer includes upload access. Shared media can total up to 100 MiB. Downloaded themes can be edited offline.
+- **Quitting Codex completely** — Recent Codex versions keep running after you close the window. Right-click the Codex icon in the notification area and choose the last menu item.
 - **Editor won't open** — Check that the Microsoft Edge WebView2 Runtime is installed.
 
 ## Technical details and source builds
@@ -124,7 +126,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 <details>
 <summary>Runtime, data locations and ZIP installation</summary>
 
-- The default folder is `%LOCALAPPDATA%\CodexPage`. No administrator privileges are required. The wallpaper library is in `wallpaper-library` inside the installation folder. A new installation path does not move your old library.
+- The default folder is `%LOCALAPPDATA%\CodexPage`. No administrator privileges are required. The wallpaper library is in `wallpaper-library` inside the installation folder. To move CodexPage, uninstall it first and then install it in the new folder. The library stays in the old one.
 - CodexPage checks for updates on the first launch each day. To check manually, open **…** and choose 检查更新 (Check for updates). Confirm to download, verify and install the update.
 - The Windows x64 ZIP on the [releases page](https://github.com/JiPaiFan1109/CodexPage/releases) includes the runtime. Extract the entire archive and run `Install.cmd`. GitHub’s automatic source ZIP omits the runtime and some historical artwork. For a full build or test run, clone the repository with Git and select the matching tag.
 - The Windows installer is unsigned. Compare your download with the [SHA-256 checksum](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe.sha256).

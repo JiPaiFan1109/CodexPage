@@ -8,6 +8,9 @@ function Write-Fixture([string]$Name,[string]$Text){[IO.File]::WriteAllText((Joi
 function Reset-Fixture {
   Write-Fixture 'VERSION' '9.2.0'
   Write-Fixture 'package.json' '{"version":"9.2.0"}'
+  New-Item -Path (Join-Path $fixture 'scripts') -ItemType Directory -Force | Out-Null
+  Write-Fixture 'scripts/node-runtime.json' '{"version":"24.22.1"}'
+  Write-Fixture 'SECURITY.md' 'Releases pin Node.js 24.22.1.'
   Write-Fixture 'CHANGELOG.md' "# Changelog`n## 9.2.0 - 2026-11-03`n## 9.1.0 - historical"
   foreach($name in @('README.md','README.en.md')){Write-Fixture $name "| Date | Version | Changes |`n| --- | --- | --- |`n| 2026-11-03 | [9.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v9.2.0) | Latest |`n| 2026-10-01 | [9.1.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v9.1.0) | Historical |"}
 }
@@ -22,6 +25,7 @@ try{
   Reset-Fixture
   & $checker -RepositoryRoot $fixture
   Expect-Failure 'package.json' '{"version":"9.1.0"}'
+  Expect-Failure 'SECURITY.md' 'Releases pin Node.js 24.22.0.'
   Expect-Failure 'CHANGELOG.md' "## 9.1.0 - old`n## 9.2.0 - misplaced"
   foreach($name in @('README.md','README.en.md')){
     Expect-Failure $name "Latest 9.2.0`n| 2026-10-01 | [9.1.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v9.1.0) | stale table |"
@@ -55,7 +59,6 @@ try{
   Reset-Fixture
   Write-Fixture 'README.md' 'Stale release table'
   $scripts=Join-Path $fixture 'scripts'
-  New-Item -ItemType Directory -Path $scripts | Out-Null
   Copy-Item -LiteralPath $checker -Destination $scripts
   Copy-Item -LiteralPath (Join-Path $repo 'scripts/build-release.ps1') -Destination $scripts
   $blocked=$false

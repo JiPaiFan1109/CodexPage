@@ -54,3 +54,22 @@ test('motion preferences and cancellation end a cold start, while image previews
   still.frame(300);
   assert.equal(still.S.t, 0.3);
 });
+
+test('leaving an opening text field redraws the stage without rebuilding the button being pressed', async () => {
+  const events = {}, draws = [], input = {};
+  const S = {scene:'home', sel:'title', playing:false, t:0};
+  const fake = () => ({style:{}, append(){}, addEventListener(type, fn){ events[type] = fn; }});
+  const page = vm.createContext({S, h: fake, qf: fake, qPick: fake, draw: options => draws.push(options), feat: () => false,
+    W: () => ({theme:{look:'plain'}, launch:{duration:4}, layers:[{id:'a', type:'text', name:'标题', scenes:['launch'], start:0, props:{text:'你好'}}]}),
+    isLaunchL: () => true, $: () => ({contains: () => false}), document:{activeElement:input}, endSimulation: () => null,
+    setScene(){ draws.push({insp:true}); S.scene = 'home'; }, setTimeout: fn => events.later = fn, window:{}});
+  vm.runInContext(documentText.slice(documentText.indexOf('function launchCustom('), documentText.indexOf('function presetLaunch(')), page);
+  page.launchCustom('plain');
+  events.focusin();
+  assert.equal(S.scene, 'launch');
+  events.focusout();
+  events.later();
+  assert.equal(S.scene, 'home');
+  // Rebuilding the panel between press and release would swallow the click.
+  assert.deepEqual(draws.map(d => Boolean(d.insp || d.quick)), [false, false]);
+});

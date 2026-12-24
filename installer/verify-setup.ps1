@@ -217,6 +217,9 @@ try{
     }
     'PASS cancelled and failed restoration abort uninstall before deleting files'
   }finally{[IO.File]::WriteAllBytes($uninstallScript,$originalUninstall)}
+  $iconCopy=Join-Path $installed 'icons/chatgpt-app-light.ico'
+  $null=[IO.Directory]::CreateDirectory((Split-Path $iconCopy -Parent))
+  [IO.File]::WriteAllText($iconCopy,'icon copy')
   Run-Setup (Join-Path $installed 'unins000.exe') @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
   $uninstalled=$true
   Assert-MediaUninstallFixture $mediaFixture
@@ -224,6 +227,7 @@ try{
   $deadline=[datetime]::UtcNow.AddSeconds(15)
   while((Test-Path (Join-Path $installed 'unins000.exe')) -and [datetime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 150}
   if(Test-Path (Join-Path $installed 'CodexSkinManager.exe')){throw 'Uninstaller left the application executable'}
+  if(Test-Path (Split-Path $iconCopy -Parent)){throw 'Uninstaller left the icon copy'}
   if((Get-Content $kept) -ne 'keep my wallpaper'){throw 'Uninstaller destroyed wallpaper library'}
   'PASS real setup extraction with Chinese paths, payload hashes, upgrade preservation and uninstall preservation'
 }finally{

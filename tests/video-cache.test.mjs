@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { createHash, webcrypto } from 'node:crypto';
-import { restoreVideoCache, persistVideoCache } from '../engine/scripts/video-cache.mjs';
+import { dropVideoCache, restoreVideoCache, persistVideoCache } from '../engine/scripts/video-cache.mjs';
 
 const bytes = Buffer.from('verified video fixture');
 const config = { fileSize: bytes.length, fileSha256: createHash('sha256').update(bytes).digest('hex') };
@@ -115,4 +115,32 @@ test('a timed-out hash of corrupt bytes cannot evict a newer valid entry', async
   assert.equal(f.blobs.length, 0);
   f.context.crypto = webcrypto;
   assert.equal(await f.run(restoreVideoCache, [config, 'new', 'current']), true);
+});
+
+test('only the copy written here is removed, whole and nothing else', async () => {
+  const name = 'codex-dream-skin-video-v1', key = 'https://codex-dream-skin.invalid/current-video';
+  const storage = entries => {
+    const f = fixture(), stores = new Map(), store = new Map(entries);
+    const open = records => ({ async keys() { return [...records.keys()].map(url => ({ url })); },
+      async match(request) { return records.get(request.url ?? request); }, async put(url, value) { records.set(url, value); } });
+    stores.set('codex-own-cache', new Map());
+    if (entries) stores.set(name, store);
+    f.context.caches = { async has(id) { return stores.has(id); }, async delete(id) { return stores.delete(id); },
+      async open(id) { if (!stores.has(id)) stores.set(id, new Map()); return open(stores.get(id)); } };
+    return { ...f, stores };
+  };
+  const written = storage([]);
+  await written.run(persistVideoCache, [new Blob([bytes]), config]);
+  assert.equal(await written.run(dropVideoCache, []), true);
+  assert.deepEqual([...written.stores.keys()], ['codex-own-cache']);
+  const ours = [key, new Response('x', { headers: { 'x-video-sha256': config.fileSha256 } })];
+  for (const [label, entries, left] of [['nothing stored', null, 1], ['an entry of somebody else', [ours, ['https://other.invalid/', new Response('x')]], 2],
+    ['another entry only', [['https://other.invalid/', new Response('x')]], 2], ['not our mark', [[key, new Response('x')]], 2]]) {
+    const f = storage(entries);
+    assert.equal(await f.run(dropVideoCache, []), false, label);
+    assert.equal(f.stores.size, left, label);
+  }
+  const f = storage(null);
+  f.context.caches = undefined;
+  assert.equal(await f.run(dropVideoCache, []), false);
 });

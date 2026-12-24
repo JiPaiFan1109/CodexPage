@@ -91,6 +91,18 @@ export async function restoreVideoCache(config, key, token, timeoutMs = 2000, st
   finally { clearTimeout(timer); }
 }
 
+// Removes the copy below once it only takes up space. Anything else than exactly
+// that one entry was not written here and stays.
+export async function dropVideoCache() {
+  if (typeof caches === 'undefined' || !await caches.has('codex-dream-skin-video-v1')) return false;
+  const cache = await caches.open('codex-dream-skin-video-v1');
+  const entries = await cache.keys();
+  if (entries.length !== 1 || entries[0].url !== 'https://codex-dream-skin.invalid/current-video') return false;
+  const kept = await cache.match(entries[0]);
+  if (!/^[a-f0-9]{64}$/.test(kept?.headers.get('x-video-sha256') ?? '')) return false;
+  return caches.delete('codex-dream-skin-video-v1');
+}
+
 export async function persistVideoCache(blob, config) {
   if (typeof caches === 'undefined') return;
   try {

@@ -43,6 +43,11 @@ try{
   $null=Invoke-DynamicMediaTool ffmpeg @('-hide_banner','-loglevel','error','-nostdin','-y','-f','lavfi','-i','color=c=blue:s=64x48','-frames:v','1','-c:v','libaom-av1','-cpu-used','8',$avif) -OutputPath $avif -TimeoutSeconds 30
   $still=(Import-DynamicWallpaper $avif Image (Join-Path $root 'state')).Item
   Assert ($still.IsAvailable -and $still.MediaPath.EndsWith('.png')) 'AVIF did not produce usable PNG'
+  $deep=Join-Path $root 'ten bit.avif'
+  $null=Invoke-DynamicMediaTool ffmpeg @('-hide_banner','-loglevel','error','-nostdin','-y','-f','lavfi','-i','color=c=red:s=64x48','-frames:v','1','-pix_fmt','yuv420p10le','-c:v','libaom-av1','-cpu-used','8',$deep) -OutputPath $deep -TimeoutSeconds 30
+  $named=Join-Path $root 'ten bit.jpg';[IO.File]::Copy($deep,$named)
+  $still=(Import-DynamicWallpaper $named Image (Join-Path $root 'state')).Item
+  Assert ($still.IsAvailable -and $still.MediaPath.EndsWith('.png') -and [IO.File]::ReadAllBytes($still.MediaPath)[24] -eq 8) 'A ten bit AVIF became a 16 bit PNG'
   $scene=Join-Path $root 'scene';[void][IO.Directory]::CreateDirectory($scene)
   Copy-Item -LiteralPath (Join-Path $root 'Steam/gif/中文 空格 & test.gif') -Destination (Join-Path $scene 'preview.gif')
   [IO.File]::WriteAllText((Join-Path $scene 'scene.pkg'),'package placeholder')

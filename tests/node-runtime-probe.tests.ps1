@@ -43,6 +43,34 @@ try{
   Reject {Get-DreamSkinValidatedNodeRuntime $candidate}
   $script:reply=$null
   Reject {Get-DreamSkinValidatedNodeRuntime $candidate -MinimumMajor 25}
+  # The manager runs every operation in a runspace of its own. They share one check
+  # of the same file, and a file that was replaced is checked again.
+  $engine=Join-Path $root 'engine'
+  $null=[IO.Directory]::CreateDirectory((Join-Path $engine 'scripts'));$null=[IO.Directory]::CreateDirectory((Join-Path $engine 'runtime/node'))
+  foreach($name in 'common-windows.ps1','config-utf8.ps1','loopback-http.ps1'){Copy-Item (Join-Path $PSScriptRoot "../engine/scripts/$name") (Join-Path $engine 'scripts')}
+  $bundled=Join-Path $engine 'runtime/node/node.exe';[IO.File]::WriteAllText($bundled,'first')
+  $checks=[Collections.ArrayList]::Synchronized([Collections.ArrayList]::new())
+  function Get-RuntimeInRunspace($Minimum=22){
+    $shell=[PowerShell]::Create()
+    try{
+      $null=$shell.AddScript({param($Scripts,$Checks,$Minimum)
+        . (Join-Path $Scripts 'common-windows.ps1')
+        function Get-DreamSkinValidatedNodeRuntime {param($Path,$MinimumMajor);$null=$Checks.Add($Path);[pscustomobject]@{Path=$Path;Version='24.22.1';Major=24}}
+        Get-DreamSkinNodeRuntime -MinimumMajor $Minimum
+      }.ToString()).AddArgument((Join-Path $engine 'scripts')).AddArgument($checks).AddArgument($Minimum)
+      $answer=@($shell.Invoke())
+      if($shell.HadErrors){throw $shell.Streams.Error[0]}
+      Assert ($answer.Count -eq 1 -and $answer[0].Path -eq $bundled -and $answer[0].Version -ceq '24.22.1' -and $answer[0].Major -is [int] -and $answer[0].Major -eq 24) 'A remembered runtime changed'
+    }finally{$shell.Dispose()}
+  }
+  1..3|ForEach-Object {Get-RuntimeInRunspace}
+  Assert ($checks.Count -eq 1) "Three operations checked the same runtime $($checks.Count) times"
+  [IO.File]::WriteAllText($bundled,'other')
+  [IO.File]::SetLastWriteTimeUtc($bundled,[datetime]::UtcNow.AddMinutes(-9))
+  Get-RuntimeInRunspace
+  Assert ($checks.Count -eq 2) 'A replaced runtime was not checked'
+  Get-RuntimeInRunspace 23
+  Assert ($checks.Count -eq 3) 'A higher requirement reused the answer for a lower one'
   Set-Item Function:Invoke-DreamSkinNative $native
   Set-Item Function:Assert-DreamSkinTrustedNodeImage $trust
   # Real Authenticode rejection, then the actual signed runtime in a literal

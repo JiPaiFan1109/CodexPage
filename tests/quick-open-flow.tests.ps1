@@ -5,7 +5,8 @@
 # the name of the operation lock, the patience with the monitor and a disk that is
 # asleep. No Codex is opened, shown or stopped.
 $repo = Split-Path $PSScriptRoot -Parent
-$root = Join-Path ([IO.Path]::GetTempPath()) ('quick-open-flow-' + [guid]::NewGuid().ToString('N'))
+# A short name: the start entries below add 135 characters, and Windows allows 260 for a path.
+$root = Join-Path ([IO.Path]::GetTempPath()) ('qof-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $launcher = Join-Path $root 'engine/launcher'; $scripts = Join-Path $root 'engine/scripts'
 $app = Join-Path $root 'WindowsApps\OpenAI.Codex_fixture\app'
 $program = 'Flow' + [guid]::NewGuid().ToString('N').Substring(0, 10) + '.exe'
@@ -16,7 +17,10 @@ function Replace-Once([string]$Text, [string]$Old, [string]$New) {
   if ($Text.IndexOf($Old) -lt 0 -or $Text.IndexOf($Old) -ne $Text.LastIndexOf($Old)) { throw "Update this fixture: $Old" }
   return $Text.Replace($Old, $New)
 }
-function Read-Lines([string]$Name) { $path = Join-Path $root $Name; if (Test-Path -LiteralPath $path) { return @([IO.File]::ReadAllLines($path)) } }
+function Read-Lines([string]$Name) { $path = Join-Path $root $Name; if (Test-Path -LiteralPath $path) {
+    # Another process may be writing it right now.
+    for ($try = 1; ; $try++) { try { return @([IO.File]::ReadAllLines($path)) } catch [IO.IOException] { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 25 } }
+  } }
 function Get-StandIns { return @(Get-Process ([IO.Path]::GetFileNameWithoutExtension($program)) -ErrorAction SilentlyContinue) }
 function Reset-Fixture([string[]]$Plan) {
   foreach ($process in Get-StandIns) { $process.Kill(); $null = $process.WaitForExit(3000) }
@@ -50,6 +54,8 @@ function Invoke-Click([switch]$Attach, [scriptblock]$Meanwhile) {
   } finally { if (!$click.HasExited) { $click.Kill() }; $click.Dispose() }
 }
 function Wait-Scripts { $limit = [datetime]::UtcNow.AddSeconds(15); while (!@(Read-Lines 'scripts.txt').Count -and [datetime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 100 }; return @(Read-Lines 'scripts.txt') }
+function Set-SignIn([int]$MinutesAgo) { [IO.File]::WriteAllText((Join-Path $root 'signed-in.txt'), [string][datetime]::Now.AddMinutes(-$MinutesAgo).Ticks) }
+$entry = Join-Path $root 'user\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\OpenAI.Codex_fixture\Start'
 $monitor = $null
 try {
   foreach ($folder in $launcher, $scripts, $app) { [IO.Directory]::CreateDirectory($folder) | Out-Null }
@@ -64,6 +70,18 @@ try {
   $source = Replace-Once $source '".Operation"' ('".' + [guid]::NewGuid().ToString('N') + '"')
   $source = Replace-Once $source 'MonitorPatience = 15000' 'MonitorPatience = 3000'
   $source = Replace-Once $source 'name.ToString() == "Chrome_WidgetWin_1"' 'name.ToString().StartsWith("WindowsForms10.")'
+  # The time of signing in comes from a file.
+  # The start entries are folders here, with the switch in a file. The registry is not touched.
+  $source = (Replace-Once $source 'using Microsoft.Win32;' '') + @"
+sealed class Key : System.IDisposable {
+  readonly string path; public Key(string path) { this.path = path; } public void Dispose() { }
+  public Key OpenSubKey(string name) { string at = System.IO.Path.Combine(path, name); return System.IO.Directory.Exists(at) ? new Key(at) : null; }
+  public string[] GetSubKeyNames() { return System.Array.ConvertAll(System.IO.Directory.GetDirectories(path), System.IO.Path.GetFileName); }
+  public object GetValue(string name) { string at = System.IO.Path.Combine(path, name); return System.IO.File.Exists(at) ? (object)int.Parse(System.IO.File.ReadAllText(at)) : null; }
+}
+static class Registry { public static readonly Key CurrentUser = new Key(@"$root\user"); }
+"@
+  $source = Replace-Once $source 'return first == DateTime.MaxValue ?' 'if (first < DateTime.MaxValue) first = new DateTime(long.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd((char)92))), "signed-in.txt")))); return first == DateTime.MaxValue ?'
   # A wallpaper on a disk that is asleep.
   $source = Replace-Once $source '      string metadata = Path.Combine(root, "active-theme", "theme.json");' '      if (File.Exists(Path.Combine(root, "asleep"))) Thread.Sleep(8000); string metadata = Path.Combine(root, "active-theme", "theme.json");'
   $code = Join-Path $root 'launcher.cs'; [IO.File]::WriteAllText($code, $source)
@@ -92,6 +110,7 @@ static class StandIn {
 "@); & $compiler /nologo /target:winexe "/out:$exe" $standIn; if ($LASTEXITCODE) { throw 'The stand-in does not compile' }
   [IO.File]::WriteAllText((Join-Path $scripts 'launch-dream-skin.ps1'), "param([switch]`$AttachOnly)`r`n[IO.File]::AppendAllText('$root\scripts.txt', `"attach=`$AttachOnly`r`n`")", [Text.UTF8Encoding]::new($true))
   . (Join-Path $repo 'engine/scripts/multi-instance.ps1')
+  Set-SignIn 60
   [IO.File]::WriteAllText((Join-Path $root 'installed-files.json'), '{}')   # Notes for the guard are only written in an installation.
   $monitor = [Threading.Mutex]::new($true, (Get-DreamSkinInstanceMonitorMutexName $root))
 
@@ -148,6 +167,41 @@ static class StandIn {
   $took = [regex]::Match((@([IO.File]::ReadAllLines((Join-Path $root 'logs/quick-launch.log')))[-1]), 'original appearance, (\d+) ms').Groups[1].Value
   Assert (@(Read-Lines 'activations.txt').Count -eq 1 -and $took -and [int]$took -lt 1500) "A window that was only closed must come back at once, not after $took ms"
 
+  # Windows started it at sign-in, or Skydive did: its window was hidden from the beginning. One that only
+  # goes on with a queued task has none at all. The wallpaper opens beside it, in the data folder of its own,
+  # and the one in the background is not touched.
+  [IO.Directory]::CreateDirectory($entry) | Out-Null
+  [IO.File]::WriteAllText((Join-Path $entry 'State'), '2')
+  foreach ($case in 'sign-in', 'skydive', 'queued task') {
+    Set-SignIn $(if ($case -eq 'sign-in') { 1 } else { 60 })
+    Reset-Fixture $(if ($case -eq 'queued task') { 'window=20000' } else { 'window=20000;hidden' }), 'window=300'
+    $old = Start-Old $(switch ($case) { 'skydive' { '--open-skydive' } 'queued task' { '--single-argument codex://threads/wake/68f0a1b2-0000-4000-8000-000000000002' } })
+    Start-Sleep -Milliseconds 600
+    $seconds = Invoke-Click
+    $asked = @(Read-Lines 'activations.txt')
+    Assert ($asked.Count -eq 1 -and $asked[0] -match '--remote-debugging-port=\d+' -and $asked[0] -match 'cdp-profile' -and !$old.HasExited -and @(Get-StandIns).Count -eq 2) "A click must open the wallpaper beside a Codex in the background ($case): $asked"
+    # The monitor does not record a session while another Codex runs.
+    Assert ($seconds -lt 8 -and !@(Read-Lines 'scripts.txt').Count) "Nobody may wait for a record that is not written ($case): $seconds s"
+  }
+  # The click is repeated when the new one ends at once. The one in the background is no answer to it.
+  Set-SignIn 1
+  Reset-Fixture 'window=20000;hidden', 'exit=400', 'window=300'
+  $old = Start-Old ''
+  $null = Invoke-Click
+  Assert (@(Read-Lines 'activations.txt').Count -eq 2 -and !$old.HasExited -and !@(Read-Lines 'scripts.txt').Count) 'A lost click must be repeated beside a Codex in the background'
+  # Everything else stays with the running one: a window on the screen, a start by hand, no wallpaper.
+  foreach ($case in 'visible', 'by hand', 'restored') {
+    [IO.File]::WriteAllText((Join-Path $entry 'State'), $(if ($case -eq 'by hand') { '1' } else { '2' }))
+    Reset-Fixture $(if ($case -eq 'visible') { 'window=0' } else { 'window=1500;hidden' }), 'forward'
+    if ($case -eq 'restored') { [IO.File]::Delete((Join-Path $root 'state.json')); [IO.File]::WriteAllText((Join-Path $root 'codex-entry.json'), '{"PackageFamilyName":"OpenAI.Codex_fixture","ApplicationId":"App"}') }
+    $old = Start-Old ''
+    Start-Sleep -Milliseconds 600
+    $null = Invoke-Click
+    [IO.File]::Delete((Join-Path $root 'codex-entry.json'))
+    Assert (@(Read-Lines 'activations.txt').Count -eq 1 -and @(Read-Lines 'activations.txt')[0] -eq '> ' -and !@(Read-Lines 'scripts.txt').Count) "The running Codex must be shown ($case)"
+  }
+  Set-SignIn 60
+
   # The disk with the wallpaper is asleep. The launch guard does not wait for it either.
   Reset-Fixture 'window=300'; [IO.File]::WriteAllText((Join-Path $root 'asleep'), '')
   $null = Invoke-Click -Attach
@@ -180,7 +234,7 @@ static class StandIn {
   $null = Invoke-Click
   $ran = @(Wait-Scripts)
   Assert (@(Read-Lines 'activations.txt').Count -eq 1 -and $ran.Count -eq 1 -and $ran[0] -eq 'attach=True') "Without a monitor the script must attach: $ran"
-  'PASS: open, crash, closing Codex, user close, background windows, sleeping disk, pause, update, late and missing monitor'
+  'PASS: open, crash, closing Codex, user close, background windows, one started by Windows, Skydive or a queued task, sleeping disk, pause, update, late and missing monitor'
 } finally {
   foreach ($process in Get-StandIns) { $process.Kill(); $null = $process.WaitForExit(3000) }
   if ($monitor) { $monitor.ReleaseMutex(); $monitor.Dispose() }

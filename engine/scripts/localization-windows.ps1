@@ -39,6 +39,7 @@ function Get-DreamSkinText {
       MultipleInstancesPrompt = 'Two separate Codex sessions are open. Continuing will close these windows and reopen Codex. Save unsent text and wait for running tasks to finish, or choose Not now.'
       LaunchCancelled = 'Connection cancelled. Codex was not changed.'
       RestoreClose = 'Restoring the original appearance will stop using the custom wallpaper and restart Codex. Your wallpaper library will be kept. Save unsent text and wait for running tasks to finish before continuing.'
+      RestoreCloseBeside = 'Restoring the original appearance will stop using the custom wallpaper and close the Codex that shows it. Other Codex windows and your wallpaper library will be kept. Save unsent text and wait for running tasks to finish before continuing.'
       RestoreCloseNoRelaunch = 'Restoring the original appearance will close Codex. Save unsent text and wait for running tasks to finish before continuing. Codex will not reopen automatically after this step.'
       RestoreCancelled = 'Restore cancelled. The previous appearance was kept.'
     }
@@ -47,6 +48,7 @@ function Get-DreamSkinText {
       MultipleInstancesPrompt = '检测到两套独立的 Codex 窗口。继续连接需要关闭这些窗口并重新打开 Codex，未发送的内容和正在运行的任务可能中断。请处理完后再继续。'
       LaunchCancelled = '已取消连接，Codex 未发生改变。'
       RestoreClose = '将停止使用自定义壁纸并重启 Codex，壁纸库会保留。请先保存未发送的内容，并等正在运行的任务结束。'
+      RestoreCloseBeside = '将停止使用自定义壁纸，并关闭带壁纸的 Codex。其他 Codex 窗口和壁纸库会保留。请先保存未发送的内容，并等正在运行的任务结束。'
       RestoreCloseNoRelaunch = '恢复原始外观需要关闭 Codex。请先保存未发送的内容，并等正在运行的任务结束。此步骤完成后不会自动重新打开 Codex。'
       RestoreCancelled = '已取消恢复，原有外观未改变。'
     }

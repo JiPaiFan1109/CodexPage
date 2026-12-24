@@ -33,20 +33,34 @@ $Injector = Join-Path $PSScriptRoot 'injector.mjs'
 . (Join-Path $PSScriptRoot 'existing-session.ps1')
 . (Join-Path $PSScriptRoot 'multi-instance.ps1')
 
+# Closes the Codex with the connection, if it is still there. Another one beside it stays
+# open, for example the ordinary one that Skydive opens after a restart.
 function Request-DreamSkinRollbackClose {
   param([int[]]$Preserve = @())
-  $targets = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
+  $running = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
+  $targets = @(Select-DreamSkinWallpaperProcesses -Processes $running -StateRoot $StateRoot -SessionPort $Port)
   if (-not $targets.Count) { return }
-  if ($LaunchGuard -or $AutomaticConnection -or -not (Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。取消后请手动退出 Codex。')) {
+  if ($LaunchGuard -or $AutomaticConnection -or -not (Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。如果取消，请稍后右键点击任务栏右下角的 Codex 图标，选择菜单最后一项退出。')) {
     throw 'Rollback restart declined.'
   }
-  $remaining = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
-  foreach ($item in $remaining) {
-    if (-not @($targets | Where-Object { $_.ProcessId -eq $item.ProcessId -and $_.CreationDate -eq $item.CreationDate }).Count) {
-      throw 'Codex session changed during confirmation.'
-    }
+  $Preserve += @($running | Where-Object { $targets -notcontains $_ } | ForEach-Object { [int]$_.ProcessId })
+  # This compares what is running now with $targets before it closes anything.
+  Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $Preserve -ExpectedProcesses $targets -AllowForceWhenHidden
+}
+
+# Closing can end Codex and still fail, for example when one of its helpers does not
+# go away. The user keeps an open Codex then, without wallpaper, and sees the error.
+# Only -RestartExisting ends a window that stays open, an answer to the prompt does not.
+function Stop-DreamSkinCodexForRestart {
+  param([Parameter(Mandatory = $true)][object]$Target, [AllowEmptyCollection()][object[]]$Processes = @())
+  try { Stop-DreamSkinCodex -Codex $Target -ExpectedProcesses $Processes -AllowForce:$RestartExisting -AllowForceWhenHidden } catch {
+    $closeError = $_
+    try {
+      # When Skydive has opened an ordinary Codex already, this only brings it forward.
+      if (-not (Test-DreamSkinCodexStillOpen -Codex $Target -Processes $Processes)) { $null = Start-DreamSkinCodex -Codex $currentCodex }
+    } catch { Write-Warning 'Codex was closed but could not be reopened automatically.' }
+    throw $closeError
   }
-  Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $Preserve -ExpectedProcesses $targets
 }
 
 function Invoke-DreamSkinStartupAppearanceRecovery {
@@ -129,7 +143,8 @@ $appearanceTransaction = $null
 $appearanceRecovery = 'not-needed'
 try {
   $startupTimer = [Diagnostics.Stopwatch]::StartNew()
-  $updateEntryGate=[IO.File]::Open((Join-Path $StateRoot '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite)
+  try { $updateEntryGate=[IO.File]::Open((Join-Path $StateRoot '.update-gate'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite) }
+  catch { throw (New-DreamSkinStartException -Category 'update-busy' -Message 'CodexPage 正在更新，请等待安装完成后重试。' -InnerException $_.Exception) }
   if ($AutomaticConnection -and (!$ConnectionOnly -or !$ResultToken -or $PromptRestart -or $RestartExisting -or $LaunchGuard)) {
     throw 'Automatic connection cannot restart an existing Codex session.'
   }
@@ -139,6 +154,13 @@ try {
   if ($WindowOpened -and !$FromShortcut) { throw 'Only the shortcut launcher can report an opened window.' }
   # Old recovery helpers must exit without presenting a prompt.
   if($UpdateRecoveryKey){exit 0}
+  # A codex:// link that started the replaced instance is handed to the
+  # connected instance. --single-argument must stay the final argument.
+  $forwardArguments = @()
+  if ($ForwardUrl) { $forwardArguments = @('--single-argument', $ForwardUrl) }
+  $operationLock = Enter-DreamSkinOperationLock `
+    -TimeoutMilliseconds $OperationLockTimeoutMilliseconds
+  # Under the lock: another operation may just be writing this theme.
   if(Test-DreamSkinExternalSourceMissing -StateRoot $StateRoot){
     Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null
     if($WindowOpened){Write-Host 'Wallpaper source is unavailable; the open window keeps its original appearance.';exit 0}
@@ -148,12 +170,6 @@ try {
     Write-Host 'Steam wallpaper is unavailable; opening Codex with its original appearance.'
     exit 0
   }
-  # A codex:// link that started the replaced instance is handed to the
-  # connected instance. --single-argument must stay the final argument.
-  $forwardArguments = @()
-  if ($ForwardUrl) { $forwardArguments = @('--single-argument', $ForwardUrl) }
-  $operationLock = Enter-DreamSkinOperationLock `
-    -TimeoutMilliseconds $OperationLockTimeoutMilliseconds
   Assert-DreamSkinPort -Port $Port
   if ($ProfilePath) { $ProfilePath = [System.IO.Path]::GetFullPath($ProfilePath) }
   Write-Host 'Opening Codex Dream Skin...'
@@ -234,7 +250,7 @@ try {
       $fastPending = $ConnectionOnly -and (Test-DreamSkinPendingVerificationOutput -Output $fastVerify.Output)
       if (($fastVerify.ExitCode -eq 0 -or $fastPending) -and $null -ne $stillRunning -and
           $stillRunning.browserId -ceq $fastState.browserId) {
-        Write-DreamSkinUtf8FileAtomically -Path (Join-Path $StateRoot 'verify.log') -Content (($fastVerify.Output -join "`r`n") + "`r`n")
+        Write-DreamSkinVerifyLog -Path (Join-Path $StateRoot 'verify.log') -Output $fastVerify.Output
         if ($fastPending -or $fastState.renderingPending) {
           $fastState | Add-Member -NotePropertyName renderingPending -NotePropertyValue ([bool]$fastPending) -Force
           Write-DreamSkinState -Path (Join-Path $StateRoot 'state.json') -State $fastState
@@ -288,7 +304,7 @@ try {
     $unverifiedSavedRunning = @(Get-DreamSkinCodexProcesses -Codex $savedPathCandidate).Count -gt 0
     $unverifiedSavedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedPathCandidate
     if ($unverifiedSavedRunning -or $unverifiedSavedOwnsPort) {
-      throw 'The saved Codex path is still active but no longer matches a registered OpenAI.Codex package. Close it manually; state was preserved.'
+      throw (New-DreamSkinStartException -Category 'codex-close-failed' -Message 'The saved Codex path is still active but no longer matches a registered OpenAI.Codex package. Close it manually; state was preserved.')
     }
   }
 
@@ -329,7 +345,7 @@ try {
     exit 0
   }
   if ($coexistenceAction -ceq 'restart') {
-    Stop-DreamSkinCodex -Codex $currentCodex -ExpectedProcesses @($currentProcesses) -AllowForce
+    Stop-DreamSkinCodexForRestart -Target $currentCodex -Processes @($currentProcesses)
     $currentProcesses = @()
     $closedExistingCodex = $true
   }
@@ -354,11 +370,11 @@ try {
     $savedProcesses = @(Get-DreamSkinCodexProcesses -Codex $savedCodex)
     $savedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedCodex
     if ($currentProcesses.Count -gt 0 -and ($savedProcesses.Count -gt 0 -or $savedOwnsPort)) {
-      throw 'Multiple registered Codex package versions are active. Close them manually before starting Dream Skin.'
+      throw (New-DreamSkinStartException -Category 'codex-close-failed' -Message 'Multiple registered Codex package versions are active. Close them manually before starting Dream Skin.')
     }
     if ($savedProcesses.Count -gt 0 -or $savedOwnsPort) {
       if ($savedOwnsPort -and $savedProcesses.Count -eq 0) {
-        throw 'The saved Codex listener is active but its process cannot be managed safely; state was preserved.'
+        throw (New-DreamSkinStartException -Category 'codex-close-failed' -Message 'The saved Codex listener is active but its process cannot be managed safely; state was preserved.')
       }
       $savedIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $savedCodex
       if ($null -ne $savedIdentity) {
@@ -425,7 +441,7 @@ try {
     if (-not $restartAuthorized) {
       throw 'Codex is open without a verified Dream Skin CDP endpoint. Close it first or explicitly use -RestartExisting.'
     }
-    Stop-DreamSkinCodex -Codex $codexToStop -ExpectedProcesses @($codexProcesses) -AllowForce
+    Stop-DreamSkinCodexForRestart -Target $codexToStop -Processes @($codexProcesses)
     $closedExistingCodex = $true
     $codex = $currentCodex
   }
@@ -454,7 +470,7 @@ try {
         throw 'Interrupted startup appearance could not be recovered safely; config was preserved.'
       }
     }
-    if ($null -eq (Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex)) {
+    if ($null -eq (Wait-DreamSkinKnownEndpoint -Port $Port -Codex $codex -WaitMilliseconds $(if ($debugReady) { 4000 } else { 0 }))) {
       if($attachExisting -or $WindowOpened){throw '现有 Codex 连接已关闭，已保留窗口；请稍后重试。'}
       # Backgrounds are session-only; never rewrite the user's global theme,
       # fonts, model, account or plugin configuration during startup.
@@ -512,14 +528,17 @@ try {
     }
   } catch {
     $launchError = $_
-    if ($debugLaunchAttempted -and !$launchError.Exception.Data['DreamSkinKeepWindow']) {
+    $failedLaunchClosed = $true
+    if ($launchError.Exception.Data['DreamSkinKeepWindow']) {
+      $failedLaunchClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+    } elseif ($debugLaunchAttempted) {
       try {
         Request-DreamSkinRollbackClose -Preserve $debugLaunchBaselineProcessIds
       } catch {
+        $failedLaunchClosed = $false
         Write-Warning 'Launch rollback could not fully close the failed CDP session.'
       }
     }
-    $failedLaunchClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
     if ($null -ne $appearanceTransaction) {
       if ($failedLaunchClosed) {
         $appearanceRecovery = Invoke-DreamSkinStartupAppearanceRecovery `
@@ -577,7 +596,7 @@ try {
       $stateRollbackClosed = $false
       try {
         Request-DreamSkinRollbackClose
-        $stateRollbackClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+        $stateRollbackClosed = $true
       } catch {
         $stateRollbackClosed = $false
       }
@@ -680,7 +699,7 @@ try {
               if ($null -ne $foregroundIdentity -and
                 "$($foregroundIdentity.BrowserId)" -ceq "$($cdpIdentity.BrowserId)") {
                 Request-DreamSkinRollbackClose
-                $foregroundClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+                $foregroundClosed = $true
               }
             }
           }
@@ -778,7 +797,7 @@ try {
       )
       $verifyArguments += $injectorVideoArgs
       $verify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $verifyArguments
-      Write-DreamSkinUtf8FileAtomically -Path $VerifyPath -Content (($verify.Output -join "`r`n") + "`r`n")
+      Write-DreamSkinVerifyLog -Path $VerifyPath -Output $verify.Output
       if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
       if ($verify.ExitCode -eq 0) { break }
       if ((-not $ResultToken -or $ConnectionOnly) -and (Test-DreamSkinPendingVerificationOutput -Output $verify.Output)) {
@@ -806,7 +825,7 @@ try {
       if (-not $forceInjectedAfterVerifyFailure) {
         $forceInjectedAfterVerifyFailure = $true
         # Never pull a window forward that opened by itself a while ago.
-        if (-not $WindowOpened -and -not $LaunchGuard -and -not $AutomaticConnection) { try { [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex) } catch {} }
+        if (-not $WindowOpened -and -not $LaunchGuard -and -not $AutomaticConnection) { try { [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -Port $Port) } catch {} }
         # The video watcher retries failed transfers itself. A concurrent
         # --once replaces the live renderer and discards all received chunks.
         if (-not $injectorVideoArgs) {
@@ -816,9 +835,7 @@ try {
             '--timeout-ms', '15000', '--silent-ui'
           )
           $once = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $onceArguments
-          Write-DreamSkinUtf8FileAtomically -Path $VerifyPath -Content (
-            (($verify.Output + $once.Output) -join "`r`n") + "`r`n"
-          )
+          Write-DreamSkinVerifyLog -Path $VerifyPath -Output ($verify.Output + $once.Output)
           if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
           if (Test-DreamSkinRenderedVerificationOutput -Output $once.Output) {
             $skinLooksRendered = $true
@@ -901,7 +918,7 @@ try {
       $rendererRollbackClosed = $false
       try {
         Request-DreamSkinRollbackClose
-        $rendererRollbackClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+        $rendererRollbackClosed = $true
       } catch {
         $rendererRollbackClosed = $false
       }
@@ -931,7 +948,7 @@ try {
           if ($null -ne $renderedIdentity -and
             "$($renderedIdentity.BrowserId)" -ceq "$($cdpIdentity.BrowserId)") {
             Request-DreamSkinRollbackClose
-            $renderedRollbackClosed = @(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0
+            $renderedRollbackClosed = $true
           }
         }
       } catch {

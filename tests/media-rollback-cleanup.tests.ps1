@@ -5,7 +5,7 @@ if(-not $MediaScriptPath){$MediaScriptPath=Join-Path $repo 'scripts/media.ps1'}
 . $MediaScriptPath;Initialize-DynamicMedia $repo
 # Use the real transaction/filesystem with a fixture-specific lock, never the live engine.
 $script:auditMutexName='Local\CodexPage.RollbackTest.'+[guid]::NewGuid().ToString('N')
-function Enter-DreamSkinOperationLock {param($TimeoutMilliseconds);$mutex=[Threading.Mutex]::new($false,$script:auditMutexName);[void]$mutex.WaitOne();return $mutex}
+function Enter-DreamSkinOperationLock {param($TimeoutMilliseconds);if($script:lockBusy){$script:lockWait=$TimeoutMilliseconds;throw (New-DreamSkinStartException -Category 'operation-busy' -Message 'Another Codex Dream Skin operation did not finish.')};$mutex=[Threading.Mutex]::new($false,$script:auditMutexName);[void]$mutex.WaitOne();return $mutex}
 function Exit-DreamSkinOperationLock {param($Mutex);$Mutex.ReleaseMutex();$Mutex.Dispose()}
 function Assert($ok,$message){if(-not $ok){throw $message}}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('rollback-cleanup-'+[guid]::NewGuid().ToString('N'))
@@ -45,6 +45,21 @@ try{
     Invoke-DynamicBackgroundTransaction $prepared $state {$script:attempts++}
     Assert ($script:attempts -eq 1) 'Cleanup failure must not reapply or roll back'
   }finally{Set-Item Function:Remove-DreamSkinManagedDirectoryVerified $cleanup}
+  # Another start can hold the lock for longer than anybody wants to wait. The first error
+  # and the only copy of the previous wallpaper must survive that.
+  . (Join-Path $repo 'scripts/user-messages.ps1')
+  $known=@(Get-ChildItem -LiteralPath $state -Directory -Filter 'media-rollback-*'|ForEach-Object FullName)
+  foreach($reason in [Exception]::new('fixture apply failure'),[OperationCanceledException]::new('fixture cancelled')){
+    [IO.File]::WriteAllText((Join-Path $state 'active-theme/marker.txt'),'previous')
+    $script:attempts=0;$failure=$null
+    try{Invoke-DynamicBackgroundTransaction $prepared $state {$script:attempts++;$script:lockBusy=$true;throw $reason}}catch{$failure=$_}finally{$script:lockBusy=$false}
+    $shown=Get-DynamicUserFailure $failure Apply
+    Assert ($script:attempts -eq 1 -and $script:lockWait -ge 60000 -and $script:lockWait -le 120000) 'The previous wallpaper needs one bounded wait for the lock'
+    Assert ($failure.Exception.Message -match $reason.Message -and $shown.Code -eq 'B08' -and !$shown.Cancelled) "The reason was lost: $($shown.Code) $($failure.Exception.Message)"
+    $kept=@(Get-ChildItem -LiteralPath $state -Directory -Filter 'media-rollback-*'|Where-Object FullName -notin $known)
+    Assert ($kept.Count -eq 1 -and [IO.File]::Exists((Join-Path $kept[0].FullName 'active-theme/marker.txt'))) 'The only copy of the previous wallpaper was lost'
+    $known+=$kept[0].FullName
+  }
   'PASS successful and restored backup cleanup, older evidence preservation and nonfatal cleanup failure'
 }finally{
   if([IO.Path]::GetFullPath($root).StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase)){

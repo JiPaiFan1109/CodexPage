@@ -82,6 +82,42 @@ try{
   foreach($path in "$unknown\runtime.zip","$unknown\keep.txt","$otherCache\memo.txt","$tools\download-manual.zip"){
     Assert ([IO.File]::ReadAllText($path) -ceq 'preserve') 'Unrelated media download content was removed'
   }
+  # The real helper process, the way the installer runs it. Only the scheduled task is replaced.
+  $repo=Split-Path $PSScriptRoot -Parent
+  $app=Join-Path $root 'app';$links=Join-Path $root 'links';$records=Join-Path $app 'backups/launch-entries'
+  foreach($dir in "$app/engine",$links,$records){$null=[IO.Directory]::CreateDirectory($dir)}
+  Copy-Item -LiteralPath (Join-Path $repo 'scripts') -Destination "$app/scripts" -Recurse
+  Copy-Item -LiteralPath (Join-Path $repo 'engine/scripts') -Destination "$app/engine/scripts" -Recurse
+  [IO.File]::WriteAllText("$app/engine/scripts/background-task.ps1","function Disable-DreamSkinBackgroundTask {throw 'fixture task failure'}")
+  function Write-FixtureLinks {
+    $entries=foreach($name in 'first','second'){
+      $file=Join-Path $links "$name.lnk";$backup=[guid]::NewGuid().ToString('N')+'.lnk'
+      [IO.File]::WriteAllText($file,"managed $name");[IO.File]::WriteAllText((Join-Path $records $backup),"original $name")
+      @{Path=$file;Backup=$backup;Created=$false;ManagedHash=(Get-FileHash $file).Hash}
+    }
+    [IO.File]::WriteAllText("$records/entries.json",(ConvertTo-Json -InputObject @($entries)))
+  }
+  function Invoke-FixtureUninstall {
+    $helper=Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$app+'\scripts\uninstall-app.ps1"') -WindowStyle Hidden -PassThru
+    try{
+      $null=$helper.Handle
+      if(-not $helper.WaitForExit(60000)){$helper.Kill();$null=$helper.WaitForExit(5000);throw 'Uninstall helper did not finish'}
+      return $helper.ExitCode
+    }finally{$helper.Dispose()}
+  }
+  Write-FixtureLinks
+  $blocked=[IO.File]::Open((Join-Path $links 'first.lnk'),'Open','Read','Read')
+  try{$code=Invoke-FixtureUninstall}finally{$blocked.Dispose()}
+  Assert ($code -eq 3) "A shortcut or task problem must not stop the uninstall: $code"
+  Assert ([IO.File]::ReadAllText("$links/second.lnk") -ceq 'original second') 'A blocked shortcut kept another one from being restored'
+  Assert ([IO.File]::ReadAllText("$links/first.lnk") -ceq 'managed first') 'A blocked shortcut was damaged'
+  Assert ((Invoke-FixtureUninstall) -eq 0) 'A second attempt must finish what was left'
+  Assert ([IO.File]::ReadAllText("$links/first.lnk") -ceq 'original first') 'A second attempt forgot the remaining shortcut'
+  [IO.File]::WriteAllText("$records/entries.json",'[{"Path":')
+  Assert ((Invoke-FixtureUninstall) -eq 3) 'Damaged shortcut records must not stop the uninstall'
+  [IO.File]::WriteAllText("$app/state.json",'{}')
+  [IO.File]::WriteAllText("$app/scripts/media.ps1","function Initialize-DynamicMedia {}`nfunction Invoke-DynamicEngine {throw 'fixture restore failure'}")
+  Assert ((Invoke-FixtureUninstall) -eq 1) 'A failed restore must still stop the uninstall'
   'PASS locked download, non-identifier names and unrelated media cache files preserved'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)

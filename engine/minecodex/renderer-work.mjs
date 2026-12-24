@@ -4,6 +4,23 @@ import { drawSlimeSheet } from './slime-sheet.mjs';
 import { createTodoStore } from './todo-card.mjs';
 import { createAnimationQuality } from './animation-quality.mjs';
 
+const MAX_PIXELS = 16 * 1024 * 1024;
+const MIN_PIXELS = 512 * 512; // For all pictures together that sprite sheets leave no room for.
+const MAX_EDGE = 2048; // No picture layer is ever drawn larger than this.
+
+// 'high' only looks at the nearest pixels. It breaks up fine lines unless a much smaller picture is halved first.
+async function shrink(view, bitmap, ratio) {
+  while (ratio < 1) {
+    const step = ratio > .5 ? ratio : .5, larger = bitmap;
+    try {
+      bitmap = await view.createImageBitmap(larger, { resizeWidth: Math.max(1, Math.floor(larger.width * step)),
+        resizeHeight: Math.max(1, Math.floor(larger.height * step)), resizeQuality: step === .5 ? 'medium' : 'high' });
+    } finally { larger.close(); }
+    ratio /= step;
+  }
+  return bitmap;
+}
+
 function embeddedBlob(view, data) {
   const comma = data.indexOf(',');
   const type = data.slice(5, comma - ';base64'.length);
@@ -46,7 +63,12 @@ export async function openRendererWork(input, root, contract, options = {}) {
   if (options.playOpening !== false && work.launch.when !== 'never') {
     for (const id of openingOnly) referenced.add(id);
   }
-  let remainingPixels = 16 * 1024 * 1024;
+  // A sprite sheet is cut along its pixels. Other pictures may become smaller, also one that is a whole companion.
+  const sheetIds = layers => layers.filter(l => l.visible && l.type === 'sprite' && l.props.cols * l.props.rows > 1).map(l => l.props.asset);
+  const sheets = new Set(sheetIds(work.layers));
+  const smaller = new Set();
+  // While loading: where every picture came from, with its ratio and pixels at the size it is drawn.
+  const pictures = new Map();
   let remainingBytes = 384 * 1024 * 1024;
   const { signal } = options;
 
@@ -63,6 +85,53 @@ export async function openRendererWork(input, root, contract, options = {}) {
       videos.delete(id);
     }
     openingOnly.clear();
+  }
+
+  // The decoded pictures share one budget. Sprite sheets come first. All others share what is left evenly,
+  // and at least a little, instead of losing the last ones.
+  function share() {
+    let fixed = 0, flexible = 0;
+    for (const { sheet, pixels } of pictures.values()) {
+      if (sheet) fixed += pixels;
+      else flexible += pixels;
+    }
+    return { fixed, part: fixed + flexible <= MAX_PIXELS ? 1 : Math.min(1, Math.sqrt(Math.max(MIN_PIXELS, MAX_PIXELS - fixed) / flexible)) };
+  }
+
+  async function keep(id, source) {
+    const bitmap = await view.createImageBitmap(source), sheet = sheets.has(id);
+    const ratio = sheet ? 1 : Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    pictures.set(id, { source, sheet, ratio, pixels: bitmap.width * bitmap.height * ratio ** 2 });
+    const { fixed, part } = share();
+    if (sheet && fixed > MAX_PIXELS) {
+      pictures.delete(id);
+      bitmap.close();
+      throw new RangeError('Decoded work image budget exceeded');
+    }
+    if (sheet || part === 1) {
+      if (ratio < 1) smaller.add(id);
+      bitmaps.set(id, await shrink(view, bitmap, ratio));
+    } else bitmap.close();
+    if (part === 1) return;
+    // Resizing the first ones again for every later one would blur them. They wait until all sizes are known.
+    for (const [key, picture] of pictures) {
+      if (picture.sheet) continue;
+      bitmaps.get(key)?.close();
+      bitmaps.delete(key);
+    }
+  }
+
+  async function keepWaiting() {
+    const { part } = share();
+    if (part < 1) for (const [id, { source, sheet, ratio }] of pictures) {
+      if (sheet) continue;
+      signal?.throwIfAborted();
+      try {
+        smaller.add(id);
+        bitmaps.set(id, await shrink(view, await view.createImageBitmap(source), ratio * part));
+      } catch (error) { options.onError?.(error); }
+    }
+    pictures.clear();
   }
 
   try {
@@ -88,14 +157,7 @@ export async function openRendererWork(input, root, contract, options = {}) {
           videos.set(asset.id, source);
           continue;
         }
-        const bitmap = await view.createImageBitmap(source);
-        const pixels = bitmap.width * bitmap.height;
-        if (pixels > remainingPixels) {
-          bitmap.close();
-          throw new RangeError('Decoded work image budget exceeded');
-        }
-        remainingPixels -= pixels;
-        bitmaps.set(asset.id, bitmap);
+        await keep(asset.id, source);
       } catch (error) {
         signal?.throwIfAborted();
         options.onError?.(error);
@@ -103,6 +165,7 @@ export async function openRendererWork(input, root, contract, options = {}) {
         delete asset.data;
       }
     }
+    await keepWaiting();
     signal?.throwIfAborted();
     if (options.canMount && !options.canMount()) {
       release();
@@ -125,6 +188,8 @@ export async function openRendererWork(input, root, contract, options = {}) {
     function update(input) {
       const { ok, work: next } = validateWork(input);
       if (!ok || signal?.aborted || (options.canMount && !options.canMount())) return false;
+      // A picture that is used as a sprite sheet now has to be read again in its full size.
+      if (sheetIds(next.layers).some(id => smaller.has(id))) return false;
       const key = hostKey(next);
       if (signature === key) return host.updateLayers(next);
       // A different host control needs new listeners, not another media transfer.

@@ -173,7 +173,7 @@ static class AttachFixture {
   function Invoke-DreamSkinLaunchGuard {
     param($StateRoot, $State, $Installs, $Processes, [hashtable]$Guard, $LogDirectory)
     if ($script:round -ne 1) { return }
-    $Guard.Opened = @{ ProcessId = 24; At = [datetime]::UtcNow; Install = $install; ForwardUrl = $null; UpdateAttempt = ''; Handed = $false; Again = $false }
+    $Guard.Opened = @{ ProcessId = 24; At = [datetime]::UtcNow; Install = $install; Replay = @(); Handed = $false; Again = $false }
     return [pscustomobject]@{ Decision = 'replaced'; ProcessId = 1; Port = 23456 }
   }
   Invoke-Rounds @(New-Codex 24 $connected) @() @{} @({ }, { $script:page = @(23456) }, { $script:rows = @() }, { })

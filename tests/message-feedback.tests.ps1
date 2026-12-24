@@ -25,6 +25,18 @@ try{
   Assert (-not $script:SkinManager.ToastTimer.IsEnabled) 'Actionable error disappears on a timer'
   Show-DynamicManagerToast '成功提示' Success
   Assert ($script:SkinManager.ToastTimer.IsEnabled) 'Routine success no longer expires'
+  # Every button named in the advice must exist, in the prompt or in the window behind it.
+  $expected=@{Open='重新连接';ConnectionProbe='重新检查';Apply='应用到 Codex';ApplyWork='应用到 Codex';Resume='继续显示'}
+  $controls.PauseButton.Content='继续显示'
+  Complete-DynamicManagerConfirmation $false
+  foreach($operation in $expected.Keys){
+    Show-DynamicManagerFailure ([Exception]::new('应用失败：renderer-verification-failed')) $operation
+    $named=@([regex]::Matches($controls.ConfirmationMessage.Text,'“([^”]+)”')|ForEach-Object{$_.Groups[1].Value})
+    Assert ($named.Count -and $named[-1] -ceq $expected[$operation]) ("$operation advises "+($named -join ','))
+    $offered=@($controls.ConfirmAcceptButton.Content,$controls.PauseButton.Content,$controls.PreviewApplyButton.Content)
+    Assert ($offered -ccontains $named[-1]) ("$operation names a missing button "+$named[-1])
+    Complete-DynamicManagerConfirmation $false
+  }
   if($PreviewDirectory){
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($PreviewDirectory))
     Show-DynamicManagerFailure ([Exception]::new('应用失败：renderer-verification-failed')) Open

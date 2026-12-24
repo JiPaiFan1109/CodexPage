@@ -849,6 +849,8 @@ var MineCodexRenderer = (() => {
         react: fields(own(source, "react"), reactRules)
       };
       layer.end = Math.max(layer.start, layer.end);
+      const named = own(source, "named");
+      if (named === "file" || named === "user") layer.named = named;
       if (type === "sprite") {
         layer.props.frames = Math.min(layer.props.frames, layer.props.cols);
         for (const key of ["rowIdle", "rowThinking", "rowDone", "rowError"]) layer.props[key] = Math.min(layer.props[key], layer.props.rows - 1);
@@ -1847,6 +1849,25 @@ var MineCodexRenderer = (() => {
     fadee: "radial-gradient(#000 50%, transparent)",
     circle: "radial-gradient(circle closest-side, #000 99%, transparent)"
   };
+  function drawnSize(type, p, bitmap) {
+    const sw = bitmap.width / (type === "sprite" ? p.cols : 1);
+    const sh = bitmap.height / (type === "sprite" ? p.rows : 1);
+    return { sw, sh, ratio: Math.min(1, 2048 / Math.max(sw, sh)) };
+  }
+  function shareCanvases(layers, resolveBitmap, budget) {
+    const areas = /* @__PURE__ */ new Map();
+    let total = 0;
+    for (const layer of layers) {
+      const bitmap = (layer.type === "media" || layer.type === "sprite") && layer.asset?.kind === "image" ? resolveBitmap(layer.asset.id) : null;
+      if (!bitmap) continue;
+      const { sw, sh, ratio } = drawnSize(layer.type, layer.props, bitmap);
+      areas.set(layer, sw * sh * ratio ** 2);
+      total += areas.get(layer);
+    }
+    budget.scale = Math.min(1, Math.sqrt(budget.pixels / total));
+    budget.pixels -= total * budget.scale ** 2;
+    budget.reserved = (layer) => (areas.get(layer) ?? 0) * budget.scale ** 2;
+  }
   function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
     const doc = layer.ownerDocument;
     const bitmap = asset?.kind === "image" ? resolveBitmap(asset.id) : null;
@@ -1858,13 +1879,9 @@ var MineCodexRenderer = (() => {
     const Bitmap = doc.defaultView.ImageBitmap;
     if (!Bitmap || !(bitmap instanceof Bitmap) || !bitmap.width || !bitmap.height) throw new TypeError("Expected an open ImageBitmap");
     const sprite = type === "sprite";
-    const sw = bitmap.width / (sprite ? p.cols : 1);
-    const sh = bitmap.height / (sprite ? p.rows : 1);
-    const ratio = Math.min(1, 2048 / Math.max(sw, sh));
-    const width = Math.max(1, Math.floor(sw * ratio));
-    const height = Math.max(1, Math.floor(sh * ratio));
-    budget.pixels -= width * height;
-    if (budget.pixels < 0) throw new RangeError("Static layer bitmap budget exceeded");
+    const { sw, sh, ratio } = drawnSize(type, p, bitmap);
+    const width = Math.max(1, Math.floor(sw * ratio * budget.scale));
+    const height = Math.max(1, Math.floor(sh * ratio * budget.scale));
     const canvas = doc.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
@@ -2053,7 +2070,13 @@ var MineCodexRenderer = (() => {
       if (scene && type === "media" && layer.asset?.kind === "video") {
         prepareVideo(node, body, layer.asset, p, budget.videos, resolveVideo);
       }
-      const companion = type === "sprite" && p.live && layer.asset && budget.mountCompanion ? budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget) : null;
+      let companion = null;
+      if (type === "sprite" && p.live && layer.asset && budget.mountCompanion) {
+        const reserved = budget.reserved(layer);
+        budget.pixels += reserved;
+        companion = budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget);
+        if (!companion) budget.pixels -= reserved;
+      }
       const paint = companion || (body.firstElementChild ? null : drawMedia(body, type, layer.asset, p, resolveBitmap, budget, scene?.state));
       if (animated && paint) painters.set(layer.id, paint);
     }
@@ -2101,6 +2124,7 @@ var MineCodexRenderer = (() => {
         buddies: 4,
         mountCompanion: renderer && next.scene !== "launch" ? mountCompanion2 : null
       };
+      shareCanvases(next.layers, resolveBitmap, budget);
       let nextStop = () => {
       };
       const clock = carry ? readAnimationClock() : { time: 0, reactionStart: 0 };
@@ -2214,6 +2238,12 @@ var MineCodexRenderer = (() => {
           }
         }
         if (disposed) throw new Error("Static layer mount was unmounted during update");
+        for (const entry of budget.videos) {
+          entry.previous = currentVideos.find((item) => item.layer.dataset.minecodexLayer === entry.layer.dataset.minecodexLayer && item.assetId === entry.assetId && item.blob === entry.blob);
+          entry.entered = Boolean(entry.previous && (!carry || entry.previous.entered));
+          const actor = entry.entered && actors.find(({ node }) => node === entry.layer);
+          if (actor) actor.track.motion = { ...actor.track.motion, enter: "none" };
+        }
         if (actors.length) {
           const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock, quality);
           nextStop = animationRun.stop;
@@ -2236,9 +2266,10 @@ var MineCodexRenderer = (() => {
           root.setAttribute("popover", "manual");
           root.showPopover();
         }
-        if (carry && playback) {
+        if (playback) {
           for (const entry of budget.videos) {
-            const previous = currentVideos.find((item) => item.layer.dataset.minecodexLayer === entry.layer.dataset.minecodexLayer && item.assetId === entry.assetId && item.blob === entry.blob);
+            const { previous } = entry;
+            delete entry.previous;
             if (!previous) continue;
             previous.video.style.cssText = entry.video.style.cssText;
             previous.video.defaultPlaybackRate = entry.rate;
@@ -2306,28 +2337,25 @@ var MineCodexRenderer = (() => {
   function scheduleLiveText(doc, view, updates, readTime) {
     if (!updates.length) return () => {
     };
-    const motion = view.matchMedia("(prefers-reduced-motion: reduce)");
     const hasClock = updates.some((update) => update.minute);
     const hasCalendar = updates.some((update) => update.daily);
     let timer;
     function sync() {
       if (timer !== void 0) view.clearTimeout(timer);
       timer = void 0;
-      if (doc.hidden || motion.matches && !hasCalendar) return;
+      if (doc.hidden) return;
       const now = readTime();
       const labels2 = clockLabels(now);
-      for (const { paint, node, daily } of updates) if (daily || !motion.matches) paint(node, labels2);
-      const delay = hasClock && !motion.matches ? 6e4 - now.getTime() % 6e4 : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now;
+      for (const { paint, node } of updates) paint(node, labels2);
+      const delay = hasClock ? 6e4 - now.getTime() % 6e4 : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now;
       timer = view.setTimeout(sync, delay);
     }
     sync();
     doc.addEventListener("visibilitychange", sync);
-    motion.addEventListener("change", sync);
     if (hasCalendar) view.addEventListener("focus", sync);
     return () => {
       if (timer !== void 0) view.clearTimeout(timer);
       doc.removeEventListener("visibilitychange", sync);
-      motion.removeEventListener("change", sync);
       if (hasCalendar) view.removeEventListener("focus", sync);
     };
   }
@@ -2684,15 +2712,27 @@ var MineCodexRenderer = (() => {
     return keys.size === 1 ? keys.values().next().value : void 0;
   }
   var quotaNoticeText = /^(?:error:\s*)?(?:you(?:['’]ve| have) (?:hit|reached) your usage limit\b|(?:你|您)?(?:已)?(?:达到|用完)(?:了)?(?:本次|当前|你的|您的)?(?:Codex\s*|Token\s*)?(?:使用)?(?:额度|上限)|(?:Codex\s*|Token\s*)?(?:使用)?额度(?:已耗尽|已用完))/iu;
+  var userMessage = '[data-local-conversation-user-anchor], [data-message-author-role="user"]';
   var messageBody = '[data-local-conversation-user-anchor],[data-local-conversation-final-assistant],[data-message-author-role="user"],[data-message-author-role="assistant"]';
+  var followUpLabel = /^(?:queue|steer|排队|引导|加入佇列|引導)$/i;
+  var isFollowUpButton = (button) => followUpLabel.test(button.getAttribute("aria-label") ?? "") && !button.textContent.trim();
   function readChatSignals(shell, chat, composerSelector, visible, detectQuota = false) {
     const composers = [...shell.querySelectorAll(composerSelector)].filter(visible);
     if (composers.length !== 1) return null;
     const [composer] = composers;
-    const stop = [...composer.querySelectorAll('button, [role="button"]')].some((button) => visible(button) && !button.matches(':disabled,[aria-disabled="true"]') && ["data-testid", "aria-label", "title"].some((attribute) => /^(?:(?:composer[-_])?stop(?:[-_]button)?|stop (?:generating|response|generation)|停止(?:生成|响应)?)$/i.test(button.getAttribute(attribute) ?? "")));
+    const buttons = [...composer.querySelectorAll('button, [role="button"]')].filter(visible);
+    const stop = buttons.some((button) => !button.matches(':disabled,[aria-disabled="true"]') && ["data-testid", "aria-label", "title"].some((attribute) => /^(?:(?:composer[-_])?stop(?:[-_]button)?|stop (?:generating|response|generation)|停止(?:生成|响应)?)$/i.test(button.getAttribute(attribute) ?? "")));
     const finalMarkers = [...chat.querySelectorAll("[data-local-conversation-final-assistant]")].filter(visible);
     const quotaNotice = detectQuota ? [...shell.querySelectorAll('[role="alert"]')].find((alert) => visible(alert) && (chat.contains(alert) || composer.contains(alert)) && !alert.closest(messageBody) && quotaNoticeText.test(alert.textContent.trim())) ?? null : null;
-    return { composer, stop, finalCount: finalMarkers.length, finalMarker: finalMarkers.at(-1) ?? null, quotaNotice };
+    return {
+      composer,
+      stop,
+      followUp: !stop && buttons.some(isFollowUpButton),
+      userCount: [...chat.querySelectorAll(userMessage)].filter(visible).length,
+      finalCount: finalMarkers.length,
+      finalMarker: finalMarkers.at(-1) ?? null,
+      quotaNotice
+    };
   }
   function createChatStateObserver() {
     let generation;
@@ -2700,21 +2740,25 @@ var MineCodexRenderer = (() => {
     let state = "idle";
     return (signals) => {
       if (!signals || previous?.composer !== signals.composer) {
-        generation = void 0;
-        previous = signals;
+        generation = previous = void 0;
         state = "idle";
-        return state;
+        if (!signals) return state;
       }
+      if (generation?.first && signals.userCount > 1) generation = void 0;
       if (signals.stop) {
-        if (previous && !previous.stop) generation = previous;
-        if (generation) state = "thinking";
-      } else if (signals.quotaNotice && (signals.quotaNotice !== (generation ?? previous).quotaNotice || state === "error")) {
+        if (!generation) {
+          if (previous && !previous.stop && !previous.followUp) generation = previous;
+          else if (signals.userCount === 1 && !signals.finalCount) generation = { ...signals, first: true };
+        }
+        state = "thinking";
+      } else if (signals.followUp && state === "thinking") {
+      } else if (previous && signals.quotaNotice && (signals.quotaNotice !== (generation ?? previous).quotaNotice || state === "error")) {
         state = "error";
         generation = void 0;
       } else if (generation) {
-        state = signals.finalCount > generation.finalCount && signals.finalMarker !== generation.finalMarker ? "done" : "idle";
+        state = signals.finalCount > generation.finalCount && signals.finalMarker !== generation.finalMarker && !(generation.first && signals.finalCount > 1) ? "done" : "idle";
         generation = void 0;
-      } else if (state === "error") {
+      } else if (state !== "done") {
         state = "idle";
       }
       previous = signals;
@@ -2735,9 +2779,8 @@ var MineCodexRenderer = (() => {
     spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/>'
   };
   var FOOTBALL = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><clipPath id="c"><circle cx="12" cy="12" r="9.4"/></clipPath></defs><circle cx="12" cy="12" r="9.4" fill="#fff"/><g clip-path="url(#c)"><path fill="#16202a" d="M12 8.7L15.14 10.98L13.94 14.67L10.06 14.67L8.86 10.98zM12 5.4L8.77 3.05L10 -0.75L14 -0.75L15.23 3.05zM18.28 9.96L19.51 6.16L23.51 6.16L24.74 9.96L21.51 12.31zM15.88 17.34L19.88 17.34L21.11 21.14L17.88 23.49L14.64 21.14zM8.12 17.34L9.36 21.14L6.12 23.49L2.89 21.14L4.12 17.34zM5.72 9.96L2.49 12.31L-0.74 9.96L0.49 6.16L4.49 6.16z"/><path fill="none" stroke="#16202a" d="M12 8.7L12 5.4M15.14 10.98L18.28 9.96M13.94 14.67L15.88 17.34M10.06 14.67L8.12 17.34M8.86 10.98L5.72 9.96"/></g><circle cx="12" cy="12" r="9.4" fill="none" stroke="#16202a" stroke-width="1.1"/></svg>';
-  var sendLabel = /^(?:(?:composer[-_])?(?:send|submit)(?:[-_]button)?|send message|发送(?:消息)?)$/i;
+  var sendLabel = /^(?:(?:composer[-_])?(?:send|submit)(?:[-_]button)?|send message|发送(?:消息)?|傳送(?:訊息)?)$/i;
   var stopLabel = /^(?:(?:composer[-_])?stop(?:[-_]button)?|stop (?:generating|response|generation)|停止(?:生成|响应)?)$/i;
-  var anchors = '[data-local-conversation-user-anchor], [data-message-author-role="user"]';
   var labels = ["data-testid", "aria-label", "title"];
   var matchesLabel = (button, pattern) => labels.some((attribute) => pattern.test(button.getAttribute(attribute) ?? ""));
   var sendButtonStyles = `
@@ -2772,7 +2815,7 @@ var MineCodexRenderer = (() => {
     const glyph = imageForButton(doc, props, color2(props.color, "#ffffff"), resolveBitmap);
     const fill = color2(props.color2, "#3564dc");
     const spinning = props.icon === "ball";
-    let button, icon, pending, effect;
+    let button, icon, composer, pending, effect;
     const motion = view.matchMedia("(prefers-reduced-motion: reduce)");
     const clearEffect = () => {
       if (!effect) return;
@@ -2877,8 +2920,20 @@ var MineCodexRenderer = (() => {
       });
     }
     function observeClick(event) {
-      if (props.feedback === "none" || !icon || !button || !event.isTrusted || !button.contains(event.target) || event.button !== 0 || button.matches(':disabled,[aria-disabled="true"]')) return;
-      pending = { rect: icon.getBoundingClientRect(), count: lastCount, stop: lastStop, until: view.performance.now() + 1600 };
+      if (button?.contains(event.target) && event.button === 0) expectSend(event);
+    }
+    function observeKey(event) {
+      if (event.key !== "Enter" || event.repeat || event.isComposing || event.shiftKey || event.altKey) return;
+      if (composer?.contains(event.target.closest?.('textarea, [contenteditable="true"]') ?? null)) expectSend(event);
+    }
+    function expectSend(event) {
+      if (props.feedback === "none" || !icon || !button || !event.isTrusted || button.matches(':disabled,[aria-disabled="true"]')) return;
+      pending = {
+        rect: icon.getBoundingClientRect(),
+        count: lastCount,
+        stop: lastStop || isFollowUpButton(button),
+        until: view.performance.now() + 1600
+      };
     }
     let lastCount = 0, lastStop = false;
     function restoreIcon() {
@@ -2892,11 +2947,11 @@ var MineCodexRenderer = (() => {
     function refresh(shell, chat, composerSelector, visible) {
       const wrappers = [...shell.querySelectorAll(composerSelector)].filter(visible);
       const controls = new Set(wrappers.flatMap((wrapper) => [...wrapper.querySelectorAll('button,[role="button"]')].filter(visible)));
-      const candidates = [...controls].filter((control) => matchesLabel(control, sendLabel) && !matchesLabel(control, stopLabel));
+      const candidates = [...controls].filter((control) => (matchesLabel(control, sendLabel) || isFollowUpButton(control)) && !matchesLabel(control, stopLabel));
       const next = candidates.length === 1 ? candidates[0] : void 0;
       const nativeGlyphs = next?.querySelectorAll("svg");
       const nextIcon = nativeGlyphs?.length === 1 ? nativeGlyphs[0] : void 0;
-      if (icon !== nextIcon || button !== next) {
+      if (icon !== nextIcon || button !== next || nextIcon && !nextIcon.hasAttribute("data-minecodex-send-glyph")) {
         restoreIcon();
         if (nextIcon) {
           nextIcon.setAttribute("data-minecodex-send-glyph", props.icon);
@@ -2909,7 +2964,8 @@ var MineCodexRenderer = (() => {
         icon = nextIcon;
       }
       button = next;
-      lastCount = chat ? [...chat.querySelectorAll(anchors)].filter(visible).length : 0;
+      composer = next && wrappers.find((wrapper) => wrapper.contains(next));
+      lastCount = chat ? [...chat.querySelectorAll(userMessage)].filter(visible).length : 0;
       lastStop = [...controls].some((control) => matchesLabel(control, stopLabel) && !control.matches(':disabled,[aria-disabled="true"]'));
       if (pending) {
         if (view.performance.now() > pending.until) pending = void 0;
@@ -2928,10 +2984,11 @@ var MineCodexRenderer = (() => {
     };
     doc.addEventListener("visibilitychange", cancelReducedMotion);
     doc.addEventListener("click", observeClick, { capture: true, passive: true });
+    doc.addEventListener("keydown", observeKey, { capture: true, passive: true });
     motion.addEventListener("change", cancelReducedMotion);
     function reset() {
       restoreIcon();
-      button = icon = pending = void 0;
+      button = icon = composer = pending = void 0;
       lastCount = 0;
       lastStop = false;
       clearEffect();
@@ -2939,6 +2996,7 @@ var MineCodexRenderer = (() => {
     return { refresh, reset, dispose() {
       reset();
       doc.removeEventListener("click", observeClick, true);
+      doc.removeEventListener("keydown", observeKey, true);
       motion.removeEventListener("change", cancelReducedMotion);
       doc.removeEventListener("visibilitychange", cancelReducedMotion);
     } };
@@ -4611,12 +4669,12 @@ var MineCodexRenderer = (() => {
           if (input) this.resize.observe(input);
           if (host) this.styles.observe(host, { attributes: true, attributeFilter: ["style"] });
         }
-        const value = (name) => parseFloat(host?.style.getPropertyValue("--minecodex-widget-" + name));
+        const sx = bounds.width / (region.offsetWidth || bounds.width);
+        const sy = bounds.height / (region.offsetHeight || bounds.height);
+        const value = (name) => parseFloat(host?.style.getPropertyValue("--minecodex-widget-" + name)) * sy;
         const top = Math.max(bounds.top, value("top") || 0);
         const bottom = Math.min(bounds.bottom, value("bottom") || input?.getBoundingClientRect().top || bounds.bottom);
         const mx = Math.min(10, r.width * 0.06);
-        const sx = bounds.width / (region.offsetWidth || bounds.width);
-        const sy = bounds.height / (region.offsetHeight || bounds.height);
         this.box = {
           left: bounds.left + mx,
           top,
@@ -5953,6 +6011,7 @@ var MineCodexRenderer = (() => {
       --mc-ink-base: 9 12 24;
       --mc-rail-tint: ${lightArtwork ? Math.max(0.63, rail) : rail};
     }
+    ${framed} [data-app-shell-surface-backing]::before,
     ${framed} :is([data-app-shell-surface-backing], ${shellSelector}, ${homeElement}, ${chatSelector},
                  [class*="WorkspaceContent-"], [class*="_WorkspaceContent_"]) {
       background: transparent !important;
@@ -6066,15 +6125,16 @@ var MineCodexRenderer = (() => {
     }
     function measure() {
       if (!mountedShell || !root.isConnected) return;
+      const zoom = root.parentElement.currentCSSZoom || 1;
       const { left, top } = mountedShell.getBoundingClientRect();
-      const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) + 10;
+      const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) / zoom + 10;
       const input = observedComposer?.getBoundingClientRect();
-      const safeBottom = (input?.height ? Math.min(input.top, view.innerHeight) : view.innerHeight) - 8;
+      const safeBottom = (input?.height ? Math.min(input.top, view.innerHeight) : view.innerHeight) / zoom - 8;
       const set = (name, n) => {
         const value = `${Math.round(n * 100) / 100}px`;
         if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
       };
-      set("--minecodex-sidebar-width", Math.max(0, Math.min(view.innerWidth, left)));
+      set("--minecodex-sidebar-width", Math.max(0, Math.min(view.innerWidth, left)) / zoom);
       set("--minecodex-widget-top", safeTop);
       set("--minecodex-widget-bottom", safeBottom);
       root.toggleAttribute("data-compact-widgets", safeBottom - safeTop < 380);
@@ -6535,6 +6595,25 @@ var MineCodexRenderer = (() => {
   }
 
   // engine/minecodex/renderer-work.mjs
+  var MAX_PIXELS = 16 * 1024 * 1024;
+  var MIN_PIXELS = 512 * 512;
+  var MAX_EDGE = 2048;
+  async function shrink(view, bitmap, ratio) {
+    while (ratio < 1) {
+      const step = ratio > 0.5 ? ratio : 0.5, larger = bitmap;
+      try {
+        bitmap = await view.createImageBitmap(larger, {
+          resizeWidth: Math.max(1, Math.floor(larger.width * step)),
+          resizeHeight: Math.max(1, Math.floor(larger.height * step)),
+          resizeQuality: step === 0.5 ? "medium" : "high"
+        });
+      } finally {
+        larger.close();
+      }
+      ratio /= step;
+    }
+    return bitmap;
+  }
   function embeddedBlob(view, data) {
     const comma = data.indexOf(",");
     const type = data.slice(5, comma - ";base64".length);
@@ -6571,7 +6650,10 @@ var MineCodexRenderer = (() => {
     if (options.playOpening !== false && work.launch.when !== "never") {
       for (const id2 of openingOnly) referenced.add(id2);
     }
-    let remainingPixels = 16 * 1024 * 1024;
+    const sheetIds = (layers) => layers.filter((l) => l.visible && l.type === "sprite" && l.props.cols * l.props.rows > 1).map((l) => l.props.asset);
+    const sheets = new Set(sheetIds(work.layers));
+    const smaller = /* @__PURE__ */ new Set();
+    const pictures = /* @__PURE__ */ new Map();
     let remainingBytes = 384 * 1024 * 1024;
     const { signal } = options;
     function release() {
@@ -6586,6 +6668,49 @@ var MineCodexRenderer = (() => {
         videos.delete(id2);
       }
       openingOnly.clear();
+    }
+    function share() {
+      let fixed = 0, flexible = 0;
+      for (const { sheet, pixels } of pictures.values()) {
+        if (sheet) fixed += pixels;
+        else flexible += pixels;
+      }
+      return { fixed, part: fixed + flexible <= MAX_PIXELS ? 1 : Math.min(1, Math.sqrt(Math.max(MIN_PIXELS, MAX_PIXELS - fixed) / flexible)) };
+    }
+    async function keep(id2, source) {
+      const bitmap = await view.createImageBitmap(source), sheet = sheets.has(id2);
+      const ratio = sheet ? 1 : Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+      pictures.set(id2, { source, sheet, ratio, pixels: bitmap.width * bitmap.height * ratio ** 2 });
+      const { fixed, part } = share();
+      if (sheet && fixed > MAX_PIXELS) {
+        pictures.delete(id2);
+        bitmap.close();
+        throw new RangeError("Decoded work image budget exceeded");
+      }
+      if (sheet || part === 1) {
+        if (ratio < 1) smaller.add(id2);
+        bitmaps.set(id2, await shrink(view, bitmap, ratio));
+      } else bitmap.close();
+      if (part === 1) return;
+      for (const [key, picture] of pictures) {
+        if (picture.sheet) continue;
+        bitmaps.get(key)?.close();
+        bitmaps.delete(key);
+      }
+    }
+    async function keepWaiting() {
+      const { part } = share();
+      if (part < 1) for (const [id2, { source, sheet, ratio }] of pictures) {
+        if (sheet) continue;
+        signal?.throwIfAborted();
+        try {
+          smaller.add(id2);
+          bitmaps.set(id2, await shrink(view, await view.createImageBitmap(source), ratio * part));
+        } catch (error) {
+          options.onError?.(error);
+        }
+      }
+      pictures.clear();
     }
     try {
       let attach = function(next, target, opening, animation) {
@@ -6604,6 +6729,7 @@ var MineCodexRenderer = (() => {
       }, update = function(input2) {
         const { ok, work: next } = validateWork(input2);
         if (!ok || signal?.aborted || options.canMount && !options.canMount()) return false;
+        if (sheetIds(next.layers).some((id2) => smaller.has(id2))) return false;
         const key = hostKey(next);
         if (signature === key) return host.updateLayers(next);
         const animation = createAnimationQuality(view, next, quality.status());
@@ -6641,14 +6767,7 @@ var MineCodexRenderer = (() => {
             videos.set(asset.id, source);
             continue;
           }
-          const bitmap = await view.createImageBitmap(source);
-          const pixels = bitmap.width * bitmap.height;
-          if (pixels > remainingPixels) {
-            bitmap.close();
-            throw new RangeError("Decoded work image budget exceeded");
-          }
-          remainingPixels -= pixels;
-          bitmaps.set(asset.id, bitmap);
+          await keep(asset.id, source);
         } catch (error) {
           signal?.throwIfAborted();
           options.onError?.(error);
@@ -6656,6 +6775,7 @@ var MineCodexRenderer = (() => {
           delete asset.data;
         }
       }
+      await keepWaiting();
       signal?.throwIfAborted();
       if (options.canMount && !options.canMount()) {
         release();

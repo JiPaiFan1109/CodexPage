@@ -5,7 +5,7 @@ function Assert($ok,[string]$message){if(!$ok){throw $message}}
 function Pump([int]$ms=60){$frame=[Windows.Threading.DispatcherFrame]::new();$timer=[Windows.Threading.DispatcherTimer]::new();$timer.Interval=[timespan]::FromMilliseconds($ms);$timer.Add_Tick({$timer.Stop();$frame.Continue=$false}.GetNewClosure());$timer.Start();[Windows.Threading.Dispatcher]::PushFrame($frame)}
 . (Join-Path $repo 'scripts/media.ps1');Initialize-DynamicMedia -InstallRoot $repo
 . (Join-Path $repo 'scripts/wallpaper-library.ps1');. (Join-Path $repo 'scripts/cloud-catalog.ps1')
-. (Join-Path $repo 'scripts/skin-manager.ps1');. (Join-Path $repo 'scripts/update-ui.ps1')
+. (Join-Path $repo 'scripts/skin-manager.ps1');. (Join-Path $repo 'scripts/update-ui.ps1');. (Join-Path $repo 'prototypes/minecodex-host/workspace-view.ps1')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('manager-import-'+[guid]::NewGuid().ToString('N'))
 $state=Join-Path $root 'state';$source=Join-Path $root '来源 文件'
 $null=[IO.Directory]::CreateDirectory($state);$null=[IO.Directory]::CreateDirectory((Join-Path $source '子目录'))
@@ -33,13 +33,22 @@ try{
   $broken=Join-Path $source 'd 损坏.jpg';[IO.File]::WriteAllText($broken,'not a picture')
   $note=Join-Path $source 'readme.txt';[IO.File]::WriteAllText($note,'text')
   New-Picture (Join-Path $source '子目录/nested.png') '#000000'
+  $system=Join-Path $source 'desktop.ini';[IO.File]::WriteAllText($system,'x');[IO.File]::SetAttributes($system,'Hidden,System')
 
   # One list of formats drives the dialogs, dropping and the worker.
   Assert ((Get-DynamicImportKind 'X.JPEG') -eq 'Image' -and (Get-DynamicImportKind 'x.GIF') -eq 'Video' -and (Get-DynamicImportKind 'x.mkv') -eq 'Video' -and !(Get-DynamicImportKind 'x.txt') -and !(Get-DynamicImportKind 'folder')) 'Wrong import kind'
   Assert ((Get-DynamicStudioImportFilter Image) -match '^图片\|\*\.png;.*\*\.avif$' -and (Get-DynamicStudioImportFilter Video) -match '^动图和视频\|\*\.gif;.*\*\.ogv$') 'Dialog filters changed'
   $picked=Get-DynamicImportFiles @($two,$note,$source,$two)
   Assert (($picked.Files|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ',' -ceq 'b.png,a 晨光.png,c.PNG,d 损坏.jpg') ('Wrong files: '+($picked.Files -join ','))
-  Assert ($picked.Ignored -eq 1) 'Only the directly selected text file counts as ignored'
+  Assert ($picked.Ignored -eq 2) ('The text file was selected and is in the folder. Hidden files of Windows do not count: '+$picked.Ignored)
+  # The scan runs in the window. It ends with the first file beyond the limit.
+  $crowd=Join-Path $root 'crowd';$null=[IO.Directory]::CreateDirectory($crowd)
+  foreach($n in 1..140){[IO.File]::Create((Join-Path $crowd "$n.jpg")).Dispose()}
+  $picked=Get-DynamicImportFiles @($crowd,$one) 100
+  Assert ($picked.Exceeded -and $picked.Files.Count -eq 101) "The scan went on after the limit: $($picked.Files.Count)"
+  $picked=Get-DynamicImportFiles ([IO.Directory]::GetFiles($crowd)) 100
+  Assert ($picked.Exceeded -and $picked.Files.Count -eq 101) "Selected files were read after the limit: $($picked.Files.Count)"
+  Assert (!(Get-DynamicImportFiles @($source) 4).Exceeded) 'A folder within the limit was refused'
 
   $window=New-DynamicSkinManagerWindow -StateRoot $state;$c=$window.Resources['ManagerControls']
   $window.ShowInTaskbar=$false;$window.ShowActivated=$false;$window.WindowStartupLocation='Manual';$window.Left=-20000;$window.Top=-16000;$window.Width=1200;$window.Height=700
@@ -63,7 +72,11 @@ try{
   $ui.Busy=$true
   Assert ((Update-DynamicDropHint $drop) -eq [Windows.DragDropEffects]::None -and $c.DropHintTitle.Text -match '现在还不能') 'A busy manager accepts files'
   Hide-DynamicDropHint;$ui.Busy=$false
-  Assert (!(Start-DynamicManagerImport @($note)) -and !$ui.Busy -and $c.ToastMessage.Text -match '没有可以导入') 'Unsupported files started an import'
+  $drop=[Windows.DataObject]::new([Windows.DataFormats]::FileDrop,[IO.Directory]::GetFiles($crowd))
+  Assert ((Update-DynamicDropHint $drop) -eq [Windows.DragDropEffects]::None -and $c.DropHintTitle.Text -match '最多导入 100 个') ('Too many dragged files look importable: '+$c.DropHintTitle.Text)
+  Hide-DynamicDropHint
+  Assert (!(Start-DynamicManagerImport @($note)) -and !$ui.Busy -and $c.ToastMessage.Text -match '没有可以导入.*跳过了 1 个') 'Unsupported files started an import'
+  Assert (!(Start-DynamicManagerImport @($crowd)) -and !$ui.Busy -and $c.ToastMessage.Text -match '超过 100 个.*分批') ('A crowded folder: '+$c.ToastMessage.Text)
   Assert (!(Start-DynamicManagerImport @(1..101|ForEach-Object {Join-Path $source "$_.png"})) -and $c.ToastMessage.Text -match '100') 'An oversized batch was accepted'
 
   # One damaged file must not cost the others, and the reason is shown.
@@ -73,9 +86,16 @@ try{
   $captions=[Collections.Generic.List[string]]::new();Wait-Import {$captions.Add($c.StatusText.Text)}
   Assert (@($captions|Where-Object {$_ -match '（\d/3）'}).Count) ('Batch progress is missing: '+(($captions|Select-Object -Unique) -join ' | '))
   Assert (@($ui.Items).Count -eq 2 -and @($ui.Items|Where-Object IsAvailable).Count -eq 2) "Expected two wallpapers, got $(@($ui.Items).Count)"
-  Assert ($c.ConfirmationOverlay.IsVisible -and $c.ConfirmationTitle.Text -eq '1 个文件未能导入' -and $c.ConfirmationMessage.Text -match '已导入 2 张壁纸' -and $c.ConfirmationMessage.Text -match 'd 损坏\.jpg：.*确认文件能正常打开' -and $c.ConfirmationMessage.Text -match '1 个文件的格式不支持') ('Unclear result: '+$c.ConfirmationMessage.Text)
+  Assert ($c.ConfirmationOverlay.IsVisible -and $c.ConfirmationTitle.Text -eq '1 个文件未能导入' -and $c.ConfirmationMessage.Text -match '已导入 2 张壁纸' -and $c.ConfirmationMessage.Text -match 'd 损坏\.jpg：.*确认文件能正常打开' -and $c.ConfirmationMessage.Text -match '跳过了 1 个格式不支持的文件') ('Unclear result: '+$c.ConfirmationMessage.Text)
   Assert (!$c.CancelMediaDownloadButton.IsVisible -and $ui.Selected.Name -eq 'a 晨光') 'The first imported wallpaper is not selected'
   Save-Scene 'batch-result'
+  Complete-DynamicManagerConfirmation $false
+
+  # One usable file among unsupported ones: the skipped files are named with it, also when it fails.
+  Assert (Start-DynamicManagerImport @($one,$note,$note)) 'Mixed selection did not start';Wait-Import
+  Assert ($c.ToastMessage.Text -match '1 张已在库中，跳过了 2 个格式不支持的文件。$') ('Skipped files were not mentioned: '+$c.ToastMessage.Text)
+  Assert (Start-DynamicManagerImport @($broken,$note)) 'Damaged selection did not start';Wait-Import
+  Assert ($c.ConfirmationTitle.Text -eq '1 个文件未能导入' -and $c.ConfirmationMessage.Text -match '没有导入新的壁纸，跳过了 1 个格式不支持的文件。' -and $c.ConfirmationMessage.Text -match 'd 损坏\.jpg：') ('Skipped files were lost: '+$c.ConfirmationMessage.Text)
   Complete-DynamicManagerConfirmation $false
 
   # Known files are recognised. Nothing is imported twice.
@@ -115,7 +135,18 @@ try{
     }finally{Remove-DynamicPastedFile $file}
     Assert (!(Test-Path -LiteralPath (Split-Path $file))) 'A temporary picture was left behind'
   }
-  Assert (!(Invoke-DynamicManagerPaste ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,'words'))) -and $c.ToastMessage.Text -match '没有图片') 'Pasted text was not explained'
+  Assert (!(Invoke-DynamicManagerPaste ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,'words'))) -and $c.ToastMessage.Text -match '没有图片.*CodexPage 码') 'Pasted text was not explained'
+  # A message with a code opens the import prompt with that code. Nothing is imported unasked.
+  $prompted=[Collections.Generic.List[string]]::new()
+  $prompt=${function:Invoke-DynamicWorkAction};$previous=$ui.Workspace
+  function Invoke-DynamicWorkAction {param($Action,$Item,$InputText,$Prefill)$prompted.Add("$Action|$InputText|$Prefill")}
+  try{
+    $ui.Workspace=[pscustomobject]@{State=@{}}
+    foreach($text in '送你一件作品：cp-7k2qx9m4abcdef。',' MC1.abc_-1 '){Assert (Invoke-DynamicManagerPaste ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,$text))) ('Code ignored: '+$text)}
+    Assert (($prompted -join ' ') -ceq 'Adopt||CP-7K2QX9M4ABCDEF Adopt||MC1.abc_-1') ('Wrong prompts: '+($prompted -join ' '))
+    Assert (!(Invoke-DynamicManagerPaste ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,'words'))) -and $prompted.Count -eq 2) 'Any text opened the prompt'
+    Assert ((New-DynamicWorkDialog Adopt $null 'CP-7K2QX9M4ABCDEF').Tag.Text -ceq 'CP-7K2QX9M4ABCDEF') 'The code was not filled in'
+  }finally{${function:Invoke-DynamicWorkAction}=$prompt;$ui.Workspace=$previous}
 
   # A choice made while something else runs is explained instead of disappearing.
   $count=@($ui.Items).Count;$c.ToastPanel.Visibility='Collapsed';$ui.Busy=$true

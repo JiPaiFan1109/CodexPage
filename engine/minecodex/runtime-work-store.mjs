@@ -2,6 +2,15 @@ import { createAssetStore } from './asset-store.mjs';
 import { createWorkStore } from './work-store.mjs';
 import { openRuntimeMedia } from './runtime-media.mjs';
 import { readTodo, writeTodo } from './todo-store.mjs';
+import { MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, readPictureDimensions } from '../scripts/image-metadata.mjs';
+
+// A small file can describe a picture that fills the memory of Codex when it is decoded.
+function assertDecodable(type, bytes) {
+  const { width, height } = (type.startsWith('image/') && readPictureDimensions(bytes)) || { width: 0, height: 0 };
+  if (Math.max(width, height) > MAX_IMAGE_DIMENSION || width * height > MAX_IMAGE_PIXELS) {
+    throw new RangeError('Picture is too large to decode');
+  }
+}
 
 // Whether a picture covers everything behind it. Only file types that say so
 // themselves count; an unreadable header is treated as transparent.
@@ -71,7 +80,21 @@ export async function prepareRuntimeWork(stateRoot, id) {
   const { work, revision } = await store.load(id);
   const lastDay = await store.lastLaunchDay(id);
   const referenced = new Set(work.layers.filter(layer => layer.visible).map(layer => layer.props.asset));
-  const loadAsset = await createAssetStore(stateRoot).prepareRuntimeAssets(work.assets.filter(asset => referenced.has(asset.id)));
+  const readAsset = await createAssetStore(stateRoot).prepareRuntimeAssets(work.assets.filter(asset => referenced.has(asset.id)));
+  // Inline art goes to the page with the work. One that is refused is asked for like a file instead, and fails there.
+  const refused = new Map();
+  for (const asset of work.assets) {
+    if (!asset.data) continue;
+    const [header, body] = asset.data.split(',');
+    try { assertDecodable(header.slice(5), Buffer.from(body, 'base64')); }
+    catch (error) { refused.set(asset.id, error); delete asset.data; }
+  }
+  const loadAsset = async id => {
+    if (refused.has(id)) throw refused.get(id);
+    const media = await readAsset(id);
+    if (media) assertDecodable(media.type, media.bytes);
+    return media;
+  };
   // The resolver is tied to this work snapshot, even if another editor saves later.
   return {
     id,

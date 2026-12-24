@@ -28,7 +28,37 @@ try{
   Assert ((Get-FileHash $plain).Hash -ceq $original) 'Restore must put original link bytes back'
   Assert (-not (Test-Path (Join-Path $desktop 'Codex.lnk'))) 'Restore must remove the generated entry'
   Assert ((Get-FileHash $package).Hash -ceq $edited) 'Restore must preserve a subsequently edited link'
-  'PASS: real Unicode shortcuts, verified targets, custom profile exclusion, package links, idempotence, exact restoration and user-edit preservation'
+  # The Store replaces the whole versioned folder on every Codex update.
+  $versions=foreach($number in 1,2){
+    $app=Join-Path $root "store/OpenAI.Codex_$number/app"
+    [IO.Directory]::CreateDirectory((Join-Path $app 'resources'))|Out-Null
+    [IO.File]::WriteAllText((Join-Path $app 'ChatGPT.exe'),'program')
+    [pscustomobject]@{Executable=[IO.Path]::GetFullPath((Join-Path $app 'ChatGPT.exe'));PackageFamilyName='OpenAI.Codex_fixture'}
+  }
+  $start=Join-Path $root 'start';[IO.Directory]::CreateDirectory($start)|Out-Null
+  $made=Join-Path $start 'Codex.lnk';$own=Join-Path $start 'Codex own.lnk'
+  $link=New-DreamSkinUnicodeShortcut $own;$link.TargetPath=$versions[0].Executable;$link.Save();$ownOriginal=(Get-FileHash $own).Hash
+  # Without the icon file the program path is all there is, as in earlier versions.
+  $null=Set-DreamSkinLaunchEntries $root @($start) @($versions[0]) $start
+  Assert ((New-DreamSkinUnicodeShortcut $made).IconLocation -ieq ($versions[0].Executable+',0')) 'Codex without an icon file must keep its program icon'
+  Remove-Item -LiteralPath (Join-Path $root 'store/OpenAI.Codex_1') -Recurse -Force
+  [IO.File]::WriteAllText((Join-Path (Split-Path $versions[1].Executable) 'resources/chatgpt-app-light.ico'),'icon')
+  $repaired=@(Set-DreamSkinLaunchEntries $root @($start) @($versions[1]) $start)
+  Assert ($repaired.Count -eq 2) 'Repairing an icon must not add records'
+  Remove-Item -LiteralPath (Join-Path $root 'store/OpenAI.Codex_2') -Recurse -Force
+  foreach($path in $made,$own){
+    $link=New-DreamSkinUnicodeShortcut $path
+    $picture=$link.IconLocation -replace ',0$',''
+    Assert (Test-Path -LiteralPath $picture -PathType Leaf) ('A Codex update left a shortcut without its icon: '+$picture)
+    Assert ($link.TargetPath -ieq $launcher) 'Repairing an icon changed the target'
+  }
+  $link=New-DreamSkinUnicodeShortcut $made;$link.IconLocation='C:\Mine\own.ico,0';$link.Save();$chosen=(Get-FileHash $made).Hash
+  $null=Set-DreamSkinLaunchEntries $root @($start) @($versions[1]) $start
+  Assert ((Get-FileHash $made).Hash -ceq $chosen) 'An icon chosen by the user was replaced'
+  Restore-DreamSkinLaunchEntries $root
+  Assert ((Get-FileHash $own).Hash -ceq $ownOriginal) 'A repaired link must still be restored exactly'
+  Assert ((Get-FileHash $made).Hash -ceq $chosen) 'Restore removed a link the user had changed'
+  'PASS: real Unicode shortcuts, verified targets, custom profile exclusion, package links, idempotence, icons across Codex updates, exact restoration and user-edit preservation'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)
   if(-not $resolved.StartsWith((Join-Path ([IO.Path]::GetTempPath()) 'skin-entries-'),[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe cleanup'}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -49,6 +49,38 @@ test('renames and deletes only the selected work revision', async t => {
   await store.deleteWork(selected.id, renamed.revision);
   assert.deepEqual((await store.list()).map(({ id }) => id), [other.id]);
   assert.deepEqual((await readdir(directory)).sort(), [`${other.id}.json`, `${other.id}.png`]);
+});
+
+test('sets aside only works that cannot be read as a valid work', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'minecodex-works-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createWorkStore(root);
+  const healthy = await store.create(work('正常作品'));
+  const directory = join(root, 'minecodex', 'works');
+  const [broken, newer, missing] = ['d', 'e', 'f'].map(letter => letter.repeat(32));
+  await writeFile(join(directory, `${broken}.json`), '{"revision":3,"work":{"me');
+  await writeFile(join(directory, `${broken}.png`), 'cover');
+  const fromNewerVersion = JSON.stringify({ revision: 2, createdAt: 5, work: { v: 99, meta: { name: '新版作品' } } });
+  await writeFile(join(directory, `${newer}.json`), fromNewerVersion);
+  await store.archiveDamaged(broken);
+  await store.archiveDamaged(newer);
+  assert.deepEqual((await store.list()).map(({ id }) => id), [healthy.id]);
+  // Nothing is lost: both files keep their content under a name that says what happened.
+  const files = await readdir(directory);
+  const kept = id => files.filter(name => name.startsWith(id));
+  assert.equal(kept(broken).length, 2);
+  assert.equal(kept(newer).length, 1);
+  assert.match(kept(newer)[0], /\.json\.damaged-/);
+  assert.equal(await readFile(join(directory, kept(newer)[0]), 'utf8'), fromNewerVersion);
+  // A readable work, a missing one and a malformed ID are refused.
+  await assert.rejects(store.archiveDamaged(healthy.id), { code: 'conflict' });
+  await assert.rejects(store.archiveDamaged(missing), { code: 'ENOENT' });
+  await assert.rejects(store.archiveDamaged('../outside'), { code: 'invalid' });
+  assert.equal((await store.load(healthy.id)).work.meta.name, '正常作品');
+  // The same ID can be created and set aside again without replacing the first copy.
+  await writeFile(join(directory, `${newer}.json`), '{again');
+  await store.archiveDamaged(newer);
+  assert.equal((await readdir(directory)).filter(name => name.startsWith(newer)).length, 2);
 });
 
 test('tracks the last local launch date independently of work edits', async t => {

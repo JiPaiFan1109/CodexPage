@@ -206,3 +206,55 @@ test('the renderer binding saves and loads tasks through the host', async () => 
   assert.ok(binding.todoLoadExpression.endsWith('.loadTodo'));
   await binding.dispose();
 });
+
+test('a reply that never arrives does not close the way to the task file', async () => {
+  const session = fakeSession();
+  const send = session.send;
+  let lost = 0;
+  session.send = (method, params) => {
+    if (lost && params?.expression?.includes('.reply(')) {
+      lost--;
+      return Promise.reject(new Error('CDP command timed out: Runtime.evaluate'));
+    }
+    return send(method, params);
+  };
+  const writes = [];
+  let closed = 0;
+  const media = { type: 'image/png', size: 3, next: () => 'AAAA', close() { closed++; } };
+  const binding = await attachRendererMediaBinding(session, { contextId: 7, worldName: 'w', openAsset: async () => media,
+    markPlayed() {}, loadTodo: async () => null, saveTodo: async state => { writes.push(state.items[0].text); return state; } });
+  const name = session.evaluated[0].match(/\(globalThis\.(minecodexAsset_[a-f0-9]+)\)/)[1];
+  const call = async payload => {
+    session.emit('Runtime.bindingCalled', { name, executionContextId: 7, payload: JSON.stringify(payload) });
+    await new Promise(resolve => setTimeout(resolve, 20));
+  };
+  let ticket = 0;
+  const save = text => call({ ticket: ++ticket, op: 'todoSave', id: '', data: { items: [{ id: 'a', text }] } });
+  const answered = () => session.evaluated.some(expression => expression.includes(`.reply(...[${ticket},true,`));
+
+  lost = 1;
+  await save('一');
+  assert.equal(answered(), false);
+  await save('二');
+  assert.deepEqual(writes, ['一', '二']);
+  assert.ok(answered());
+
+  // A lost answer about a picture frees that picture, and the next one can still be read.
+  lost = 1;
+  await call({ ticket: ++ticket, op: 'open', id: 'apic' });
+  assert.equal(closed, 1);
+  assert.equal(binding.stats().open, false);
+  await call({ ticket: ++ticket, op: 'open', id: 'apic' });
+  assert.ok(answered());
+  lost = 1;
+  await call({ ticket: ++ticket, op: 'played', id: '2026-12-23' });
+  assert.equal(binding.stats().open, true, 'a lost launch receipt closed an unrelated picture');
+  await save('三');
+  assert.deepEqual(writes, ['一', '二', '三']);
+  assert.ok(answered());
+
+  await binding.dispose();
+  assert.equal(closed, 2);
+  await save('四');
+  assert.equal(writes.length, 3);
+});

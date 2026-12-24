@@ -7,12 +7,12 @@
   {
     "Code": "R02",
     "Pattern": "^恢复未完成：restore-inspection-failed",
-    "Message": "暂时无法确认 Codex 的运行状态。请先保存内容，如有多个版本的窗口，请关闭后再恢复。"
+    "Message": "暂时无法确认 Codex 的运行状态。请先保存内容，再关闭 Codex 窗口。如果任务栏右下角还有 Codex 图标，请右键点击它，选择菜单最后一项退出，然后恢复。"
   },
   {
     "Code": "R03",
     "Pattern": "^恢复未完成：restore-close-failed",
-    "Message": "未能确认 Codex 已完全关闭。请先保存内容并等任务结束，再手动关闭 Codex 后恢复。"
+    "Message": "未能确认 Codex 已完全关闭。请先保存内容并等任务结束，再关闭 Codex 窗口。如果任务栏右下角还有 Codex 图标，请右键点击它，选择菜单最后一项退出，然后恢复。"
   },
   {
     "Code": "R04",
@@ -81,7 +81,7 @@
   },
   {
     "Code": "A03",
-    "Pattern": "CodexPage 正在更新",
+    "Pattern": "CodexPage 正在更新|update-busy",
     "Message": "CodexPage 正在更新。请等更新完成后再打开。"
   },
   {
@@ -127,7 +127,7 @@
   {
     "Code": "A16",
     "Pattern": "state-reconciliation-failed|无法安全确认此前的运行状态",
-    "Message": "暂时无法重新连接 Codex。请先保存未发送的内容，等正在运行的任务结束，再关闭 Codex 并重新连接。"
+    "Message": "暂时无法重新连接 Codex。请先保存未发送的内容，等正在运行的任务结束，再关闭 Codex 窗口。如果任务栏右下角还有 Codex 图标，请右键点击它，选择菜单最后一项退出，然后重新连接。"
   },
   {
     "Code": "A17",
@@ -142,11 +142,11 @@
   {
     "Code": "A19",
     "Pattern": "多个独立的 Codex 壁纸连接",
-    "Message": "检测到多个独立的 Codex 窗口，暂时无法确定要连接哪一个。请保存内容并结束任务，只保留需要设置壁纸的窗口后重试。"
+    "Message": "检测到多个独立的 Codex 窗口，暂时无法确定要连接哪一个。请保存内容并结束任务，再关闭多余的窗口。如果任务栏右下角仍有多个 Codex 图标，请右键点击多余的那个，选择菜单最后一项退出，然后重试。"
   },
   {
     "Code": "A20",
-    "Pattern": "另一个(壁纸|背景)管理操作|Another Codex Dream Skin.*operation|Another Codex Dream Skin operation",
+    "Pattern": "另一个(壁纸|背景)管理操作|Another Codex Dream Skin.*operation|Another Codex Dream Skin operation|operation-busy",
     "Message": "另一项壁纸操作正在进行。请等它结束后再试。"
   },
   {
@@ -155,19 +155,19 @@
     "Message": "新壁纸未能应用，之前的壁纸也未能重新显示。请先打开 Codex 查看当前外观，再返回 CodexPage 重新应用壁纸或恢复原始外观。"
   },
   {
+    "Code": "B10",
+    "Pattern": "Codex did not close|Codex could not be stopped safely|Codex changed during restart|codex-close-failed",
+    "Message": "Codex 尚未关闭。请先保存未发送的内容并等任务结束，再关闭 Codex 窗口。如果任务栏右下角还有 Codex 图标，请右键点击它，选择菜单最后一项退出，然后重试。"
+  },
+  {
     "Code": "B09",
     "Pattern": "应用操作失败|^应用失败：",
     "Message": "壁纸操作未完成。请确认 Codex 已打开，再重试；若仍失败，请在“关于软件”中联系作者。"
   },
   {
-    "Code": "B10",
-    "Pattern": "Codex did not close|Codex could not be stopped safely",
-    "Message": "Codex 尚未关闭。请先保存未发送的内容并等任务结束，手动关闭 Codex 后再试。"
-  },
-  {
     "Code": "B11",
     "Pattern": "No pre-install config backup|Codex cannot be reopened|saved Codex path is still active|Multiple Codex package versions",
-    "Message": "暂时无法恢复原始外观。请先保存内容并手动关闭 Codex 后重试；若仍失败，请在“关于软件”中联系作者。"
+    "Message": "暂时无法恢复原始外观。请先保存内容，再关闭 Codex 窗口。如果任务栏右下角还有 Codex 图标，请右键点击它，选择菜单最后一项退出，然后重试。若仍失败，请在“关于软件”中联系作者。"
   },
   {
     "Code": "B14",

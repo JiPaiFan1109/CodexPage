@@ -19,6 +19,8 @@ foreach($address in @('127.0.0.1','::1','0.0.0.0','::')){
     $expected=$address -in @('127.0.0.1','::1')
     Assert ((Test-DreamSkinCodexPortOwner $port $codex) -eq $expected) 'Loopback ownership check accepted a wildcard listener or rejected its correct owner'
     Assert (-not (Test-DreamSkinCodexPortOwner $port ([pscustomobject]@{Executable='C:\unrelated.exe'}))) 'Wrong executable was accepted'
+    Assert ((Test-DreamSkinCodexPortOwner $port $codex -PreserveProcessIds @(4)) -eq $expected) 'Keeping another process changed the owner'
+    Assert (-not (Test-DreamSkinCodexPortOwner $port $codex -PreserveProcessIds @(4,$PID))) 'The port of a process that is kept counted as the one to wait for'
   }finally{$listener.Stop()}
   Assert ((Get-DreamSkinPortListeners $port).Count -eq 0) 'Closed listener remained cached'
 }

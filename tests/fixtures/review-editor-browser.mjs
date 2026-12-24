@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { createEditorSession } from '../../engine/minecodex/editor-session.mjs';
 import { createWorkStore } from '../../engine/minecodex/work-store.mjs';
 import { createAssetStore } from '../../engine/minecodex/asset-store.mjs';
@@ -55,6 +56,8 @@ try {
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   await page.route('**/*', route => {
     const { origin: from, pathname } = new URL(route.request().url());
+    // Imported files, as the host serves them.
+    if (from === 'https://media.minecodex.test') return route.fulfill({ path: join(output, 'minecodex/assets', pathname) });
     const source = sources.get(pathname.slice(1));
     if (from !== 'https://minecodex.test' || !source) return route.abort();
     return route.fulfill({ body: source, contentType: pathname.endsWith('.ico') ? 'image/x-icon' : pathname.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
@@ -174,7 +177,8 @@ try {
   const over = async names => { for (const type of ['dragEnter', 'dragOver']) await drag(type, names); };
   const drop = async names => { await over(names); await drag('drop', names); };
   const imports = () => sent.filter(message => message.type === 'asset.import').length;
-  const toast = text => page.waitForFunction(text => document.querySelector('#toast').textContent.includes(text), text, { timeout: 5000 });
+  const toast = text => page.waitForFunction(text => document.querySelector('#toast').textContent.includes(text), text, { timeout: 5000 })
+    .catch(async () => assert.fail(`expected “${text}”, but the page says “${await page.locator('#toast').textContent()}”`));
   const background = () => page.evaluate(() => W().assets.find(a => a.id === W().layers.find(l => l.part === 'bg')?.props.asset)?.name);
   const hint = page.locator('.filedrop');
   await page.evaluate(() => { S.qopen = 'bg'; renderQuick(); });
@@ -193,6 +197,15 @@ try {
   assert.equal(await hint.count(), 0);
   assert.equal(await background(), '晨光 一.png');
   assert.equal(imports(), before + 1);
+  assert.ok(await page.evaluate(() => W().assets.every(a => a.w > 0 && a.h > 0)), 'an imported picture has no size');
+  // One bit per pixel: small on disk, but more pixels than the wallpaper library accepts.
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), size = Buffer.alloc(4), sum = Buffer.alloc(4);
+    size.writeUInt32BE(data.length); sum.writeUInt32BE(crc32(body)); return Buffer.concat([size, body, sum]); };
+  const size = Buffer.alloc(13); size.writeUInt32BE(10000); size.writeUInt32BE(5001, 4); size[8] = 1;
+  await writeFile(join(output, 'huge.png'), Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', size), chunk('IDAT', deflateSync(Buffer.alloc(1251 * 5001))), chunk('IEND', Buffer.alloc(0))]));
+  await drop(['huge.png']);
+  await toast('图片太大（10000×5001）');
+  assert.equal(await background(), '晨光 一.png');
   await drop(['broken.png']);
   await toast('「broken.png」');
   assert.equal(await background(), '晨光 一.png', 'a damaged file replaced the background');
@@ -215,12 +228,15 @@ try {
     await toast('素材仍在导入');
   }
   assert.equal(closes(), closed, 'the editor closed during an import');
+  const tell = data => page.evaluate(data => chrome.webview.dispatchEvent(new MessageEvent('message', { data })), data);
   const askToClose = async token => {
-    await page.evaluate(token => chrome.webview.dispatchEvent(new MessageEvent('message', { data: { v: 1, type: 'host.requestClose', payload: { token } } })), token);
+    await tell({ v: 1, type: 'host.requestClose', payload: { token } });
     const deadline = Date.now() + 5000;
     const replies = () => sent.filter(message => message.type === 'editor.closeResult' && message.id === token);
     // The first answer may only announce that the cover is still being made.
     while (!replies().some(message => !message.payload.pendingThumbnail) && Date.now() < deadline) await page.waitForTimeout(50);
+    // The user stays, so editing goes on in this page.
+    await tell({ v: 1, type: 'host.closeCancelled', payload: {} });
     return replies().map(message => message.payload);
   };
   assert.deepEqual(await askToClose('close-importing'), [{ saved: false, importing: true }]);
@@ -290,6 +306,29 @@ try {
   assert.equal(await page.evaluate(() => !!bgLayer()), false, 'a dropped background replaced a newer choice');
   await page.evaluate(() => undo());
   assert.equal(await background(), 'second.png');
+  // The send button and picture modules have their own import buttons.
+  const lateChoice = async (prepare, button, meanwhile) => {
+    await page.evaluate(prepare);
+    const slowly = hold('asset.import');
+    await page.getByRole('button', { name: button, exact: true }).click({ timeout: 5000 });
+    await page.locator('.pending-asset').waitFor({ timeout: 5000 });
+    await meanwhile();
+    slowly();
+    await page.waitForFunction(() => !importPending(), null, { timeout: 5000 });
+    await toast('放进了素材库');
+  };
+  await page.evaluate(() => { document.querySelector('#toast').textContent = ''; });
+  await lateChoice(() => { setDepth(4); addSendButton(); S.qopen = 'send'; sendMode = 'detail'; renderQuick(); }, '导入图片',
+    () => page.locator('[data-send-module-icon="ball"]').click());
+  assert.equal(await page.evaluate(() => sendLayer().props.icon), 'ball', 'a late picture replaced the icon chosen after it');
+  await page.evaluate(() => { document.querySelector('#toast').textContent = ''; });
+  await lateChoice(() => { addModuleLayer('media', { name: '贴图', region: 'front', props: { asset: W().assets[0].id } }, false, ['home']); S.qopen = 'mods'; renderQuick(); },
+    '从电脑选择', () => page.evaluate(() => removeLayer(selL())));
+  const steps = await page.evaluate(() => S.undo.length);
+  await page.evaluate(() => undo());
+  assert.ok(await page.evaluate(() => W().layers.some(l => l.name === '贴图')), 'undo did not bring the removed module back');
+  assert.equal(await page.evaluate(() => S.undo.length), steps - 1);
+  await page.evaluate(() => { edit(() => { W().layers = W().layers.filter(l => l.name !== '贴图' && l.type !== 'sendButton'); }); S.sel = null; setDepth(3); S.qopen = 'theme'; renderQuick(); });
   before = imports();
   await page.evaluate(() => window.mcOpenLibrary());
   await page.locator('.libcard:enabled').waitFor({ timeout: 5000 });
@@ -377,6 +416,24 @@ try {
     await page.keyboard.press('Space');
     assert.match(await page.locator('#toast').innerText(), /已载入模板/);
   }
+  // Trying the send button borrows the chat page for a few seconds.
+  await page.evaluate(() => { setDepth(4); setScene('home'); edit(() => { W().layers = W().layers.filter(l => l.type !== 'sendButton'); }); addSendButton(); });
+  await page.locator('#stage [data-preview-send-button]').click();
+  assert.equal(await page.evaluate(() => S.scene), 'chat');
+  await page.waitForFunction(() => S.scene === 'home' && S.state === 'idle', null, { timeout: 8000 });
+  // The first click after typing an opening text must reach its button.
+  await page.evaluate(() => {
+    chooseLaunch('boot'); stopPlay(); setScene('home'); S.qopen = 'launch'; S.inspect = false; renderQuick();
+    window.clicks = []; document.addEventListener('click', event => window.clicks.push(event.target.closest('[data-launch-play]') ? 'play' : event.target.tagName), true);
+  });
+  await page.locator('.qlaunch input[type=text]').first().fill('早');
+  assert.equal(await page.evaluate(() => S.scene), 'launch');
+  await page.locator('[data-launch-play]').hover();
+  await page.mouse.down();
+  await page.waitForTimeout(60);
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.clicks), ['play']);
+  await page.evaluate(() => { stopPlay(); setScene('home'); });
   // The length of an opening video arrives late. It must not undo what was chosen meanwhile.
   let answer;
   await page.route('**/slow-*.mp4', async route => { await new Promise(resolve => { answer = resolve; }); await route.abort(); });

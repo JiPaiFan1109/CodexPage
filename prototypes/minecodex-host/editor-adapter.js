@@ -32,7 +32,14 @@
   let change = 0;
   let persisted = 0;
   let timer;
+  // Editing without a pause must not postpone the save forever, and a failed save repeats by itself.
+  const longestUnsaved = 5000, longestRetry = 60000;
+  const passing = new Set(['io-failed', 'busy', 'unavailable']);
+  let unsavedSince = 0;
+  let retryMs = 0;
+  let retryButton;
   let closing = false;
+  // From the moment the host wants to close the window until it says that editing goes on.
   let windowClosing = false;
   let motionReduced = false;
   let previousLoopPlay = false;
@@ -85,6 +92,10 @@
     if (data.type === 'host.theme') applyAppearance(data.payload);
     if (data.type === 'host.reducedMotion') applyMotion(data.payload.reducedMotion);
     if (data.type === 'host.requestClose') void saveForWindowClose(data.payload.token);
+    if (data.type === 'host.closeCancelled') {
+      windowClosing = false;
+      resumeSaving();
+    }
     if (data.type === 'host.failed') {
       for (const request of pending.values()) request.finish({ ok: false, error: { message: '编辑器服务已退出。' } });
       pending.clear();
@@ -96,6 +107,7 @@
     const started = performance.now();
     let saved = false, importing = false;
     windowClosing = true;
+    clearTimeout(timer);
     try {
       await commitInlineEditor();
       saved = await flush() && persisted === change;
@@ -116,7 +128,6 @@
       }
     }
     finally {
-      windowClosing = false;
       api.postMessage({ v: 1, id: token, type: 'editor.closeResult', payload: importing ? { saved, importing } : { saved } });
     }
   }
@@ -199,19 +210,37 @@
     toast(`网址或不支持的内容无法保存。「${layer?.name ?? '文字'}」实际保存为“${preview.slice(0, 50)}${preview.length > 50 ? '…' : ''}”。`, 6500);
   }
 
+  // Nothing is written behind the back of a user who is asked whether to give the changes up.
+  function saveIn(ms) {
+    clearTimeout(timer);
+    if (!windowClosing) timer = setTimeout(flush, ms);
+  }
+
+  // Staying in the editor resumes the save that waited for the answer.
+  function resumeSaving() {
+    if (persisted !== change && !closing && !document.body.inert) saveIn(retryMs || 1000);
+  }
+
   function flush() {
     clearTimeout(timer);
     saving = saving.then(async () => {
       if (persisted === change) return true;
       const generation = change;
+      unsavedSince = 0;
       const work = structuredClone(W());
       const savingWork = request('work.save', { workId, revision, work });
       setEditorStatus('正在保存…', 50);
       const reply = await savingWork;
       if (!reply.ok) {
         setEditorStatus(`未保存：${reply.error.message}`);
+        retryMs = passing.has(reply.error.code) ? Math.min(longestRetry, retryMs * 2 || 5000) : 0;
+        retryButton.hidden = !retryMs;
+        // Later changes already have their own save waiting.
+        if (retryMs && generation === change) saveIn(retryMs);
         return false;
       }
+      retryMs = 0;
+      retryButton.hidden = true;
       revision = reply.payload.revision;
       persisted = generation;
       if (persisted === change) reportSave(reply.payload);
@@ -253,6 +282,7 @@
       let discard = false;
       if (await flush() && persisted === change) await refreshThumbnail();
       if (persisted !== change) {
+        clearTimeout(timer);
         const choice = await recoverClose();
         if (choice === 'keep') return;
         if (choice === 'copy') {
@@ -267,6 +297,8 @@
           workId = copy.payload.workId;
           revision = copy.payload.revision;
           persisted = generation;
+          retryMs = 0;
+          retryButton.hidden = true;
           if (generation !== change) {
             void request('editor.dirty', { dirty: true });
             setEditorStatus('已保存副本，当前仍有更新的更改。', 100);
@@ -293,6 +325,7 @@
       }
     } finally {
       closing = false;
+      resumeSaving();
     }
   }
 
@@ -329,6 +362,31 @@
     return true;
   }
 
+  // edit() says when a full work let its oldest unused pictures go. A message that replaces that one has to say it too.
+  function roomNote(assets) {
+    const left = [...new Set(assets.map(asset => asset.id))].filter(id => !W().assets.some(asset => asset.id === id)).length;
+    return left ? `作品最多 ${assetLimit} 项素材，已移除最早导入且没有用到的 ${left} 项，撤销可以找回。` : '';
+  }
+
+  // Same limits as the wallpaper library. The page measures the picture as it is shown, so an upright photo counts as upright.
+  async function measured(result) {
+    const { asset } = result.payload ?? {};
+    if (!result.ok || !asset) return result;
+    const kind = asset.kind === 'video' ? '视频' : '图片';
+    const refuse = message => ({ ok: false, error: { code: 'invalid', message } });
+    let timeout;
+    const size = await Promise.race([probe(asset.url, asset.kind === 'video'),
+      new Promise(resolve => { timeout = setTimeout(resolve, 5000); })]);
+    clearTimeout(timeout);
+    if (size === null && asset.kind !== 'video') return refuse('这张图片读不出来，请换一个文件。');
+    if (!size) return result;
+    const { w, h } = size;
+    if (Math.max(w, h) > 16384 || w * h > 50000000) {
+      return refuse(`${kind}太大（${w}×${h}）。单边不能超过 16384 像素，总像素不能超过 5000 万，请缩小后再导入。`);
+    }
+    return { ...result, payload: { ...result.payload, asset: { ...asset, w, h } } };
+  }
+
   // Shows one import next to the save state until the host has answered.
   async function importAsset(label, payload, files) {
     const meter = createCodexPageProgress('导入素材');
@@ -336,10 +394,10 @@
     const notice = h('span', { class: 'pending-asset', role: 'status' }, meter, text);
     $('#saved').before(notice);
     // Nothing is copied while the file dialog is open. The host reports the choice.
-    const result = await request('asset.import', payload, percent => {
+    const result = await measured(await request('asset.import', payload, percent => {
       if (!files) text.textContent = '正在导入素材…';
       meter.setProgress(percent);
-    }, files);
+    }, files));
     if (result.ok) meter.setProgress(100);
     notice.remove();
     return result;
@@ -384,7 +442,7 @@
     if (!usable.length) { toast('暂不支持这种文件。' + usableNote, 4200); return; }
     const { place } = dropUse();
     const batch = place ? usable.slice(0, 1) : usable;
-    const added = [], failed = [];
+    const added = [], failed = [], earlier = [...W().assets];
     S.assetCb = null;
     for (const [index, file] of batch.entries()) {
       const count = batch.length > 1 ? `（${index + 1}/${batch.length}）` : '';
@@ -394,15 +452,16 @@
       if (!addAsset(result.payload.asset)) return;
       added.push(result.payload.asset);
     }
+    const room = roomNote([...earlier, ...added]);
     if (added.length && place) {
       if (place(added[0]) !== false && usable.length > 1) toast(`已使用「${added[0].name}」。这里一次只能放一个，其余 ${usable.length - 1} 个没有导入。`, 4800);
     } else if (added.length) {
       S.left = 'assets';
       segSet('#leftTabs', 'assets');
       renderLeft();
-      toast(`已导入 ${added.length} 个素材，点击素材即可加到当前场景。`);
+      toast(`已导入 ${added.length} 个素材，点击素材即可加到当前场景。${room}`, room ? 6000 : undefined);
     }
-    if (failed.length) toast((added.length ? `已导入 ${added.length} 个。` : '') + failed[0] + (failed.length > 1 ? `另有 ${failed.length - 1} 个未能导入。` : ''), 6000);
+    if (failed.length) toast((added.length ? `已导入 ${added.length} 个。${room}` : '') + failed[0] + (failed.length > 1 ? `另有 ${failed.length - 1} 个未能导入。` : ''), 6000);
   }
 
   const fileSize = bytes => bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} MB`;
@@ -440,7 +499,7 @@
       status.replaceChildren(progress, h('span', {}, label));
       const pending = request(type, payload);
       progress.setProgress(50);
-      const response = await pending;
+      const response = await measured(await pending);
       if (response.ok) progress.setProgress(100);
       return response;
     }
@@ -482,9 +541,9 @@
           if (!dialog.open) forget();
           const waiting = !!S.assetCb;
           if (picked.ok) {
-            const added = addAsset(picked.payload.asset);
+            const earlier = [...W().assets], added = addAsset(picked.payload.asset), room = roomNote(earlier);
             if (dialog.open) dialog.close();
-            if (added && !waiting) toast('已复制到作品素材库。');
+            if (added && !waiting) toast('已复制到作品素材库。' + room, room ? 4800 : undefined);
           } else {
             status.textContent = picked.error.message;
             for (const card of list.children) card.disabled = false;
@@ -543,13 +602,17 @@
     applyAppearance(reply.payload);
     applyMotion(reply.payload.reducedMotion);
     $('#saved').setAttribute('role', 'status');
+    retryButton = h('button', { type: 'button', class: 'link' }, '重试保存');
+    retryButton.hidden = true;
+    retryButton.onclick = () => void flush();
+    $('#saved').after(retryButton);
     save = () => {
       const wasClean = persisted === change;
       change++;
       if (wasClean) void request('editor.dirty', { dirty: true });
       setEditorStatus('正在保存…', 0);
-      clearTimeout(timer);
-      timer = setTimeout(flush, 1000);
+      unsavedSince ||= Date.now();
+      saveIn(Math.max(0, Math.min(1000, unsavedSince + longestUnsaved - Date.now())));
     };
     const back = $('#bBack');
     back.title = '返回作品库';

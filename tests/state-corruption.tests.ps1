@@ -37,6 +37,23 @@ try{
   if(!(Read-DreamSkinStateDocument $status -InstanceStatus)){throw 'Valid worker timestamp rejected'}
   Write-DreamSkinState $state @{port=9345;browserId='valid'}
   if((Read-DreamSkinState $state).browserId -ne 'valid'){throw 'Valid state lost'}
+  # Antivirus, backup and sync programs open the file for a moment. The new state has to
+  # arrive afterwards, and a file that stays busy keeps its old content.
+  $reader=[PowerShell]::Create();$opened=[Threading.ManualResetEventSlim]::new($false)
+  try{
+    $null=$reader.AddScript('param($Path,$Opened) $file=[IO.File]::Open($Path,"Open","Read","Read");try{$Opened.Set();[Threading.Thread]::Sleep(250)}finally{$file.Dispose()}').AddArgument($state).AddArgument($opened)
+    $running=$reader.BeginInvoke()
+    if(!$opened.Wait(5000)){throw 'The reader did not start'}
+    Write-DreamSkinState $state @{port=9345;browserId='after-reader'}
+    $null=$reader.EndInvoke($running)
+  }finally{$reader.Dispose();$opened.Dispose()}
+  if((Read-DreamSkinState $state).browserId -ne 'after-reader'){throw 'State lost behind a short reader'}
+  $before=[IO.File]::ReadAllText($state);$failure=$null
+  $held=[IO.File]::Open($state,'Open','Read','Read')
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  try{Write-DreamSkinState $state @{port=9345;browserId='never'}}catch{$failure=$_.Exception.GetBaseException()}finally{$held.Dispose()}
+  if($failure -isnot [IO.IOException] -or $clock.ElapsedMilliseconds -gt 4000){throw 'A busy file must still be reported, and soon'}
+  if([IO.File]::ReadAllText($state) -cne $before -or @(Get-ChildItem -LiteralPath $root -Force -Filter '.state.json.*').Count){throw 'A failed write changed the state or left files behind'}
   'PASS truncated state/status, invalid schema, locked files, retry and durable recovery intent'
 }finally{
   Remove-Item -LiteralPath $root -Recurse -Force

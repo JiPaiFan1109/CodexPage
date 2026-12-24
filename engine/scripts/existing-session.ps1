@@ -18,6 +18,17 @@ function Wait-DreamSkinExistingEndpoint {
   } while($true)
 }
 
+# Codex answered a moment ago. A busy computer can miss one question, so ask again while its port is still taken.
+function Wait-DreamSkinKnownEndpoint {
+  param([int]$Port,[object]$Codex,[int]$WaitMilliseconds)
+  $deadline=[datetime]::UtcNow.AddMilliseconds($WaitMilliseconds)
+  while($true){
+    $identity=Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $Codex
+    if($null -ne $identity -or [datetime]::UtcNow -ge $deadline -or (Test-DreamSkinPortAvailable -Port $Port)){return $identity}
+    Start-Sleep -Milliseconds 200
+  }
+}
+
 function Get-DreamSkinExistingEndpoint {
   param([object]$Codex,[object[]]$Processes,[int]$PreferredPort,[switch]$RequirePreferred)
   $candidates=@()

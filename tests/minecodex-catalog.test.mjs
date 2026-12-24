@@ -177,8 +177,9 @@ function textOverlay(reduced) {
     append(...nodes) { this.children.push(...nodes); for (const node of nodes) node.parentElement = this; },
     remove() { this.parentElement.children = this.parentElement.children.filter(node => node !== this); },
     get firstElementChild() { return this.children[0]; },
-    set textContent(value) { this.text = value; },
-    get textContent() { return this.text ?? this.children.map(node => node.textContent).join(''); },
+    get firstChild() { return this.text ?? this.children[0]; },
+    set textContent(value) { this.text = { nodeValue: value }; },
+    get textContent() { return this.text?.nodeValue ?? this.children.map(node => node.textContent).join(''); },
   });
   return { root: doc.createElement(), doc, view, timers };
 }
@@ -227,5 +228,34 @@ for (const reduced of [false, true]) {
     doc.dispatchEvent(new Event('visibilitychange'));
     assert.equal(timers.size, 0);
     assert.equal(root.textContent, '');
+  });
+
+  test(`the clock and the greeting keep the right time (reduced motion: ${reduced})`, () => {
+    const { root, doc, timers } = textOverlay(reduced);
+    const work = { v: 1, meta: {}, theme: {}, layers: [
+      { id: 'clock', type: 'clock', props: { date: false }, motion: { enter: 'none' } },
+      { id: 'hello', type: 'text', props: { text: '|{问候}|{时间}|{日期}' }, motion: { enter: 'none' } },
+    ] };
+    let now = new Date(2026, 11, 13, 10, 59, 20);
+    const live = mount(planAnimatedLayers(work, { now }), root, { readTime: () => now });
+    try {
+      assert.equal(root.textContent, '10:59|早上好|10:59|12月13日 周日');
+      const [[id, minute]] = timers;
+      assert.equal(minute.delay, 40000);
+      timers.delete(id);
+      now = new Date(2026, 11, 13, 11, 0);
+      minute.callback();
+      assert.equal(root.textContent, '11:00|下午好|11:00|12月13日 周日');
+      assert.deepEqual([...timers.values()].map(timer => timer.delay), [60000]);
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      assert.equal(timers.size, 0);
+      now = new Date(2026, 11, 14, 0, 5, 30);
+      doc.hidden = false;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      assert.equal(root.textContent, '00:05|早上好|00:05|12月14日 周一');
+      assert.deepEqual([...timers.values()].map(timer => timer.delay), [30000]);
+    } finally { live.unmount(); }
+    assert.equal(timers.size, 0);
   });
 }

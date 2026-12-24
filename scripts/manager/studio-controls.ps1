@@ -23,13 +23,19 @@ function Switch-DynamicStudioMenu {
 function Get-DynamicImportExtensions {
   param([ValidateSet('Image','Video')][string]$Kind)
   if($Kind -eq 'Video'){return '.gif','.apng','.mp4','.mov','.m4v','.wmv','.avi','.mkv','.webm','.flv','.mpg','.mpeg','.ts','.m2ts','.ogv'}
-  return '.png','.jpg','.jpeg','.webp','.bmp','.tif','.tiff','.avif'
+  return '.png','.jpg','.jpeg','.jfif','.webp','.bmp','.tif','.tiff','.avif'
+}
+
+function Get-DynamicImportKinds {
+  # Extension to kind. Looking thousands of files up here is fast, asking per file is not.
+  $kinds=@{}
+  foreach($kind in 'Image','Video'){foreach($extension in Get-DynamicImportExtensions $kind){$kinds[$extension]=$kind}}
+  return $kinds
 }
 
 function Get-DynamicImportKind {
   param([string]$Path)
-  $extension=[IO.Path]::GetExtension($Path).ToLowerInvariant()
-  foreach($kind in 'Image','Video'){if($extension -in (Get-DynamicImportExtensions $kind)){return $kind}}
+  return (Get-DynamicImportKinds)[[IO.Path]::GetExtension($Path)]
 }
 
 function Get-DynamicStudioImportFilter {
@@ -41,22 +47,33 @@ function Get-DynamicStudioImportFilter {
 
 function Get-DynamicImportFiles {
   # Files keep the order in which they were selected. A folder stands for the
-  # pictures and videos directly inside it.
-  param([string[]]$Paths)
+  # pictures and videos directly inside it. The window waits for this list, and a
+  # folder can hold thousands of files, so stop once the limit is passed. Hidden
+  # files that Windows keeps in a folder, such as desktop.ini, are not counted.
+  param([string[]]$Paths,[int]$Limit=[int]::MaxValue)
+  $kinds=Get-DynamicImportKinds
   $seen=@{};$files=[Collections.Generic.List[string]]::new();$ignored=0
   foreach($path in $Paths){
+    if($files.Count -gt $Limit){break}
     if(!$path){continue}
-    $folder=[IO.Directory]::Exists($path)
-    $candidates=@($path)
-    if($folder){
-      try{$candidates=@([IO.Directory]::GetFiles($path)|Sort-Object {[IO.Path]::GetFileName($_)})}catch{$ignored++;continue}
-    }
-    foreach($file in $candidates){
-      if(!(Get-DynamicImportKind $file)){if(!$folder){$ignored++};continue}
+    if([IO.Directory]::Exists($path)){
+      $found=[Collections.Generic.List[string]]::new()
+      try{
+        foreach($file in [IO.DirectoryInfo]::new($path).EnumerateFiles()){
+          if($kinds.ContainsKey($file.Extension)){
+            $found.Add($file.FullName)
+            if($found.Count -gt $Limit){break}
+          }elseif(!($file.Attributes -band [IO.FileAttributes]'Hidden,System')){$ignored++}
+        }
+      }catch{$ignored++}
+      $found=@($found|Sort-Object {[IO.Path]::GetFileName($_)})
+    }elseif($kinds.ContainsKey([IO.Path]::GetExtension($path))){$found=@($path)}
+    else{$ignored++;continue}
+    foreach($file in $found){
       if(!$seen.ContainsKey($file)){$seen[$file]=$true;$files.Add($file)}
     }
   }
-  return [pscustomobject]@{Files=$files.ToArray();Ignored=$ignored}
+  return [pscustomobject]@{Files=$files.ToArray();Ignored=$ignored;Exceeded=($files.Count -gt $Limit)}
 }
 
 function Test-DynamicImportReady {
@@ -77,14 +94,15 @@ function Start-DynamicManagerImport {
     if($ui){Show-DynamicManagerToast '这次没有导入。请先完成当前操作，再重新选择文件。' Info}
     return $false
   }
-  $limit=100
-  $selection=Get-DynamicImportFiles $Paths
-  if(!$selection.Files.Count){
-    Show-DynamicManagerToast '没有可以导入的图片或视频。支持 JPG、PNG、WebP、MP4、MOV、GIF 等格式。' Info
+  $limit=$script:DynamicImportLimit
+  $selection=Get-DynamicImportFiles $Paths $limit
+  if($selection.Exceeded){
+    Show-DynamicManagerToast ('这次的图片和视频超过 {0} 个，没有导入。一次最多导入 {0} 个，请分批导入。' -f $limit) Info
     return $false
   }
-  if($selection.Files.Count -gt $limit){
-    Show-DynamicManagerToast ('一次最多导入 {0} 个文件，这次有 {1} 个。请分批导入。' -f $limit,$selection.Files.Count) Info
+  if(!$selection.Files.Count){
+    $skipped=if($selection.Ignored){'，跳过了 {0} 个格式不支持的文件' -f $selection.Ignored}
+    Show-DynamicManagerToast ('没有可以导入的图片或视频'+$skipped+'。支持 JPG、PNG、WebP、MP4、MOV、GIF 等格式。') Info
     return $false
   }
   Close-DynamicStudioMenus
@@ -147,6 +165,7 @@ function Remove-DynamicPastedFile {
 
 function Invoke-DynamicManagerPaste {
   param([Windows.IDataObject]$Data)
+  $ui=$script:SkinManager
   if(!(Test-DynamicImportReady)){return $false}
   if(!$Data){try{$Data=[Windows.Clipboard]::GetDataObject()}catch{$Data=$null}}
   if(!$Data){return $false}
@@ -154,7 +173,12 @@ function Invoke-DynamicManagerPaste {
     return (Start-DynamicManagerImport ([string[]]$Data.GetData([Windows.DataFormats]::FileDrop)))
   }
   if(!$Data.GetDataPresent('PNG') -and !$Data.GetDataPresent([Windows.DataFormats]::Bitmap)){
-    Show-DynamicManagerToast '剪贴板里没有图片。可以先复制图片，或在文件夹里复制图片和视频文件。' Info
+    if($ui.Workspace -and $Data.GetDataPresent([Windows.DataFormats]::UnicodeText)){
+      $text=[string]$Data.GetData([Windows.DataFormats]::UnicodeText)
+      $code=if($text.Length -le 65536){if($text -cmatch '\A\s*(MC[01]\.[A-Za-z0-9_-]+)\s*\z'){$Matches[1]}else{Get-MineCodexCloudCode $text}}
+      if($code){Invoke-DynamicWorkAction Adopt -Prefill $code;return $true}
+    }
+    Show-DynamicManagerToast '剪贴板里没有图片、视频文件或 CodexPage 码。请先复制其中一项，再按 Ctrl+V。' Info
     return $false
   }
   try{$path=Save-DynamicPastedImage $Data}
@@ -208,7 +232,7 @@ function Update-DynamicImportTip {
 function Get-DynamicImportMessage {
   param($Outcome,[int]$Ignored)
   $done=$Outcome.Added+$Outcome.Known
-  if($Outcome.Total -eq 1){
+  if($Outcome.Total -eq 1 -and !$Ignored){
     if($Outcome.Known){return '这张壁纸已在库中，已为你选中。'}
     return '已导入壁纸。选中后点击“应用到 Codex”即可使用。'
   }
@@ -217,7 +241,7 @@ function Get-DynamicImportMessage {
   if($Outcome.Known){$parts+='{0} 张已在库中' -f $Outcome.Known}
   if(!$done){$parts+='没有导入新的壁纸'}
   if($Outcome.Skipped){$parts+='{0} 个未处理' -f $Outcome.Skipped}
-  if($Ignored){$parts+='{0} 个文件的格式不支持' -f $Ignored}
+  if($Ignored){$parts+='跳过了 {0} 个格式不支持的文件' -f $Ignored}
   return ($parts -join '，')+'。'
 }
 
@@ -236,7 +260,7 @@ function Show-DynamicImportIssues {
 function Request-DynamicStudioDownload {
   param($Card)
   $ui=$script:SkinManager
-  if($ui.Busy -or !$Card -or !$Card.Item.IsCloud -or !(Select-DynamicWallpaperContextTarget $Card)){return}
+  if(!$Card -or !$Card.Item.IsCloud -or ($Card.IsRemoteTheme -and (Show-DynamicConnectingNotice)) -or !(Select-DynamicWallpaperContextTarget $Card)){return}
   if($Card.IsRemoteTheme){Invoke-DynamicWorkAction Download $Card.Item}
   else{Request-DynamicCloudDownload $Card.Id}
 }
@@ -257,7 +281,9 @@ function Request-DynamicStudioDelete {
   $ui=$script:SkinManager
   $item=$ui.Selected
   if($ui.Busy -or !$item -or $item.IsCloud -or !$ui.Controls.DeleteButton.IsEnabled){return}
-  if($item.Kind -eq 'Theme'){
+  if($item.Kind -eq 'Theme' -and $item.Error){
+    Show-DynamicManagerConfirmation -Title ('移除“'+$item.Name+'”？') -Message '这件作品已损坏，或由更新版本的 CodexPage 创建。移除后不再显示，原文件会改名保留在本机。' -AcceptText '移除作品' -Action {Invoke-DynamicWorkAction Delete $item}.GetNewClosure()
+  }elseif($item.Kind -eq 'Theme'){
     $message=if($item.PresetKey){'将移除已下载的本地副本和编辑记录。以后可以重新下载原作，当前的编辑内容无法恢复。'}else{'作品将从本机删除，无法恢复。已经分享出去的 CodexPage 码仍然可以导入。'}
     Show-DynamicManagerConfirmation -Title ('删除“'+$item.Name+'”？') -Message $message -AcceptText '删除作品' -Action {Invoke-DynamicWorkAction Delete $item}.GetNewClosure()
   }else{
@@ -280,12 +306,13 @@ function Invoke-DynamicStudioShortcut {
       [void]$c.GallerySearch.Focus();$c.GallerySearch.SelectAll()
       return $true
     }
-    if($Key -eq 'V' -and !$Typing){$null=Invoke-DynamicManagerPaste;return $true}
+    if($Key -eq 'V' -and !$Typing){if(!(Show-DynamicConnectingNotice)){$null=Invoke-DynamicManagerPaste};return $true}
     return $false
   }
   if($Modifiers -ne 'None'){return $false}
-  if($Key -eq 'F5'){Update-DynamicManagerLibrary;return $true}
+  if($Key -eq 'F5'){if(!(Show-DynamicConnectingNotice)){Update-DynamicManagerLibrary};return $true}
   if($Key -in 'F2','Delete' -and $InGallery -and !$Typing){
+    if(Show-DynamicConnectingNotice){return $true}
     Update-DynamicManagerButtons
     $item=if($Key -eq 'F2'){$c.RenameButton}else{$c.DeleteButton}
     if($item.IsEnabled){$item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))}
@@ -315,7 +342,7 @@ function Initialize-DynamicStudioControls {
     $model=$script:SkinManager
     if(!$e.Delta -or $model.PageCount -le 1){return}
     $e.Handled=$true
-    if($model.Busy){$model.PageWheel=$null;return}
+    if(!(Test-DynamicManagerBrowsable)){$model.PageWheel=$null;return}
     $direction=-[Math]::Sign($e.Delta)
     $distance=[Math]::Abs($e.Delta)
     # A wheel sends whole detents of 120. A touchpad sends a stream of other sizes,
@@ -341,12 +368,28 @@ function Initialize-DynamicStudioControls {
   foreach($kind in 'All','Theme','Video','Image'){
     $c[($kind+'Filter')].Add_Click({param($sender,$e) Switch-DynamicManagerFilter ($sender.Name -replace 'Filter$','')})
   }
+  # Rebuilding a page takes longer than the pause between two keys. Wait for a short rest.
+  $searchTimer=[Windows.Threading.DispatcherTimer]::new()
+  $searchTimer.Interval=[timespan]::FromMilliseconds(200)
+  $searchTimer.Add_Tick({
+    $ui=$script:SkinManager
+    if(!$ui -or !(Test-DynamicManagerBrowsable)){return}
+    $ui.SearchTimer.Stop()
+    Update-DynamicManagerList
+  })
+  $ui.SearchTimer=$searchTimer
   $c.GallerySearch.Add_TextChanged({
     $ui=$script:SkinManager
     if($ui.Search -ceq $ui.Controls.GallerySearch.Text){return}
     $ui.Search=$ui.Controls.GallerySearch.Text
     $ui.PageIndex=0
-    Update-DynamicManagerList
+    $ui.SearchTimer.Stop()
+    if($ui.Search){
+      $c=$ui.Controls
+      $c.SearchHint.Visibility='Collapsed'
+      $c.ClearSearchButton.Visibility='Visible'
+      $ui.SearchTimer.Start()
+    }else{Update-DynamicManagerList}
   })
   $c.ClearSearchButton.Add_Click({$script:SkinManager.Controls.GallerySearch.Clear();[void]$script:SkinManager.Controls.GallerySearch.Focus()})
   $c.DensityButton.Add_Click({
@@ -437,7 +480,7 @@ function Initialize-DynamicStudioControls {
       if($c.GallerySearch.IsKeyboardFocusWithin -and $c.GallerySearch.Text){$c.GallerySearch.Clear();$e.Handled=$true}
       return
     }
-    if($ui.Busy -or $c.PreviewOverlay.Visibility -eq 'Visible'){return}
+    if(!(Test-DynamicManagerBrowsable) -or $c.PreviewOverlay.Visibility -eq 'Visible'){return}
     $typing=$c.GallerySearch.IsKeyboardFocusWithin
     $inGallery=$c.WallpaperList.IsKeyboardFocusWithin -or $c.Hero.IsKeyboardFocusWithin
     if(Invoke-DynamicStudioShortcut ([string]$e.Key) ([string][Windows.Input.Keyboard]::Modifiers) $typing $inGallery){
@@ -459,7 +502,7 @@ function Initialize-DynamicStudioControls {
     $small=$ui.Window.Width -lt 1100
     if($small -ne $ui.IsSmall){
       $ui.IsSmall=$small
-      if(!$ui.Busy -and $ui.VisibleItems.Count -and $ui.Controls.PreviewOverlay.Visibility -ne 'Visible'){Update-DynamicManagerList $ui.Selected.Id}
+      if((Test-DynamicManagerBrowsable) -and $ui.VisibleItems.Count -and $ui.Controls.PreviewOverlay.Visibility -ne 'Visible'){Update-DynamicManagerList $ui.Selected.Id}
     }
   })
   Update-DynamicStudioNavigation

@@ -12,8 +12,18 @@ function Initialize-DynamicDefaultWallpapers {
     $paths=Get-DynamicWallpaperPaths $StateRoot
     $marker=Join-Path $paths.Library 'defaults.json'
     Assert-DreamSkinNoReparseComponents -Path $marker
+    $state=$null
     if([IO.File]::Exists($marker)){
-      $state=[IO.File]::ReadAllText($marker)|ConvertFrom-Json
+      $text=[IO.File]::ReadAllText($marker)
+      try{$state=$text|ConvertFrom-Json}catch{}
+      # A power cut can leave this file empty or cut short. It only says whether the defaults
+      # were offered, so start it again instead of keeping the whole library closed for good.
+      if($state -isnot [pscustomobject]){
+        $state=$null
+        [IO.File]::Delete($marker)
+      }
+    }
+    if($state){
       if($state.schema -ne 1){throw '默认壁纸初始化记录无效。'}
       if($state.complete){return}
     }else{
@@ -54,15 +64,9 @@ function Initialize-DynamicDefaultWallpapers {
       $destination=Get-DynamicWallpaperDirectory $StateRoot $id
       if(-not [IO.Directory]::Exists($destination)){
         $source=Join-Path $bundle $id
-        $stage=Join-Path $paths.Staging ('default-'+$id)
+        # A folder of its own for every attempt. Remove-DynamicUnfinishedImports tidies up after one that was cut short.
+        $stage=Join-Path $paths.Staging ([guid]::NewGuid().ToString('N'))
         Ensure-DreamSkinManagedDirectory -Path $stage -Root $paths.Root
-        # A terminated first run can leave a partial copy. Reuse this owned,
-        # deterministic staging directory instead of accumulating large copies.
-        foreach($leftover in Get-ChildItem -LiteralPath $stage -Force){
-          Assert-DreamSkinNoReparseComponents -Path $leftover.FullName
-          if($leftover.PSIsContainer){throw '默认壁纸暂存目录含意外子目录。'}
-          [IO.File]::Delete($leftover.FullName)
-        }
         try{
           foreach($file in @('wallpaper.mp4','thumbnail.png')){
             $inputPath=Join-Path $source $file
@@ -97,6 +101,36 @@ function Get-DynamicWallpaperPaths {
     Ensure-DreamSkinManagedDirectory -Path $path -Root $root
   }
   [pscustomobject]@{ Root=$root; Library=$library; Items=(Join-Path $library 'items'); Staging=(Join-Path $library 'staging') }
+}
+
+function Remove-DynamicUnfinishedImports {
+  # An import that was cut short, for example by a power failure, leaves its working folder
+  # behind, up to 2 GB. It holds nothing but copies. A recent one may still be in use.
+  param([string]$StateRoot)
+  $limit=[datetime]::UtcNow.AddDays(-1)
+  $recent={param($entry) $entry.LastWriteTimeUtc -gt $limit -or $entry.CreationTimeUtc -gt $limit}
+  # The names that each kind of import writes in there. Any other file is not ours, so its folder stays.
+  # Versions up to 4.2.0 named the folders of cloud and packaged wallpapers after the wallpaper.
+  $entry='thumbnail\.png|item\.json|\.item\.json\.\d+\.[0-9a-f]{32}\.tmp'
+  $picture='png|jpg|jpeg|webp'
+  $names=@{
+    ''="source\.($picture|avif|bmp|tif|tiff|mp4|mov|m4v|wmv|avi|mkv|webm|gif|apng|flv|mpg|mpeg|ts|m2ts|ogv)|converted\.png|background\.mp4|wallpaper\.($picture|mp4)|$entry"
+    'cloud-'="wallpaper\.($picture|mp4)|$entry"
+    'default-'="wallpaper\.mp4|$entry"
+  }
+  # Not being able to tidy up must not keep the library closed.
+  try{$directories=[IO.DirectoryInfo]::new((Get-DynamicWallpaperPaths $StateRoot).Staging).GetDirectories()}catch{return}
+  foreach($directory in $directories){
+    if($directory.Name -cnotmatch '^(cloud-|default-|)[0-9a-f]{32}$'){continue}
+    $known='^('+$names[$Matches[1]]+')$'
+    if($directory.Attributes -band [IO.FileAttributes]::ReparsePoint -or (& $recent $directory)){continue}
+    try{
+      $entries=$directory.GetFileSystemInfos()
+      if(@($entries|Where-Object {$_ -isnot [IO.FileInfo] -or $_.Name -cnotmatch $known -or $_.Attributes -band [IO.FileAttributes]::ReparsePoint -or (& $recent $_)}).Count){continue}
+      foreach($file in $entries){$file.Delete()}
+      $directory.Delete()
+    }catch{}
+  }
 }
 
 function Invoke-DynamicWallpaperLock {
@@ -154,6 +188,8 @@ function Read-DynamicWallpaperItem {
     Assert-DreamSkinNoReparseComponents -Path $Directory
     $json=Join-Path $Directory 'item.json'
     Assert-DreamSkinNoReparseComponents -Path $json
+    # Find-DynamicWallpaperByHash leaves out larger ones as well.
+    if([IO.FileInfo]::new($json).Length -gt 1MB){throw '壁纸元数据格式无效。'}
     $entry=[IO.File]::ReadAllText($json) | ConvertFrom-Json -ErrorAction Stop
     if($entry.schema -cne 'codex-dynamic-skin-wallpaper/1' -or $entry.id -cne $Id -or $entry.kind -cnotin @('Image','Video')){throw '壁纸元数据格式无效。'}
     $item.Name=Assert-DynamicWallpaperName ([string]$entry.name)
@@ -243,6 +279,25 @@ function Get-DynamicWallpaperItems {
   @($items|Sort-Object @{Expression={if($ranks.ContainsKey($_.Id)){$ranks[$_.Id]}else{-1}}},@{Expression='ImportedAtUtc';Descending=$true})
 }
 
+function Find-DynamicWallpaperByHash {
+  # Importing asks this twice per file. Reading every entry in full takes seconds in a
+  # library of several hundred, so only entries that name the hash are read and verified.
+  param([string]$StateRoot,[string]$Kind,[string]$Sha256,[switch]$IncludeSource)
+  foreach($directory in [IO.DirectoryInfo]::new((Get-DynamicWallpaperPaths $StateRoot).Items).EnumerateDirectories()){
+    if($directory.Name -cnotmatch '^[0-9a-f]{32}$' -or $directory.Attributes -band [IO.FileAttributes]::ReparsePoint){continue}
+    # A linked or oversized record may lie outside the library or take minutes to read, so leave it
+    # out unread. Get-DynamicWallpaperPaths has already checked the folders above this one.
+    $record=[IO.FileInfo]::new((Join-Path $directory.FullName 'item.json'))
+    if(!$record.Exists -or $record.Attributes -band [IO.FileAttributes]::ReparsePoint -or $record.Length -gt 1MB){continue}
+    try{$text=[IO.File]::ReadAllText($record.FullName)}catch{continue}
+    if(!$text.Contains($Sha256)){continue}
+    $item=Read-DynamicWallpaperItem $directory.FullName $directory.Name
+    if(!$item.IsAvailable -or $item.External -or $item.SourceBound -or $item.Kind -ne $Kind){continue}
+    if($item.Sha256 -ne $Sha256 -and !($IncludeSource -and ($text|ConvertFrom-Json).sourceSha256 -eq $Sha256)){continue}
+    if((Get-FileHash -LiteralPath $item.MediaPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $item.Sha256){return $item}
+  }
+}
+
 function Switch-DynamicWallpaperOrder {
   param([string]$StateRoot,[string]$FirstId,[string]$SecondId)
   Invoke-DynamicWallpaperLock $StateRoot {
@@ -306,10 +361,10 @@ function Complete-DynamicWallpaperImport {
   if(-not $directory.StartsWith($paths.Staging+'\',[StringComparison]::OrdinalIgnoreCase)){throw '导入暂存位置无效。'}
   $displayName=Assert-DynamicWallpaperName $Name
   Invoke-DynamicWallpaperLock $StateRoot {
-    $existing=@(Get-DynamicWallpaperItems $StateRoot | Where-Object { -not $_.External -and -not $_.SourceBound -and -not $Prepared.SourceDependencies -and $_.IsAvailable -and $_.Kind -eq $Prepared.Kind -and $_.Sha256 -eq $Prepared.Sha256 -and (Get-FileHash -LiteralPath $_.MediaPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $Prepared.Sha256 })
-    if($existing.Count -gt 0){
+    $existing=if(-not $Prepared.SourceDependencies){Find-DynamicWallpaperByHash $StateRoot $Prepared.Kind $Prepared.Sha256}
+    if($existing){
       $source='Local';if($Prepared.ImportSource){$source=$Prepared.ImportSource}
-      return [pscustomobject]@{Item=(Add-DynamicWallpaperSource $StateRoot $existing[0].Id $source);AlreadyExists=$true}
+      return [pscustomobject]@{Item=(Add-DynamicWallpaperSource $StateRoot $existing.Id $source);AlreadyExists=$true}
     }
     $id=[guid]::NewGuid().ToString('N')
     $extension=[IO.Path]::GetExtension($Prepared.Path).ToLowerInvariant()
@@ -355,29 +410,29 @@ function Import-DynamicWallpaper {
   param([string]$SourcePath,[ValidateSet('Image','Video')][string]$Kind,[string]$StateRoot,[scriptblock]$Report,[ValidateSet('Local','WallpaperEngine')][string]$Source='Local')
   if([IO.Path]::GetExtension($SourcePath) -in @('.gif','.apng')){$Kind='Video'}
   $paths=Get-DynamicWallpaperPaths $StateRoot
-  Assert-DreamSkinNoReparseComponents -Path $SourcePath
   $sourceInfo=Get-Item -LiteralPath $SourcePath -ErrorAction Stop
   $sourceLimit=10MB;if($Kind -eq 'Video'){$sourceLimit=2GB}
   Assert-DynamicImportFileSize $sourceInfo $sourceLimit
-  $sourceHash=(Get-FileHash -LiteralPath $SourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
-  foreach($existing in Get-DynamicWallpaperItems $StateRoot){
-    if($existing.IsAvailable -and -not $existing.External -and -not $existing.SourceBound -and $existing.Kind -eq $Kind){
-      $metadata=Join-Path (Split-Path $existing.MediaPath) 'item.json'
-      $entry=[IO.File]::ReadAllText($metadata)|ConvertFrom-Json
-      if(-not $existing.External -and ($existing.Sha256 -eq $sourceHash -or $entry.sourceSha256 -eq $sourceHash) -and (Get-FileHash -LiteralPath $existing.MediaPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $existing.Sha256){
-        return [pscustomobject]@{Item=(Add-DynamicWallpaperSource $StateRoot $existing.Id $Source);AlreadyExists=$true}
-      }
-    }
-  }
   $prepared=$null
   try {
+    # Reading alone can take minutes: up to 2 GB from a slow disk or from OneDrive. Everything
+    # until Complete-DynamicMediaConversion can be cancelled, because the library stays as it is.
+    if($script:DynamicMediaDownload){$script:DynamicMediaDownload.Converting=[Diagnostics.Stopwatch]::StartNew()}
+    $sourceHash=Get-DynamicImportHash $sourceInfo.FullName
+    $existing=Find-DynamicWallpaperByHash $StateRoot $Kind $sourceHash -IncludeSource
+    if($existing){
+      Complete-DynamicMediaConversion
+      return [pscustomobject]@{Item=(Add-DynamicWallpaperSource $StateRoot $existing.Id $Source);AlreadyExists=$true}
+    }
     $prepared=New-DynamicPreparedMedia -SourcePath $SourcePath -Kind $Kind -StateRoot $StateRoot -PreparationRoot $paths.Staging -Report $Report
     $prepared|Add-Member -NotePropertyName ImportSource -NotePropertyValue $Source
     $name=[IO.Path]::GetFileNameWithoutExtension($SourcePath)
     # Long source filenames still produce a usable editable display name.
     if($name.Length -gt 120){$name=$name.Substring(0,120);if([char]::IsHighSurrogate($name[$name.Length-1])){$name=$name.Substring(0,$name.Length-1)}}
+    Complete-DynamicMediaConversion
     Complete-DynamicWallpaperImport $StateRoot $prepared $name $Report
   } finally {
+    if($script:DynamicMediaDownload){$script:DynamicMediaDownload.Converting=$null}
     if($prepared){
       $directory=[IO.Path]::GetFullPath((Split-Path $prepared.Path -Parent))
       if($directory.StartsWith($paths.Staging+'\',[StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $directory)){
@@ -413,9 +468,11 @@ function Import-DynamicWallpaperBatch {
       if(!$outcome.FirstId){$outcome.FirstId=$result.Item.Id}
       if($result.AlreadyExists){$outcome.Known++}else{$outcome.Added++}
     }catch{
-      if($total -eq 1){throw}
+      # A single file explains its own failure, unless others were skipped with it.
+      if($total -eq 1 -and !($Cancellation -and $Cancellation.Ignored)){throw}
       if(Test-DynamicOperationCancelled $_.Exception){
-        $outcome.Cancelled=$true;$outcome.Skipped=$total-$index
+        # Stopping during a conversion ends the batch like stopping between two files.
+        $outcome.Cancelled=!$Cancellation.Stop;$outcome.Skipped=$total-$index
         break
       }
       $failure=Get-DynamicUserFailure $_.Exception Import
@@ -455,7 +512,7 @@ function Get-DynamicWallpaperStatus {
     } else {
       $active=Join-Path $StateRoot 'active-theme'
       if(-not (Test-Path -LiteralPath $active -PathType Container)){return $status}
-      $theme=Read-DreamSkinTheme -ThemeDirectory $active
+      $theme=Read-DreamSkinTheme -ThemeDirectory $active -SkipImageMetadata
       $hash=(Get-FileHash -LiteralPath $theme.ImagePath -Algorithm SHA256).Hash.ToLowerInvariant()
       $matches=@($items|Where-Object { $_.Kind -eq 'Image' -and $_.Sha256 -eq $hash -and $(if($theme.Theme.externalSource){$_.External -and $_.MediaPath -ieq $theme.ImagePath}elseif($theme.Theme.steamCacheId){$_.SourceBound -and $_.Id -eq $theme.Theme.steamCacheId}else{-not $_.External -and -not $_.SourceBound}) })
     }
@@ -545,7 +602,8 @@ function Remove-DynamicWallpaper {
   param([string]$StateRoot,[string]$Id)
   Invoke-DynamicWallpaperLock $StateRoot {
     $directory=Get-DynamicWallpaperDirectory $StateRoot $Id
-    $status=Get-DynamicWallpaperStatus $StateRoot
+    # Only this entry matters here. Reading the whole library would take seconds.
+    $status=Get-DynamicWallpaperStatus $StateRoot -Items @(Get-DynamicWallpaperItem $StateRoot $Id)
     if($status.Error){throw ('无法确认当前背景，暂不能删除：'+$status.Error)}
     if($status.CurrentId -eq $Id){throw '请先应用其他壁纸或恢复原始外观，再删除当前壁纸。'}
     $video=Read-DynamicCurrentVideo $StateRoot

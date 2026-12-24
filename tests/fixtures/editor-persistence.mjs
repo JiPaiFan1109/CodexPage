@@ -20,7 +20,7 @@ async function open(name, layers = [text]) {
   const root = join(output, name); await mkdir(root, { recursive: true });
   const store = createWorkStore(root);
   const { id } = await store.create({ v:1, meta:{ name }, theme:{}, layers });
-  const gate = Promise.withResolvers(), log = [];
+  const gate = Promise.withResolvers(), log = [], disk = { full:false };
   const delayed = Promise.withResolvers();
   const session = createEditorSession({ store, workId:id, getAppearance:() => ({ theme:'day', reducedMotion:true }),
     importAsset(){ throw Error('none'); }, getCatalog:() => ({ downloads:[{ key:'bit', name:'研习室' }] }),
@@ -38,6 +38,7 @@ async function open(name, layers = [text]) {
   await page.exposeFunction('sendToEditor', async m => {
     if (m.type === 'editor.closeResult') { log.push({ at:Date.now(), ...m.payload }); return null; }
     if (name === 'timeout' && m.type === 'editor.close') await delayed.promise;
+    if (disk.full && m.type === 'work.save') return { v:1, re:m.id, ok:false, error:{ code:'io-failed', message:'无法读取或保存作品，请重试。' } };
     const reply = await session.receive(origin, JSON.stringify(m));
     if (reply?.payload?.closed) log.push({ at:Date.now(), hostClosesWindow:true });
     return reply;
@@ -46,8 +47,9 @@ async function open(name, layers = [text]) {
     chrome.webview.postMessage = async m => { const data = await sendToEditor(m); if (data) chrome.webview.dispatchEvent(new MessageEvent('message', { data })); };
     ${adapter}` });
   await page.goto(origin); await page.waitForFunction(() => window.minecodexHostReady);
-  return { page, store, id, gate, delayed, log, stored: async () => (await store.load(id)).work,
-    requestClose: () => page.evaluate(() => chrome.webview.dispatchEvent(new MessageEvent('message', { data:{ v:1, type:'host.requestClose', payload:{ token:'t' } } }))) };
+  const tell = (type, payload = {}) => page.evaluate(data => chrome.webview.dispatchEvent(new MessageEvent('message', { data })), { v:1, type, payload });
+  return { page, store, id, gate, delayed, log, disk, stored: async () => (await store.load(id)).work,
+    requestClose: () => tell('host.requestClose', { token:'t' }), stay: () => tell('host.closeCancelled') };
 }
 const startDownload = async p => { await p.evaluate(() => { S.qopen='theme'; renderQuick(); }); await p.locator('#quick [data-look="bit"]').click(); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -174,6 +176,23 @@ try {
     assert.equal((await e.stored()).layers[0].props.text,'下载中的修改');
     e.gate.resolve();
     console.log('PASS download + X',Date.now()-start);
+  }
+  {
+    const e = await open('failed-close');
+    e.disk.full = true;
+    await e.page.evaluate(() => { W().layers[0].props.text='还没决定要不要的修改'; draw(); save(); });
+    await e.requestClose();
+    for(let i=0;i<100&&!e.log.length;i++)await wait(40);
+    assert.equal(e.log[0].saved,false);
+    e.disk.full = false;
+    await wait(7000);
+    assert.equal((await e.stored()).layers[0].props.text,'草稿','saved while the user was asked whether to give the changes up');
+    const answered = Date.now();
+    await e.stay();
+    while ((await e.stored()).layers[0].props.text==='草稿' && Date.now()-answered<9000) await wait(100);
+    assert.equal((await e.stored()).layers[0].props.text,'还没决定要不要的修改','staying did not resume the save');
+    console.log('PASS failed save waits for the answer of the user');
+    await e.page.close();
   }
   {
     const e = await open('timeout');

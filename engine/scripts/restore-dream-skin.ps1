@@ -15,19 +15,20 @@ $PortExplicit = $PSBoundParameters.ContainsKey('Port')
 . (Join-Path $PSScriptRoot 'theme-windows.ps1')
 . (Join-Path $PSScriptRoot 'localization-windows.ps1')
 . (Join-Path $PSScriptRoot 'video-windows.ps1')
+. (Join-Path $PSScriptRoot 'multi-instance.ps1')
 
 function Test-DreamSkinNativeReopen {
-  param($Codex,[int]$Port)
+  param($Codex,[int]$Port,[int[]]$Preserve)
   # Package activation can throw even though Windows is still creating the app.
   # Only accept one identifiable, ordinary main process from the registered package.
   for($check=0;$check -lt 4;$check++){
     if($check){Start-Sleep -Milliseconds 200}
-    $live=@(Get-DreamSkinCodexProcesses -Codex $Codex)
+    $live=@(Get-DreamSkinCodexProcessesExcept -Codex $Codex -PreserveProcessIds $Preserve)
     if(-not $live.Count){continue}
     $main=@(Get-DreamSkinCodexMainProcesses -Processes $live)
     if($main.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace($main[0].CommandLine) -and
       $main[0].CommandLine -notmatch '(?i)--(?:type|remote-debugging-[\w-]+)(?:[=\s"]|$)' -and
-      -not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)){return $true}
+      -not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex -PreserveProcessIds $Preserve)){return $true}
     throw 'A Codex process appeared during activation but an ordinary session could not be verified.'
   }
   return $false
@@ -89,9 +90,13 @@ try {
     }
   }
   $relaunchCodex = if ($null -ne $currentCodex) { $currentCodex } else { $codex }
-  $restoreProcesses = @(if ($null -ne $codex) { Get-DreamSkinCodexProcesses -Codex $codex })
+  $allProcesses = @(if ($null -ne $codex) { Get-DreamSkinCodexProcesses -Codex $codex })
+  $sessionPort = if ($PortExplicit -or ($null -ne $state -and $state.port)) { $Port } else { 0 }
+  $restoreProcesses = @(Select-DreamSkinWallpaperProcesses -Processes $allProcesses -StateRoot $StateRoot -SessionPort $sessionPort -AllowSingle)
+  # The other Codex keeps running. It is not closed, not waited for and not taken for the reopened one.
+  $keptIds = @($allProcesses | Where-Object { $restoreProcesses -notcontains $_ } | ForEach-Object { [int]$_.ProcessId })
   $codexRunning = $restoreProcesses.Count -gt 0
-  $portOwnedByCodex = $null -ne $codex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $codex)
+  $portOwnedByCodex = $null -ne $codex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $codex -PreserveProcessIds $keptIds)
   if ($portOwnedByCodex -and -not $codexRunning) {
     throw 'A Codex-owned listener exists without a manageable Codex process; state was preserved.'
   }
@@ -100,15 +105,15 @@ try {
   }
 
   $shouldCloseCodex = $codexRunning
-  $forceAuthorized = [bool]$ForceRestart
   if ($shouldCloseCodex -and $PromptRestart) {
-    $restartMessage = if ($NoRelaunch) {
+    $restartMessage = if ($keptIds.Count) {
+      Get-DreamSkinText -Key 'RestoreCloseBeside' -Language $language
+    } elseif ($NoRelaunch) {
       Get-DreamSkinText -Key 'RestoreCloseNoRelaunch' -Language $language
     } else {
       Get-DreamSkinText -Key 'RestoreClose' -Language $language
     }
-    $forceAuthorized = Confirm-DreamSkinRestart -Message $restartMessage -Purpose $(if($NoRelaunch){'Close'}else{'Restore'})
-    if (-not $forceAuthorized) {
+    if (-not (Confirm-DreamSkinRestart -Message $restartMessage -Purpose $(if($NoRelaunch -or $keptIds.Count){'Close'}else{'Restore'}))) {
       Write-Host (Get-DreamSkinText -Key 'RestoreCancelled' -Language $language)
       if ($ResultToken) {
         Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category cancelled -AppearanceRecovery retained
@@ -131,7 +136,9 @@ try {
   try {
     if ($shouldCloseCodex) {
       $restoreCategory = 'restore-close-failed'
-      Stop-DreamSkinCodex -Codex $codex -ExpectedProcesses $restoreProcesses -AllowForce:$forceAuthorized
+      # The prompt was accepted if there was one. It does not end a window that stays open, -ForceRestart does.
+      Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $keptIds -ExpectedProcesses $restoreProcesses `
+        -AllowForce:$ForceRestart -AllowForceWhenHidden:$PromptRestart
       if ($portOwnedByCodex -and -not (Wait-DreamSkinPortAvailable -Port $Port -TimeoutSeconds 5)) {
         throw "Port $Port is still listening after Codex closed; state was preserved for inspection."
       }
@@ -187,8 +194,8 @@ try {
     $restoreError = $_
     if ($shouldCloseCodex -and -not $NoRelaunch -and $null -ne $relaunchCodex) {
       try {
-        if (@(Get-DreamSkinCodexProcesses -Codex $codex).Count -eq 0 -and
-          (-not $savedIsDifferent -or @(Get-DreamSkinCodexProcesses -Codex $relaunchCodex).Count -eq 0) -and
+        # When Skydive has opened an ordinary Codex already, this only brings it forward.
+        if (-not (Test-DreamSkinCodexStillOpen -Codex $codex -Processes $restoreProcesses) -and
           (Test-Path -LiteralPath $relaunchCodex.Executable -PathType Leaf)) {
           $null = Start-DreamSkinCodex -Codex $relaunchCodex
         }
@@ -211,7 +218,7 @@ try {
       } catch {
         $activationError = $_
         $restoreCategory = 'restore-session-uncertain'
-        if(Test-DreamSkinNativeReopen -Codex $relaunchCodex -Port $Port){break}
+        if(Test-DreamSkinNativeReopen -Codex $relaunchCodex -Port $Port -Preserve $keptIds){break}
         $restoreCategory = 'restore-relaunch-failed'
         if($attempt -eq 2){throw $activationError}
       }

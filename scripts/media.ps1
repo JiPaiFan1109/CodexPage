@@ -43,12 +43,17 @@ function Wait-DynamicMediaTask {
   param($Task,$Operation,[scriptblock]$Report,[ValidateRange(1,600)][int]$TimeoutSeconds=60)
   $watch=[Diagnostics.Stopwatch]::StartNew()
   while(-not $Task.IsCompleted){
-    if($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds){
+    try{
+      Assert-DynamicImportActive
+      if($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds){throw [TimeoutException]::new('媒体读取超时，请检查文件或磁盘后重试。')}
+    }catch{
+      $failure=$_
       try{$Operation.Cancel()}catch{}
-      throw [TimeoutException]::new('媒体读取超时，请检查文件或磁盘后重试。')
+      throw $failure
     }
     if($Report){& $Report '正在读取文件，请稍候…'}
-    Start-Sleep -Milliseconds 200
+    # Most of these finish within milliseconds. A thumbnail waits for five of them.
+    $null=([IAsyncResult]$Task).AsyncWaitHandle.WaitOne(200)
   }
   return $Task.GetAwaiter().GetResult()
 }
@@ -115,7 +120,27 @@ function Test-DynamicVideoDirectImport {
     $profile=Wait-DynamicWinRT ([Windows.Media.MediaProperties.MediaEncodingProfile]::CreateFromFileAsync($file)) ([Windows.Media.MediaProperties.MediaEncodingProfile])
     $video=$profile.Video
     return ($profile.Container.Subtype -eq 'MPEG4' -and $video.Subtype -eq 'H264' -and $video.Width -gt 0 -and $video.Width -le 1920 -and $video.Height -gt 0 -and $video.Height -le 1080 -and $video.FrameRate.Denominator -gt 0 -and ($video.FrameRate.Numerator/$video.FrameRate.Denominator) -le 60 -and ($null -eq $profile.Audio -or $profile.Audio.Subtype -eq 'AAC'))
-  }catch{return $false}
+  }catch{
+    if(Test-DynamicOperationCancelled $_.Exception){throw}
+    return $false
+  }
+}
+
+function Get-DynamicImageExtension {
+  # Browsers and chat programs often save a picture under the extension of another format.
+  # Everything after this step goes by the extension, so take it from the content.
+  param([IO.Stream]$Stream, [string]$Extension)
+  $head = [byte[]]::new(12)
+  $null = $Stream.Read($head, 0, $head.Length)
+  $Stream.Position = 0
+  switch -Regex -CaseSensitive ([Text.Encoding]::GetEncoding(28591).GetString($head)) {
+    '^\x89PNG\r\n' { return '.png' }
+    '^\xFF\xD8\xFF' { if ($Extension -eq '.jpeg') { return $Extension }; return '.jpg' }
+    '^RIFF[\s\S]{4}WEBP' { return '.webp' }
+    '^[\s\S]{4}ftypavi[fs]' { return '.avif' }
+  }
+  if ($Extension -eq '.jfif') { return '.jpg' }
+  return $Extension
 }
 
 function New-DynamicPreparedMedia {
@@ -125,9 +150,9 @@ function New-DynamicPreparedMedia {
   $limit = 10MB; if ($Kind -eq 'Video') { $limit = 2GB }
   $file = Get-Item -LiteralPath $source -ErrorAction Stop
   Assert-DynamicImportFileSize $file $limit
-  Assert-DreamSkinNoReparseComponents -Path $source
+  # The user chose this file and it is only read, so it may lie behind a folder link or in OneDrive.
   $ext = $file.Extension.ToLowerInvariant()
-  if ($Kind -eq 'Image' -and $ext -notin @('.png','.jpg','.jpeg','.webp','.bmp','.tif','.tiff','.avif')) { throw '图片支持 PNG、JPEG、WebP、BMP、TIFF、AVIF。' }
+  if ($Kind -eq 'Image' -and $ext -notin @('.png','.jpg','.jpeg','.jfif','.webp','.bmp','.tif','.tiff','.avif')) { throw '图片支持 PNG、JPEG、WebP、BMP、TIFF、AVIF。' }
   if ($Kind -eq 'Video' -and $ext -notin @('.mp4','.mov','.m4v','.wmv','.avi','.mkv','.webm','.gif','.apng','.flv','.mpg','.mpeg','.ts','.m2ts','.ogv')) { throw '不支持此媒体扩展名。' }
   $mediaRoot = Join-Path ([IO.Path]::GetFullPath($StateRoot)) 'media'
   if ($PreparationRoot) {
@@ -139,14 +164,15 @@ function New-DynamicPreparedMedia {
   Ensure-DreamSkinManagedDirectory -Path $directory -Root $StateRoot
   try {
   # One locked handle and a bounded buffer prevent growth or replacement during copy.
-  $snapshot = Join-Path $directory ('source' + $ext)
   $inputStream = [IO.File]::Open($source, 'Open', 'Read', 'Read')
   try {
     if ($inputStream.Length -gt $limit) { throw '媒体大小在复制前发生变化。' }
+    if ($Kind -eq 'Image') { $ext = Get-DynamicImageExtension $inputStream $ext }
+    $snapshot = Join-Path $directory ('source' + $ext)
     $output = [IO.File]::Create($snapshot)
-    try { $buffer = New-Object byte[] 65536; $total = 0L; while (($count = $inputStream.Read($buffer,0,$buffer.Length)) -gt 0) { $total += $count; if ($total -gt $limit) { throw '媒体超过大小限制。' }; $output.Write($buffer,0,$count) } } finally { $output.Dispose() }
+    try { $buffer = New-Object byte[] 1MB; $total = 0L; while (($count = $inputStream.Read($buffer,0,$buffer.Length)) -gt 0) { Assert-DynamicImportActive; $total += $count; if ($total -gt $limit) { throw '媒体超过大小限制。' }; $output.Write($buffer,0,$count) } } finally { $output.Dispose() }
   } finally { $inputStream.Dispose() }
-  $sourceSha256=(Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sourceSha256=Get-DynamicImportHash $snapshot
   if ($Kind -eq 'Image') {
     $ready=$snapshot
     if($ext -in @('.bmp','.tif','.tiff','.avif')){
@@ -273,7 +299,15 @@ function Invoke-DynamicBackgroundTransaction {
   } finally { Exit-DreamSkinOperationLock -Mutex $lock }
   try { & $Apply } catch {
     $failure = $_
-    $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 20000
+    # A start from the shortcut can hold the lock for half a minute.
+    try { $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 60000 } catch {
+      # Keep $backup: it is the only copy of the previous wallpaper. The new one is still
+      # selected, so this is no clean cancellation either.
+      $cause = if(Test-DynamicOperationCancelled $failure.Exception){$null}else{$failure.Exception}
+      $unrestored = [InvalidOperationException]::new("新背景应用失败：$failure；原壁纸未能恢复：$_",$cause)
+      $unrestored.Data['UserMessageCode'] = 'B08'
+      throw $unrestored
+    }
     try {
       Assert-DreamSkinNoReparseComponents -Path $active
       Assert-DreamSkinNoReparseComponents -Path $video

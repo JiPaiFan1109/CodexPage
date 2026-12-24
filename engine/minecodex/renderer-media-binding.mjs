@@ -123,9 +123,12 @@ export async function attachRendererMediaBinding(session, { contextId, worldName
       ok = true;
     } catch { /* Send a generic failure without exposing host paths. */ }
     finally { busy = false; }
-    await reply(message.ticket, ok, value);
+    try { await reply(message.ticket, ok, value); }
+    catch { closeReader(); }
   }
-  const onCall = event => { void called(event).catch(() => { void dispose(); }); };
+  // A page that was stuck for a while can miss one answer. It gives up on that request
+  // by itself, and the way to the task file must stay open for the next one.
+  const onCall = event => { void called(event).catch(() => {}); };
   const onDestroyed = event => { if (event.executionContextId === contextId) detach(); };
   function detach() {
     if (disposed) return;

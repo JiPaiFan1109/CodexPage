@@ -79,10 +79,15 @@ try {
         window.failures = [];
         const source = document.createElement('canvas');
         source.width = source.height = 2048;
+        const pen = source.getContext('2d');
+        pen.fillStyle = '#4169b8';
+        pen.fillRect(0, 0, 2048, 2048);
+        pen.fillStyle = '#ffd27a';
+        pen.fillRect(512, 512, 1024, 1024);
         window.large = await createImageBitmap(source);
         const work = { v: 1, meta: {}, theme: {}, assets: [{ id: 'am', kind: 'image' }], layers: [
           { type: 'todo', id: 'tasks', x: 10, y: 10, w: 30, scenes: ['home', 'chat'] },
-          ...Array.from({ length: 5 }, (_, i) => ({ type: 'media', id: 'm' + i, scenes: ['chat'], props: { asset: 'am' } })),
+          ...Array.from({ length: 5 }, (_, i) => ({ type: 'media', id: 'm' + i, scenes: ['chat'], x: i * 20, y: 0, w: 20, h: 60, props: { asset: 'am' } })),
         ] };
         await entry.apply(work, { ...options, resolveBitmap: () => large, onError: e => failures.push(e.message) });
         window.gotoChat = chat => {
@@ -91,20 +96,34 @@ try {
           entry.refresh();
         };
       });
+      // Every layer has a canvas of its own. Together they would be too large, so all of them become smaller.
+      await page.evaluate(() => gotoChat(true));
+      await tick();
+      const copies = await page.evaluate(() => Array.from(document.querySelectorAll('[data-minecodex-layer^="m"] canvas'), canvas => {
+        const { width, height } = canvas, pen = canvas.getContext('2d');
+        return [width, height, ...pen.getImageData(width / 2, height / 2, 1, 1).data.slice(0, 3), ...pen.getImageData(9, 9, 1, 1).data.slice(0, 3)];
+      }));
+      assert.deepEqual(copies, Array(5).fill([1831, 1831, 255, 210, 122, 65, 105, 184]));
+      assert.deepEqual(await page.evaluate(() => failures), []);
+      checks.copies = copies[0];
+      await page.screenshot({ path: join(output, 'copies.png') });
+      // A picture that cannot be drawn leaves the previous scene in place.
+      await page.evaluate(() => { gotoChat(false); large.close(); });
+      await tick();
       await page.locator('.mct-input').fill('unfinished');
       await page.evaluate(() => { window.priorTask = document.activeElement; gotoChat(true); });
       for (let i = 0; i < 12; i++) {
         await page.evaluate(() => { document.querySelector('section').textContent += 'x'; entry.refresh(); });
         await tick();
       }
-      assert.deepEqual(await page.evaluate(() => failures), ['Static layer bitmap budget exceeded']);
+      assert.deepEqual(await page.evaluate(() => failures), ['Expected an open ImageBitmap']);
       assert.ok(await page.evaluate(() => priorTask.isConnected && priorTask.value === 'unfinished' && priorTask === document.activeElement));
       await page.evaluate(() => gotoChat(false));
       await tick();
       await page.evaluate(() => gotoChat(true));
       await tick();
       assert.equal(await page.evaluate(() => failures.length), 2);
-      await page.evaluate(() => { entry.dispose(); large.close(); });
+      await page.evaluate(() => entry.dispose());
       checks.sceneRollback = 'one error per input, live draft and focus preserved';
       await page.evaluate(async contract => {
         gotoChat(false);

@@ -320,8 +320,8 @@ function Save-DynamicCloudWallpaper {
     $library = Get-DynamicWallpaperPaths $StateRoot
     $destination = Get-DynamicWallpaperDirectory $StateRoot $Id
     if ([IO.Directory]::Exists($destination)) { return }
-    $stage = Join-Path $library.Staging ('cloud-' + $Id)
-    if ([IO.Directory]::Exists($stage)) { Assert-DreamSkinNoReparseComponents -Path $stage; Remove-Item -LiteralPath $stage -Recurse -Force }
+    # A folder of its own for every attempt. Remove-DynamicUnfinishedImports tidies up after one that was cut short.
+    $stage = Join-Path $library.Staging ([guid]::NewGuid().ToString('N'))
     Ensure-DreamSkinManagedDirectory -Path $stage -Root $library.Root
     try {
       $mediaFile = 'wallpaper.' + $entry.Extension

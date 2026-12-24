@@ -26,6 +26,12 @@ foreach($apply in @($false,$true)){
   if(-not $apply -and $script:observed -notcontains '--verify'){throw 'Open must verify the current revision'}
 }
 if($script:monitorStarts -ne 2){throw 'Successful fast paths must start the instance monitor'}
+function Write-DreamSkinUtf8FileAtomically {throw 'verify.log is busy'}
+$ResultToken='123';$script:result=$null
+& ([scriptblock]::Create($branch[0].Extent.Text.Replace('exit 0','return'))) 3>$null
+if($script:result -ne 'success'){throw 'A busy log failed a verified wallpaper'}
+function Write-DreamSkinUtf8FileAtomically {}
+$script:monitorStarts=$script:intentWrites=2
 $script:watcherStopped=$true;$ResultToken='123';$script:result=$null
 & ([scriptblock]::Create($branch[0].Extent.Text.Replace('exit 0','return')))
 if($script:result -eq 'success'){throw 'Exited watcher must fall back instead of reporting success'}

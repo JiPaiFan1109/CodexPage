@@ -178,9 +178,16 @@ function Invoke-DynamicManagerCardSwap {
 function Open-DynamicStudioSelection {
   $ui=$script:SkinManager
   $item=$ui.Selected
-  if($ui.Busy -or !$item -or !$item.IsAvailable){return}
-  if($item.Kind -eq 'Theme' -and $item.Work){
-    Invoke-DynamicWorkAction Edit $item
+  if(!(Test-DynamicManagerBrowsable) -or !$item){return}
+  if(!$item.IsAvailable){
+    $why=if($item.IsCloud -and $ui.CloudProgress -and $ui.CloudProgress.ContainsKey($item.Id)){'正在下载，完成后即可使用。'}
+      elseif($item.IsCloud){'还没有下载。点击卡片上的下载按钮，完成后即可使用。'}
+      elseif($item.Error -eq 'validation-failed'){'这件作品已损坏，或由更新版本的 CodexPage 创建，暂时无法打开。'}
+      elseif($item.Kind -eq 'Theme'){'作品暂时无法读取，请按 F5 重试。'}
+      else{Get-DynamicUserErrorMessage $item.Error Preview}
+    Show-DynamicManagerToast $why Info
+  }elseif($item.Kind -eq 'Theme' -and $item.Work){
+    if(!(Show-DynamicConnectingNotice)){Invoke-DynamicWorkAction Edit $item}
   }else{Show-DynamicCodexPreview}
 }
 
@@ -202,13 +209,23 @@ function Update-DynamicDropHint {
     # Asking Explorer for the list again on every mouse move is slow. Folders are
     # opened only once they are dropped.
     $paths=try{[string[]]$Data.GetData([Windows.DataFormats]::FileDrop)}catch{@()}
-    $ui.DropFiles=@($paths|Where-Object {$_ -and ((Get-DynamicImportKind $_) -or [IO.Directory]::Exists($_))}).Count
+    # Counting stops at the limit: thousands of dragged files must not hold up the pointer.
+    $kinds=Get-DynamicImportKinds
+    $ui.DropFiles=0
+    foreach($path in $paths){
+      if($ui.DropFiles -gt $script:DynamicImportLimit){break}
+      if($path -and ($kinds.ContainsKey([IO.Path]::GetExtension($path)) -or [IO.Directory]::Exists($path))){$ui.DropFiles++}
+    }
   }
   $ready=Test-DynamicImportReady
-  $accepted=$ready -and $ui.DropFiles -gt 0
+  $tooMany=$ui.DropFiles -gt $script:DynamicImportLimit
+  $accepted=$ready -and $ui.DropFiles -gt 0 -and !$tooMany
   if(!$ready){
     $title='现在还不能导入'
-    $detail='请先完成当前操作，再把文件拖进来。'
+    $detail=if($ui.Busy -and (Test-DynamicManagerBrowsable)){'正在连接 Codex，连接完成后再把文件拖进来。'}else{'请先完成当前操作，再把文件拖进来。'}
+  }elseif($tooMany){
+    $title='一次最多导入 {0} 个文件' -f $script:DynamicImportLimit
+    $detail='这次拖入的文件太多，请分批拖入。'
   }elseif(!$accepted){
     $title='这些文件不能作为壁纸'
     $detail='支持 JPG、PNG、WebP、MP4、MOV、GIF 等格式。'
@@ -267,7 +284,7 @@ function Initialize-DynamicManagerDrag {
     $region=Get-DynamicDragRegion $e.OriginalSource
     $ui.DragGesture=$null
     $ui.SuppressPreview=$false
-    if($region.Kind -eq 'Excluded' -or ($region.Kind -eq 'Card' -and $ui.Busy)){return}
+    if($region.Kind -eq 'Excluded' -or ($region.Kind -eq 'Card' -and !(Test-DynamicManagerBrowsable))){return}
     $point=$e.GetPosition($ui.Window)
     $ui.DragGesture=@{WasSelected=($region.Kind -eq 'Card' -and $region.Card.IsSelected)
     Region=$region
@@ -303,7 +320,7 @@ function Initialize-DynamicManagerDrag {
       [Windows.Input.Mouse]::Capture($null)|Out-Null
       $card=$gesture.Region.Card
       $ui.Controls.WallpaperList.SelectedItem=$card.Content
-      if($card.Content.Item.IsCloud -or $card.Content.Item.Kind -eq 'Theme' -or ($ui.Sort -and $ui.Sort -ne 'Default')){return}
+      if($ui.Busy -or $card.Content.Item.IsCloud -or $card.Content.Item.Kind -eq 'Theme' -or ($ui.Sort -and $ui.Sort -ne 'Default')){return}
       $data=New-Object Windows.DataObject
       $data.SetData('CodexWallpaperId',[string]$card.Content.Id)
       $card.Opacity=0.6

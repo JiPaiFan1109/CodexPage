@@ -96,9 +96,11 @@ test('the file is offered through a file input of the verified document, and a r
   const session = Object.create(CdpSession.prototype);
   const calls = [];
   session.closed = false;
-  session.send = async (method, params) => {
+  const waits = new Map();
+  session.send = async (method, params, timeoutMs) => {
     calls.push([method, params]);
     if (method === 'Runtime.callFunctionOn') {
+      waits.set(params.functionDeclaration, timeoutMs);
       return params.functionDeclaration.includes('createElement("input")') ? { result: { objectId: 'input' } } : { result: { value: true } };
     }
     if (method === 'Runtime.evaluate') return { result: { objectId: 'document' } };
@@ -106,6 +108,10 @@ test('the file is offered through a file input of the verified document, and a r
   };
   const pinned = await session.pinDocument(() => true);
   assert.equal(await pinned.withFile('C:\\library\\a.mp4', attachVideoFile, 1, 'key', 'now', false), true);
+  assert.equal(waits.get(attachVideoFile.toString()), 30000, 'A page that is busy opening the file must not be sent a copy as well');
+  await pinned.evaluate('1');
+  await pinned.evaluate('2', 30000);
+  assert.deepEqual([...waits.values()].slice(-2), [undefined, 30000]);
   const offered = calls.find(([method]) => method === 'DOM.setFileInputFiles')[1];
   assert.deepEqual(offered, { files: ['C:\\library\\a.mp4'], objectId: 'input' });
   assert.ok(!calls.some(([method, params]) => method === 'Runtime.callFunctionOn' && JSON.stringify(params).includes('library')), 'No script receives the path');
@@ -127,4 +133,23 @@ test('a video that can no longer be read from disk is replaced by a copy, once',
   const before = expressions.length;
   await maintainSession(session, 'payload', config);
   assert.match(expressions[before], /if \(false && state\.videoBlobUrl/, 'The copy keeps its own recovery and is not sent again and again');
+});
+
+test('a stored copy goes when every video was opened from disk, and stays once a page had to use it', async () => {
+  // A separate copy of the module: it remembers what this process has done.
+  const { installVideoBlob, dropUnusedVideoCopy } = await import('../engine/scripts/video-blob.mjs?copy');
+  const config = Object.defineProperty({ ...video }, 'filePath', { value: 'C:\\library\\a.mp4' });
+  let opened = true, dropped = 0;
+  const session = { withFile: async () => opened, evaluate: async expression => {
+    if (expression.includes('function dropVideoCache')) { dropped++; return true; }
+    return expression.includes('function restoreVideoCache') ? true : { token: 'now', present: false };
+  } };
+  await installVideoBlob(session, config);
+  assert.equal(await dropUnusedVideoCopy(session), true);
+  opened = false;
+  await installVideoBlob(session, { ...config, persistentCache: false }).catch(() => {});
+  assert.equal(await dropUnusedVideoCopy(session), true, 'A video that is never stored does not need the copy');
+  await installVideoBlob(session, config);
+  assert.equal(await dropUnusedVideoCopy(session), false);
+  assert.equal(dropped, 2);
 });

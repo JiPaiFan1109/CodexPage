@@ -198,14 +198,16 @@ dialog[open]{animation:dlgIn .22s cubic-bezier(.2,.7,.2,1)}
 .R[data-r=full]{z-index:0}
 .R[data-r=front]{z-index:8}
 .ui{position:absolute;inset:3.2cqw 0 0 0;display:grid;grid-template-columns:22% 1fr;gap:.9cqw;padding:0 .9cqw .9cqw;z-index:4;font-family:var(--font);color:var(--ink-c)}
-.side,.main{position:relative;overflow:hidden;border-radius:var(--rad)}
+.side,.main{position:relative;border-radius:var(--rad)}
 .side{background:var(--sidebg);backdrop-filter:blur(var(--blur)) saturate(1.2)}
 .main{background:var(--panel);backdrop-filter:blur(var(--blur)) saturate(1.2);display:flex;flex-direction:column}
 .stage.gallery-art .main{background:linear-gradient(90deg,var(--panel),color-mix(in srgb,var(--panel) 72%,transparent) 55%,color-mix(in srgb,var(--panel) 24%,transparent));backdrop-filter:none}
 .stage.gallery-art .ma{width:fit-content;padding:.7cqw 1.1cqw;border-radius:calc(var(--rad)*.8);background:color-mix(in srgb,var(--panel-base) 88%,transparent)}
 .stage.gallery-art .mu,.stage.gallery-art .comp{background:color-mix(in srgb,var(--panel-base) 88%,transparent)}
 .stage.gallery-anya .ma{max-width:60%}
-.R[data-r=side],.R[data-r=main]{z-index:0}
+/* In Codex both regions reach the edges of the window, behind the title bar as well. */
+.R[data-r=side],.R[data-r=main]{z-index:0;inset:-3.2cqw -.9cqw -.9cqw 0}
+.R[data-r=side]{left:-.9cqw}
 .sc,.mc{position:relative;z-index:1}
 .sc{padding:1.3cqw 1cqw;font-size:1.1cqw;display:flex;flex-direction:column;gap:.25cqw}
 .si{padding:.45cqw .7cqw;border-radius:.6cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:.6cqw}
@@ -308,15 +310,13 @@ dialog[open]{animation:dlgIn .22s cubic-bezier(.2,.7,.2,1)}
 .ct img,.ct video{width:100%;height:100%;display:block}
 .ct canvas{width:100%;height:100%;display:block}
 .ct.miss{display:grid;place-items:center;background:repeating-linear-gradient(45deg,rgba(255,255,255,.07) 0 10px,rgba(255,255,255,.02) 10px 20px);border:1px dashed rgba(255,255,255,.35);color:rgba(255,255,255,.75);font:1.1cqw var(--ui)}
-.tx{white-space:pre-line;width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;line-height:1.3}
-.typing .tx>span{display:inline-block}
-.en.on .typing .tx>span{animation:typeIn var(--tyd,1.4s) steps(var(--tyn,12)) both;animation-delay:calc(var(--ed,.8s)*.4)}
-@keyframes typeIn{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
-.caret::after{content:"";display:inline-block;width:.08em;height:1em;background:currentColor;margin-left:.08em;vertical-align:-.12em;animation:blink 1s steps(1) infinite}
-@keyframes blink{50%{opacity:0}}
-.clk{width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:flex-end;font-variant-numeric:tabular-nums;line-height:1}
-.clk small{font-size:.38em;opacity:.7;margin-top:.25em;letter-spacing:.05em}
-.clk[data-clock=analog]{align-items:center}
+/* Texts and clocks follow drawText in static-layers.mjs, so they sit where Codex shows them. */
+.ct:has(>.tx,>.clk){overflow:visible}
+.tx{white-space:pre-wrap;overflow-wrap:anywhere;width:100%;height:100%;display:flex;flex-direction:column;line-height:1.15}
+.clk{width:100%;height:100%;line-height:1.15}
+.clk small{display:block;font-size:smaller;opacity:.78}
+.clk[data-clock=stack]>span{display:block}
+.clk[data-clock=analog]{display:flex;flex-direction:column;align-items:center;justify-content:center}
 .clk .aclk{position:relative;display:block;flex:none;width:2.6em;height:2.6em;border-radius:50%;border:.09em solid currentColor;box-sizing:border-box}
 .clk .aclk i,.clk .aclk b{position:absolute;left:50%;bottom:50%;background:currentColor;border-radius:1em;transform-origin:50% 100%}
 .clk .aclk i{width:.1em;height:.62em;margin-left:-.05em}
@@ -448,6 +448,7 @@ svg.i{width:17px;height:17px;stroke-width:1.75}
 .saved::before{content:"";display:inline-block;vertical-align:middle;margin:-2px 7px 0 2px;width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}
 .saved[data-state=busy]::before{display:none}
 .topl .cp-icon-progress{--cp-icon:25px;--cp-number:11px;--cp-gap:1px;color:var(--ink);min-width:32px}
+.topl .link{flex:none;white-space:nowrap}
 .topl .pending-asset{display:flex;align-items:center;gap:10px;min-width:0;color:var(--mute);font-size:12px}
 .topl .pending-asset>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .topl:has(.pending-asset)>:is(.saved,.cp-icon-progress){display:none!important}
@@ -1204,6 +1205,9 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 1px var(-
 .agrid{gap:8px}
 .acard{border:0;border-radius:8px;background:none;box-shadow:none;outline:1px solid var(--hair2);outline-offset:-1px;transition:outline-color .15s}
 .acard:hover{outline-color:var(--blue)}
+.acard .ib{position:absolute;right:4px;top:4px;width:24px;height:24px;border-radius:5px;background:var(--card);opacity:0}
+.acard:is(:hover,:focus-within) .ib{opacity:1}
+.acard .ib svg.i{width:14px;height:14px}
 
 /* ---------- 时间轴 ---------- */
 .tlhead{height:46px;padding:0 12px;gap:8px}
@@ -2362,7 +2366,7 @@ class PSys{
 let lastT=performance.now();
 const STAGES=new Set();
 function applyDyn(n,l,t,el){
-  if(hasKf(l)&&!n._movingBuddy){const v=k=>kfEval(l,k,t),s=n.style;s.left=v('x')+'%';s.top=v('y')+'%';s.width=v('w')+'%';s.height=v('h')+'%';s.opacity=v('opacity');s.transform=`rotate(${v('rotate')}deg) scale(${v('scale')})`;const b=v('kblur');s.filter=b?`blur(${b*.1}cqw)`:''}
+  if(hasKf(l)&&!n._movingBuddy){const v=k=>kfEval(l,k,t),s=n.style;s.left=v('x')+'%';s.top=v('y')+'%';s.width=v('w')+'%';s.height=v('h')+'%';s.opacity=v('opacity');s.transform=`rotate(${v('rotate')}deg) scale(${v('scale')})`;const b=v('kblur');s.filter=b?`blur(${codexPx(b)})`:''}
   if(n._buddy){
     const b=n._buddy;
     if(!b.controls&&LAST_POINTER)b.point(...LAST_POINTER);
@@ -2393,7 +2397,7 @@ function syncReducedMotion(){
   lastMotionPreference=preference;
   for(const el of STAGES)if(reduceStageMotion(el)){el.style.setProperty('--mx',0);el.style.setProperty('--my',0)}
   for(const effect of $$('.stage .send-feedback'))if(reduceStageMotion(effect.closest('.stage')))effect.remove();
-  for(const v of $$('video')){
+  for(const v of $$('video:not(.acard video)')){
     const reduced=reduceStageMotion(v.closest('.stage'))||Boolean(v.closest('[data-work-thumbnail]'));
     v.autoplay=!reduced;
     if(reduced)v.pause();else v.play().catch(()=>{});
@@ -2471,6 +2475,8 @@ function renderSendModule(el,w,o){
   el.querySelector('.comp .send')?.replaceWith(button);
 }
 
+// Codex draws these in pixels. The stage stands for its default window, which is 1280 pixels wide.
+const codexPx=n=>`calc(${n} * 100cqw / 1280)`;
 function buildContent(l,w,o,key,used){
   const p=rprops(l,w),ct=h('div',{class:'ct'});
   if(l.type==='gradient'){
@@ -2486,7 +2492,7 @@ function buildContent(l,w,o,key,used){
         // Reuse the decoded image across redraws so every edit does not blank it for a frame.
         const ik=key+':'+l.id+':'+p.asset;used.add(ik);m=IMGS.get(ik);
         if(!m||m.getAttribute('src')!==url){m=h('img',{src:url,alt:'',decoding:'sync'});IMGS.set(ik,m)}}
-      m.style.objectFit=p.fit;m.style.filter=`brightness(${p.bright}) saturate(${p.sat}) hue-rotate(${p.hue}deg) blur(${p.blur*.1}cqw)`;
+      m.style.objectFit=p.fit;m.style.filter=`brightness(${p.bright}) saturate(${p.sat}) hue-rotate(${p.hue}deg) blur(${codexPx(p.blur)})`;
       ct.append(m);
     }
     ct.style.borderRadius=p.radius+'%';
@@ -2507,7 +2513,7 @@ function buildContent(l,w,o,key,used){
     if(s.cfg.kind&&s.cfg.kind!==p.kind)s.p=[];
     s.cfg={...p};s.fast=(o.state!=='idle'&&l.react[o.state]==='speed');ct.append(s.c);
   }else if(l.type==='text'){
-    const tx=h('div',{class:'tx'+(p.typing?' caret':'')});const txt=fillTokens(p.text,w,o);
+    const tx=h('div',{class:'tx'});const txt=fillTokens(p.text,w,o);
     txt.split('\n').forEach(line=>tx.append(h('span',{},line||' ')));
     if(/\{(?:时间|日期|问候|运势|宜|忌)\}/.test(p.text)){
       let last=txt;
@@ -2518,11 +2524,10 @@ function buildContent(l,w,o,key,used){
         tx.replaceChildren(...next.split('\n').map(line=>h('span',{},line||' ')));
       };
     }
-    Object.assign(tx.style,{fontFamily:FONTS[p.font],fontSize:`calc(${p.size} * .1cqw)`,fontWeight:p.weight,color:p.color,letterSpacing:`calc(${p.spacing} * .1cqw)`,textAlign:p.align,alignItems:p.align==='center'?'center':p.align==='right'?'flex-end':'flex-start',textShadow:p.glow>0?`0 0 ${p.glow*1.6}cqw ${rgba(p.color,.8)}`:'none'});
-    if(p.typing){ct.classList.add('typing');ct.style.setProperty('--tyn',Math.max(4,Math.round(txt.length/2)));ct.style.setProperty('--tyd',Math.min(2.4,.4+txt.length*.05)+'s')}
+    Object.assign(tx.style,{fontFamily:FONTS[p.font],fontSize:codexPx(p.size),fontWeight:p.weight,color:p.color,letterSpacing:codexPx(p.spacing),textAlign:p.align,alignItems:p.align==='center'?'center':p.align==='right'?'flex-end':'flex-start',textShadow:p.glow>0?`0 0 ${codexPx(p.glow*14)} ${p.color}`:'none'});
     ct.append(tx);
   }else if(l.type==='clock'){
-    const c=h('div',{class:'clk','data-clock':p.style,'data-date':p.date?'1':''});Object.assign(c.style,{fontFamily:FONTS[p.font],fontSize:`calc(${p.size} * .1cqw)`,color:p.color});ct.append(c);tickClock(c);
+    const c=h('div',{class:'clk','data-clock':p.style,'data-date':p.date?'1':''});Object.assign(c.style,{fontFamily:FONTS[p.font],fontSize:codexPx(p.size),color:p.color});ct.append(c);tickClock(c);
   }else if(l.type==='todo'){
     // Keep the preview separate from the computer's actual tasks, but render
     // the same markup and theme mark as the live desktop card.
@@ -2650,7 +2655,7 @@ function shapeSVG(p){
     default:return '';
   }
 }
-function tickClock(c){const d=new Date(),hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');const date=c.dataset.date?`<small>${d.getMonth()+1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]}</small>`:'';c.innerHTML=c.dataset.clock==='analog'?`<span class="aclk"><i style="transform:rotate(${(d.getHours()%12)*30+d.getMinutes()/2}deg)"></i><b style="transform:rotate(${d.getMinutes()*6}deg)"></b></span>${date}`:c.dataset.clock==='stack'?`<span>${hh}</span><span style="opacity:.6">${mm}</span>${date}`:`<span>${hh}:${mm}</span>${date}`}
+function tickClock(c){const d=new Date(),hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');const date=c.dataset.date?`<small>${d.getMonth()+1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]}</small>`:'';c.innerHTML=c.dataset.clock==='analog'?`<span class="aclk"><i style="transform:rotate(${(d.getHours()%12)*30+d.getMinutes()/2}deg)"></i><b style="transform:rotate(${d.getMinutes()*6}deg)"></b></span>${date}`:c.dataset.clock==='stack'?`<span>${hh}</span><span>${mm}</span>${date}`:`<span>${hh}:${mm}</span>${date}`}
 function refreshTime(){
   if(document.hidden)return;
   const now=new Date();
@@ -2662,7 +2667,7 @@ document.addEventListener('visibilitychange',refreshTime);
 
 function buildLayer(l,w,o,key,used){
   const node=h('div',{class:'ly','data-id':l.id,'data-time':l.time});
-  Object.assign(node.style,{left:l.x+'%',top:l.y+'%',width:l.w+'%',height:l.h+'%',opacity:l.opacity,transform:`rotate(${l.rotate||0}deg) scale(${l.scale??1})`,filter:l.kblur?`blur(${l.kblur*.1}cqw)`:'',mixBlendMode:l.blend});
+  Object.assign(node.style,{left:l.x+'%',top:l.y+'%',width:l.w+'%',height:l.h+'%',opacity:l.opacity,transform:`rotate(${l.rotate||0}deg) scale(${l.scale??1})`,filter:l.kblur?`blur(${codexPx(l.kblur)})`:'',mixBlendMode:l.blend});
   if(o.edit&&o.editable(l)&&!['effect','particles'].includes(l.type))node.classList.add('hit');
   if(l.locked)node.classList.add('locked');
   const en=h('div',{class:'en e-'+l.motion.enter});en.style.setProperty('--ed',l.motion.ed+'s');
@@ -2734,13 +2739,24 @@ function snap(previous=JSON.stringify(W())){
   dismissUndoNotice();
   S.undo.push(previous);if(S.undo.length>200)S.undo.shift();S.redo=[];
 }
+// A work keeps every picture that was tried in it. When it is full, the oldest ones that no layer uses make room.
+// This is part of the same step, so undo brings them back.
+function makeAssetRoom(before){
+  const used=new Set(W().layers.map(l=>l.props.asset)),earlier=new Set(before.assets.map(a=>a.id));
+  const count=W().assets.length-assetLimit;
+  const spare=new Set(W().assets.filter(a=>earlier.has(a.id)&&!used.has(a.id)).slice(0,count));
+  if(spare.size<count)return;
+  W().assets=W().assets.filter(a=>!spare.has(a));
+  toast('每份作品最多 '+assetLimit+' 项素材，已移除最早导入且没有用到的 '+count+' 项，撤销可以找回。',4800);
+}
 function edit(fn,group,opt={}){
   const now=Date.now(),grouped=group&&group===S.grp&&now-S.grpT<700;
   const previous=grouped?null:JSON.stringify(W()),selection=S.sel;
   fn();
+  if(W().assets.length>assetLimit)makeAssetRoom(JSON.parse(previous??S.undo.at(-1)));
   if(W().assets.length>assetLimit){
     S.work=JSON.parse(previous??S.undo.at(-1));S.sel=selection;S.grp=null;
-    toast('每份作品最多使用 '+assetLimit+' 项素材。请先移除不用的素材。');
+    toast('这份作品已用满 '+assetLimit+' 项素材。请先删掉不需要的图层或模块，再试一次。',4800);
     draw({insp:true});return false;
   }
   if(!grouped)snap(previous);
@@ -3012,11 +3028,26 @@ function layerKeys(e,l){
   }else cardKeys(e,'.lname');
 }
 function focusLeft(key){if(key)$(`#leftBody [data-key="${CSS.escape(key)}"]`)?.focus()}
+// Video thumbnails survive the redraw after each edit, and only the one under the pointer plays.
+const THUMBS=new Map();
+function releaseThumb(id){
+  const v=THUMBS.get(id);
+  if(!v)return;
+  THUMBS.delete(id);v.pause();v.removeAttribute('src');v.load();
+}
+function assetThumb(a,url){
+  if(a.kind!=='video')return h('img',{src:url,alt:''});
+  let v=THUMBS.get(a.id);
+  if(v?.getAttribute('src')!==url){releaseThumb(a.id);v=h('video',{preload:'metadata',loop:true,playsinline:true,src:url});v.muted=true;THUMBS.set(a.id,v)}
+  return v;
+}
 function renderLeft(){
   const b=$('#leftBody'),f=$('#leftFoot');
   // Every change redraws this panel. Keep the keyboard in place. After a mouse click the arrow keys still move the layer.
   const held=document.activeElement,key=b.contains(held)&&held.matches(':focus-visible')?held.dataset.key:null;
   b.innerHTML='';f.innerHTML='';
+  const kept=new Set(W().assets.map(a=>a.id));
+  for(const id of[...THUMBS.keys()])if(!kept.has(id))releaseThumb(id);
   if(S.left==='layers'){
     const RO={front:0,main:1,side:2,full:3,launch:4};const list=W().layers.filter(l=>editable(l)&&!CARRIER_LAYERS.has(l.name)).reverse().sort((a,b)=>S.scene==='launch'?0:RO[a.region]-RO[b.region]);
     if(!list.length)b.append(h('div',{class:'empty'},'这个场景还没有图层',h('br'),'点下方“添加模块”开始'));
@@ -3047,11 +3078,12 @@ function renderLeft(){
       dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('hot');S.assetCb=null;importFiles(e.dataTransfer.files)});
       b.append(dz);
     }
-    const g=h('div',{class:'agrid'});
+    const g=h('div',{class:'agrid'}),used=new Set(W().layers.map(l=>l.props.asset));
     for(const a of W().assets){
       const url=assetUrl(W(),a.id);
-      const th=h('div',{class:'th'},url?(a.kind==='video'?h('video',{src:url,muted:true,loop:true,autoplay:!reduceStageMotion(),playsinline:true}):h('img',{src:url,alt:''})):'需重新关联',h('span',{class:'ak'},a.kind==='video'?'视频':a.anim?'动图':'图片'));
-      g.append(h('div',{class:'acard',role:'button',tabindex:'0','data-key':a.id,onkeydown:e=>cardKeys(e,'.acard'),title:`${a.name} · ${(a.size/1024).toFixed(0)} KB\n点击添加到当前场景`,onclick:()=>useAsset(a)},th,h('div',{class:'an'},a.name)));
+      const th=h('div',{class:'th',onpointerenter:()=>{if(!reduceStageMotion())THUMBS.get(a.id)?.play().catch(()=>{})},onpointerleave:()=>THUMBS.get(a.id)?.pause()},url?assetThumb(a,url):'需重新关联',h('span',{class:'ak'},a.kind==='video'?'视频':a.anim?'动图':'图片'),
+        used.has(a.id)?null:h('button',{class:'ib','data-key':a.id+':drop',title:'移除素材','aria-label':'移除素材 '+a.name,onclick:e=>{e.stopPropagation();dropAsset(a)}},icon('trash')));
+      g.append(h('div',{class:'acard',role:'button',tabindex:'0','data-key':a.id,onkeydown:e=>cardKeys(e,'.acard'),title:`${a.name} · ${(a.size/1024).toFixed(0)} KB${a.anim?'\n'+STILL_NOTE:''}\n点击添加到当前场景`,onclick:()=>useAsset(a)},th,h('div',{class:'an'},a.name)));
     }
     if(!W().assets.length)g.append(h('div',{class:'empty',style:{gridColumn:'1/-1'}},'素材库是空的'));
     b.append(g);
@@ -3075,7 +3107,8 @@ function renameRow(e,l,byKey=false){
   e.currentTarget.replaceWith(inp);
   bindInlineEditor(inp,keep=>{
     const v=inp.value.trim();
-    if(keep&&v&&v!==l.name)edit(()=>l.name=v,null,{insp:true});
+    // A file name that was cut off can end with a space. Leaving the field as it was changes nothing.
+    if(keep&&v&&v!==l.name.trim())edit(()=>{l.name=v;l.named='user'},null,{insp:true});
     else renderLeft();
     if(byKey)setTimeout(()=>{if(document.activeElement===document.body)focusLeft(l.id)},0);
   });
@@ -3112,7 +3145,9 @@ function pickComponent(k){
   if(k==='sendButton'){if(S.scene==='launch')setScene('home');showPage('send');addSendButton();return}
   if(S.scene!=='launch'){showPage('mods');addModule(k);return}
   if(k==='todo'){toast('待办清单只放在 Codex 主页。');return}
-  if(k==='sticker'){pickAsset(a=>addLayer('media',{name:a.kind==='video'?'视频贴图':'贴图',x:38,y:30,w:24,h:30,props:{asset:a.id,fit:'contain'}}));return}
+  if(k==='sticker'){pickAsset(a=>{
+    if(S.scene!=='launch'){toast('你已离开启动画面，素材只放进了素材库。',4200);return}
+    addLayer('media',{name:a.kind==='video'?'视频贴图':'贴图',x:38,y:30,w:24,h:30,props:{asset:a.id,fit:'contain'}})});return}
   const d={text:{name:'文字',x:10,y:40,w:80,h:16,props:{text:'写点什么'}},clock:{name:'时钟',x:35,y:40,w:30,h:12,props:{}},sprite:{name:'伙伴',x:45,y:40,w:10,h:16,props:{}}}[k];
   addLayer(k,d);
 }
@@ -3171,10 +3206,23 @@ async function importFiles(files){
   toast(`已导入 ${added.length} 个素材，点击素材即可加到当前场景`);
 }
 function probe(url,isV){return new Promise(r=>{if(isV){const v=document.createElement('video');v.muted=true;v.onloadedmetadata=()=>r({w:v.videoWidth,h:v.videoHeight});v.onerror=()=>r(null);v.src=url}else{const i=new Image();i.onload=()=>r({w:i.naturalWidth,h:i.naturalHeight});i.onerror=()=>r(null);i.src=url}})}
+const STILL_NOTE='动图在 Codex 里只显示第一帧。想让它动起来，请先把它导入壁纸库，再从壁纸库选用。';
+function dropAsset(a){
+  edit(()=>{W().assets=W().assets.filter(x=>x.id!==a.id)});
+  toast(`已移除素材「${a.name}」。`,4200,{label:'撤销',fn:undo});
+}
 function useAsset(a){
   const cur=selL();
-  if(cur&&(cur.type==='media'||(cur.type==='sprite'&&a.kind==='image'))&&editable(cur)){edit(()=>cur.props.asset=a.id,null,{insp:true});toast(`已替换「${cur.name}」的素材`);return}
-  addLayer('media',{name:a.name,props:{asset:a.id},...(a.w&&a.w<a.h*1.2?{region:'front',x:70,y:50,w:22,h:22*a.w/a.h*1.6}:{})});
+  if(cur&&(cur.type==='media'||(cur.type==='sprite'&&a.kind==='image'))&&editable(cur)){
+    const old=W().assets.find(x=>x.id===cur.props.asset),p=cur.props;
+    // Only another sheet fits the rows and columns of a companion. Pictures imported by older versions have no size to compare.
+    const fits=cur.type==='media'||!a.builtin&&(!a.w||a.w===old?.w&&a.h===old.h)||(p.cols===8&&p.rows===9&&a.w===1536&&a.h===1872);
+    const known=!fits&&buddyLibrary.find(a.id);
+    edit(()=>{if(fits)p.asset=a.id;else if(known)cur.props={...TYPES.sprite.props,...known.props,asset:a.id,live:p.live};else showWhole(cur,a)},null,{insp:true});
+    toast(`已替换「${cur.name}」的素材`+(fits||known?'':'，按整张图片显示'));return}
+  // Upright pictures become a sticker in the corner, in their own shape. The stage is 1.6 times as wide as it is high.
+  const w=a.w&&Math.min(22,45*a.w/a.h/1.6);
+  addLayer('media',{name:a.name,named:'file',props:{asset:a.id},...(a.w&&a.w<a.h*1.2?{region:'front',x:70,y:50,w,h:w*a.h/a.w*1.6}:{})});
 }
 
 /* ================= inspector ================= */
@@ -3251,7 +3299,7 @@ function renderInsp(){
       if(p.kind==='blob')T.push(F('柔化',PP+'blur',{t:'range',min:0,max:80},o));
       if(['ring','bolt','dots'].includes(p.kind))T.push(F(p.kind==='dots'?'疏密':p.kind==='bolt'?'描边':'线宽',PP+'thick',{t:'range',min:.5,max:6,step:.5,dec:1},o))}
     if(l.type==='particles')T.push(F('粒子',PP+'kind',{t:'select',opts:[['star','星光'],['rain','雨'],['snow','雪'],['petal','花瓣'],['firefly','萤火'],['bubble','气泡'],['ember','火星'],['steam','热气'],['confetti','彩纸']]},o),F('数量',PP+'count',{t:'range',min:0,max:300},o),F('速度',PP+'speed',{t:'range',min:0,max:3,step:.05,dec:2},o),F('大小',PP+'size',{t:'range',min:.3,max:3,step:.05,dec:2},o),F('风向',PP+'wind',{t:'range',min:-1,max:1,step:.05,dec:2},o),F('颜色',PP+'color',{t:'color'},o));
-    if(l.type==='text')T.push(F('内容',PP+'text',{t:'area'},{...o,list:false}),h('p',{class:'note'},'可插入 {问候} {称呼} {时间} {作品名}，会按使用者和当前时间替换。'),F('字体',PP+'font',{t:'select',opts:FONT_OPTS},o),F('字号',PP+'size',{t:'range',min:8,max:120},o),F('粗细',PP+'weight',{t:'select',num:1,opts:[[300,'细'],[400,'常规'],[500,'中等'],[600,'半粗'],[700,'粗'],[900,'特粗']]},o),F('颜色',PP+'color',{t:'color'},o),F('字距',PP+'spacing',{t:'range',min:-2,max:30},o),F('发光',PP+'glow',{t:'range',min:0,max:1.5,step:.05,dec:2},o),F('对齐',PP+'align',{t:'seg',opts:[['left','靠左'],['center','居中'],['right','靠右']]},o),F('逐字出现',PP+'typing',{t:'toggle'},o));
+    if(l.type==='text')T.push(F('内容',PP+'text',{t:'area'},{...o,list:false}),h('p',{class:'note'},'可插入 {问候} {称呼} {时间} {作品名}，会按使用者和当前时间替换。'),F('字体',PP+'font',{t:'select',opts:FONT_OPTS},o),F('字号',PP+'size',{t:'range',min:8,max:120},o),F('粗细',PP+'weight',{t:'select',num:1,opts:[[300,'细'],[400,'常规'],[500,'中等'],[600,'半粗'],[700,'粗'],[900,'特粗']]},o),F('颜色',PP+'color',{t:'color'},o),F('字距',PP+'spacing',{t:'range',min:-2,max:30},o),F('发光',PP+'glow',{t:'range',min:0,max:1.5,step:.05,dec:2},o),F('对齐',PP+'align',{t:'seg',opts:[['left','靠左'],['center','居中'],['right','靠右']]},o));
     if(l.type==='todo')T.push(F('标题',PP+'title',{t:'text'},{...o,list:false}),F('字体',PP+'font',{t:'select',opts:FONT_OPTS},o),F('字号',PP+'size',{t:'range',min:11,max:22},o),F('文字颜色',PP+'color',{t:'color'},o),F('勾选颜色',PP+'color2',{t:'color'},o),F('背景浓度',PP+'glass',{t:'range',min:0,max:1,step:.01,pct:1},o),h('p',{class:'note'},'任务在 Codex 主页里直接添加、勾选和修改，只保存在这台电脑上，不会跟作品一起分享。'));
     if(l.type==='clock')T.push(F('样式',PP+'style',{t:'seg',opts:[['digital','横排'],['stack','竖排'],['analog','指针']]},o),F('显示日期',PP+'date',{t:'toggle'},o),F('字体',PP+'font',{t:'select',opts:FONT_OPTS},o),F('字号',PP+'size',{t:'range',min:8,max:80},o),F('颜色',PP+'color',{t:'color'},o));
     if(l.type==='effect'){T.push(F('效果',PP+'kind',{t:'select',opts:[['vignette','暗角'],['grain','胶片颗粒'],['scan','扫描线'],['leak','漏光']]},{...o,insp:true}),F('强度',PP+'amount',{t:'range',min:0,max:1,step:.01,pct:1},o));if(p.kind!=='grain')T.push(F('颜色',PP+'color',{t:'color'},o))}
@@ -3263,17 +3311,20 @@ function renderInsp(){
         F('朝向鼠标',PP+'face',{t:'toggle'},o),F('像素风',PP+'pixel',{t:'toggle'},o),
         h('p',{class:'note'},'精灵图按网格排列，每行是一种状态。Codex 状态变化时播放对应的行。要添加小玩偶，请在「模块 → 小玩偶」中选择「导入精灵图」。'))}
     box.append(sec(TYPES[l.type].name,...T));
-    const K=k=>({...o,kf:k,kfl:l});
-    box.append(sec(['位置与外观',h('small',{},'菱形按钮添加关键帧')],
+    // People click a to-do list, so Codex keeps it upright, readable and still.
+    const todo=l.type==='todo',K=k=>todo?o:{...o,kf:k,kfl:l};
+    box.append(sec(todo?'位置与外观':['位置与外观',h('small',{},'菱形按钮添加关键帧')],
       S.scene!=='launch'?F('所在区域',P+'region',{t:'select',opts:[['full','窗口背景'],['side','侧栏内'],['main','主面板内'],['front','最前方，不挡操作']]},{nopin:true,list:true}):null,
       F('水平 X %',P+'x',{t:'num'},K('x')),F('垂直 Y %',P+'y',{t:'num'},K('y')),F('宽 %',P+'w',{t:'num'},K('w')),F('高 %',P+'h',{t:'num'},K('h')),
-      F('不透明度',P+'opacity',{t:'range',min:0,max:1,step:.01,pct:1},K('opacity')),
-      F('旋转',P+'rotate',{t:'range',min:-180,max:180,unit:'°'},K('rotate')),
-      F('缩放',P+'scale',{t:'range',min:.1,max:3,step:.01,pct:1},K('scale')),
-      F('模糊',P+'kblur',{t:'range',min:0,max:30},K('kblur')),
+      F('不透明度',P+'opacity',{t:'range',min:todo?.65:0,max:1,step:.01,pct:1},K('opacity')),
+      todo?null:F('旋转',P+'rotate',{t:'range',min:-180,max:180,unit:'°'},K('rotate')),
+      F('缩放',P+'scale',{t:'range',min:.1,max:todo?1:3,step:.01,pct:1},K('scale')),
+      todo?null:F('模糊',P+'kblur',{t:'range',min:0,max:30},K('kblur')),
       F('混合',P+'blend',{t:'select',opts:[['normal','正常'],['screen','滤色'],['multiply','正片叠底'],['overlay','叠加'],['soft-light','柔光'],['lighten','变亮'],['color-dodge','颜色减淡'],['difference','差值']]},o),
       S.scene!=='launch'&&feat('scenes')?h('div',{class:'f'},h('label',{},'出现在'),sceneToggle(l),h('span')):null,
       feat('daynight')?F('时段',P+'time',{t:'seg',opts:[['all','全天'],['day','白天'],['night','夜晚']]},{nopin:true,list:true}):null));
+  }else if(S.tab==='motion'&&l.type==='todo'){
+    box.append(h('p',{class:'note'},'待办清单可以点击，在 Codex 里保持不动，不播放动效和关键帧。'));
   }else if(S.tab==='motion'){
     box.append(sec('进入',F('方式',P+'motion.enter',{t:'select',opts:ENTER},o),F('时长',P+'motion.ed',{t:'range',min:0,max:3,step:.1,dec:1},o),S.scene!=='launch'?F('延迟',P+'motion.delay',{t:'range',min:0,max:3,step:.1,dec:1},o):h('p',{class:'note'},'启动动画中的出现和消失时间，在下方时间轴拖动调整。'),
       h('button',{class:'btn',style:{marginTop:'4px'},onclick:replay},icon('replay'),'重播进入动画')));
@@ -3448,8 +3499,8 @@ stage.addEventListener('click',e=>{if(e.target.closest('.skip')&&S.playing&&W().
 
 /* ================= top bar ================= */
 seg('#sceneSeg',v=>setScene(v));seg('#pvScene',v=>{setScene(v);if(v==='launch')setTimeout(togglePlay,50)});
-function setScene(v){stopPlay();S.openingTarget=null;S.openingFrom=null;if(document.documentElement.hasAttribute('data-host-reduced-motion'))S.loopPlay=false;S.scene=v;S.handoff=false;if(v==='launch')S.t=W().launch.duration*.6;const l=selL();if(l&&!editable(l))S.sel=null;draw({insp:true})}
-seg('#stateSeg',v=>{S.state=v;draw({list:false})});
+function setScene(v){endSimulation();stopPlay();S.openingTarget=null;S.openingFrom=null;if(document.documentElement.hasAttribute('data-host-reduced-motion'))S.loopPlay=false;S.scene=v;S.handoff=false;if(v==='launch')S.t=W().launch.duration*.6;const l=selL();if(l&&!editable(l))S.sel=null;draw({insp:true})}
+seg('#stateSeg',v=>{endSimulation();S.state=v;draw({list:false})});
 seg('#todSeg',v=>{S.tod=v;draw({list:false})});
 $('#bUndo').onclick=undo;$('#bRedo').onclick=redo;
 $('#bBack').onclick=()=>toast('正式版里，左上角箭头会保存并返回作品库，不应用。');
@@ -3470,15 +3521,28 @@ function setPreview(on){S.preview=on;$('#app').classList.toggle('preview',on);
     S.beforePreview=null;S.buddyHomes=null;
   }
   draw({insp:true,replay:on});if(on&&S.scene==='launch')setTimeout(togglePlay,60)}
-function simulateChat(){
+// The simulated chat borrows the chat page for a few seconds and gives back the page and selection it was started from.
+// Whatever the user opens meanwhile ends it.
+function endSimulation(){
+  const from=S._simFrom;S._simFrom=null;
   clearTimeout(S._sim);
+  if(from)S.state='idle';
+  return from;
+}
+function simulateChat(){
+  const from=endSimulation()||{scene:S.scene==='home'?'home':'chat',sel:S.sel};
+  clearTimeout(S._stateT);
   updateSimulatedChat('thinking');
+  S._simFrom=from;
   S._sim=setTimeout(()=>{updateSimulatedChat('done');S._sim=setTimeout(()=>updateSimulatedChat('idle'),2600)},2800);
 }
 function updateSimulatedChat(state){
   const restore=document.activeElement?.matches('[data-preview-send-button],[data-preview-send-stop]');
+  const from=state==='idle'?endSimulation():null;
   S.state=state;
-  if(S.scene!=='chat')setScene('chat');else draw({list:false});
+  if(state==='thinking'&&S.scene!=='chat')setScene('chat');
+  else if(from&&from.scene!=='chat'&&S.scene==='chat'){S.sel??=from.sel;setScene(from.scene)}
+  else draw({list:false});
   if(restore)$('[data-preview-send-button],[data-preview-send-stop]',stage)?.focus({preventScroll:true});
   const back=state!=='thinking'&&S._sendReturn,glyph=back&&!reduceStageMotion(stage)&&$('[data-preview-send-button]>*',stage);
   if(back){S._sendReturn=null;glyph?.animate(back==='drop'?[{transform:'translateY(-150%)'},{transform:'translateY(0) scale(1.18,.8)',offset:.55},{transform:'translateY(-24%) scale(.96,1.05)',offset:.78},{transform:'none'}]:[{transform:'scale(0)'},{transform:'scale(1.18)',offset:.6},{transform:'none'}],{duration:back==='drop'?440:280,easing:'ease-out'})}
@@ -3560,7 +3624,7 @@ stage.addEventListener('click',event=>{
   const button=event.target.closest('[data-preview-send-button],[data-preview-send-stop]');
   if(!button||S.scene==='launch')return;
   if(button.hasAttribute('data-preview-send-stop')){
-    clearTimeout(S._sim);updateSimulatedChat('idle');
+    updateSimulatedChat('idle');
     return;
   }
   const {props}=activeSendModule(W(),S.scene,S.tod);
@@ -3674,11 +3738,13 @@ function singleBuddy(asset){
 function canUseStill(a){return a.kind==='image'&&!a.anim&&a.w*a.h>0&&a.w*a.h<=2048*2048}
 function setCharacter(id,a){
   if(!a)return;
-  changeCharacter(id,x=>{
-    if(canUseStill(a)){x.type='sprite';x.props=singleBuddy(a.id);x.props.live=!isLaunchL(x);return}
-    if(x.type!=='media'){x.type='media';x.props={...TYPES.media.props,fit:'contain'}}
-    x.props.asset=a.id;
-  });
+  changeCharacter(id,x=>showWhole(x,a));
+}
+// One picture as a companion: no rows and columns to cut it into.
+function showWhole(x,a){
+  if(canUseStill(a)){x.type='sprite';x.props=singleBuddy(a.id);x.props.live=!isLaunchL(x);return}
+  if(x.type!=='media'){x.type='media';x.props={...TYPES.media.props,fit:'contain'}}
+  x.props.asset=a.id;
 }
 function buddyDemo(l){
   const node=[...stage._dyn||[]].find(n=>n._l?.id===l.id);
@@ -4095,7 +4161,8 @@ function launchState(){return JSON.stringify([W().launch,W().layers.filter(isLau
 function backgroundState(){return JSON.stringify([W().theme.look,W().layers.filter(l=>l.part==='bg'&&!isLaunchL(l))])}
 function keptNewer(){toast('你后来又改了设置，素材只放进了素材库。',4200);return false}
 function launchChoice(){const before=launchState();return a=>setLaunchMedia(a,before)}
-function backgroundChoice(){const before=backgroundState();return a=>backgroundState()===before?setBackground(a):keptNewer()}
+function guarded(state,apply){const before=state();return a=>state()===before?apply(a):keptNewer()}
+function backgroundChoice(){return guarded(backgroundState,setBackground)}
 function pickAsset(cb){if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;$('#fileIn').click()}
 function openLib(cb){if(!window.mcOpenLibrary){toast('从 CodexPage 打开编辑器时，可以从壁纸库选择。');return}if(importPending()){toast('正在导入上一个素材，请稍候再试。');return}S.assetCb=cb;window.mcOpenLibrary()}
 function assetAdded(a){const cb=S.assetCb;S.assetCb=null;if(cb&&a)cb(a);return !!cb}
@@ -4300,7 +4367,7 @@ function applyLook(k){
 function bgLayer(){return W().layers.find(l=>l.part==='bg'&&!isLaunchL(l))}
 // The card is rebuilt after edits; keep its picture element so it does not reload and blink.
 const QMEDIA=new Map();
-function qmedia(a,url){let m=QMEDIA.get(url);if(!m){m=a.kind==='video'?h('video',{src:url,muted:true,preload:'metadata'}):h('img',{src:url,alt:'',decoding:'sync'});QMEDIA.clear();QMEDIA.set(url,m)}return m}
+function qmedia(a,url){let m=QMEDIA.get(url);if(!m){m=a.kind==='video'?h('video',{src:url,preload:'metadata'}):h('img',{src:url,alt:'',decoding:'sync'});m.muted=true;QMEDIA.clear();QMEDIA.set(url,m)}return m}
 function quickBackground(){
   const sum=bgLayer()?qOwn('我的背景'):LOOKS.some(x=>x[0]===W().theme.look)?qFollow():'作品自带';
   const w=W(),l=bgLayer(),a=l&&w.assets.find(x=>x.id===l.props.asset),url=a&&assetUrl(w,a.id);
@@ -4325,6 +4392,7 @@ function quickBackground(){
   return toolPage('bg','背景',sum,
     h('div',{class:'qbg'},th,h('div',{},h('b',{title:a?.name},l?(a?.name||'我的背景'):lookName(w.theme.look)||'作品背景'),
       h('span',{},l?(a?.kind==='video'?'视频':'图片')+' · 全天使用':'更换背景会保留当前的模块和启动动画。'))),
+    a?.anim?h('p',{class:'qnote'},STILL_NOTE):null,
     options.length?qf('主题背景',...options):null,
     h('div',{class:'qrow'},
       h('button',{class:'btn sm',onclick:()=>pickAsset(backgroundChoice())},icon('pc'),'从电脑选择'),
@@ -4483,9 +4551,11 @@ function launchCustom(sel){
   if(accents.length)box.append(qf('点缀',...accents.map(l=>qPick(`layers.#${l.id}.props.color`,l.name+'颜色'))));
   if(texts.some(l=>l.props.text.includes('{作品名}')))box.append(h('p',{class:'qnote',style:{marginTop:'2px'}},'“{作品名}”会显示成这个作品的名字，在作品库里改名后跟着变。想写别的字，直接改掉就行。'));
   if(sel==='theme')box.append(h('p',{class:'qnote',style:{marginTop:'2px'}},'换主题时，“跟随主题”的启动动画会换成新主题自带的。'));
-  box.addEventListener('focusin',()=>{if(S.scene==='launch'||S.playing)return;S.launchBack=S.scene;S.scene='launch';S.t=W().launch.duration*.55;S.sel=null;draw({})});
+  box.addEventListener('focusin',()=>{if(S.scene==='launch'||S.playing)return;S.launchBack=endSimulation()?.scene||S.scene;S.scene='launch';S.t=W().launch.duration*.55;S.sel=null;draw({})});
   box.addEventListener('focusout',()=>setTimeout(()=>{if($('#quick .qlaunch')?.contains(document.activeElement))return;
-    const back=S.launchBack;S.launchBack=null;if(back&&S.scene==='launch'&&!S.playing&&!feat('scenes'))setScene(back)},0));
+    const back=S.launchBack;S.launchBack=null;if(!back||S.scene!=='launch'||S.playing||feat('scenes'))return;
+    // Only the stage: rebuilding this panel now would swallow the click on the button that took the focus.
+    S.scene=back;S.handoff=false;draw({})},0));
   return box;
 }
 function presetLaunch(k){
@@ -4534,7 +4604,8 @@ function setLaunchMedia(a,before=launchState()){
 function playLaunch(){
   if(W().launch.when==='never'){toast('启动动画已设为不播放。');return}
   if(!W().layers.some(isLaunchL))return;
-  const back=S.openingFrom||S.launchBack||(S.scene==='launch'?null:S.scene);
+  const back=S.openingFrom||S.launchBack||endSimulation()?.scene||(S.scene==='launch'?null:S.scene);
+  endSimulation();
   stopPlay();
   S.openingFrom=back;S.openingTarget=back||'home';
   S.scene='launch';S.t=0;S.handoff=false;S.sel=null;
@@ -4672,7 +4743,8 @@ function sendButtonEditor(l){
  const group=h('div',{class:'s-editor','data-send-module':''});
  function change(fields,focus){
    const panel=group.closest('#quick,#insp'),page=$('#rightPage'),y=page.scrollTop;
-   edit(()=>{const x=work.layers.find(x=>x.id===l.id);if(!x)return;Object.assign(x.props,fields);x.part='mine';prunePresetAssets(work)},null,{insp:true});
+   // Undo replaces the whole work, so a picture that arrives late must not write to the one this panel was built for.
+   edit(()=>{const x=W().layers.find(x=>x.id===l.id);if(!x)return;Object.assign(x.props,fields);x.part='mine';prunePresetAssets(W())},null,{insp:true});
    if(focus&&panel)$(focus,panel)?.focus({preventScroll:true});
    page.scrollTop=y;
  }
@@ -4690,6 +4762,7 @@ function sendButtonEditor(l){
    icons.append(h('button',{'data-send-module-icon':key,title:label,'aria-label':label,'aria-pressed':String(p.icon===key),onclick:()=>change({icon:key,asset:null},'[data-send-module-icon='+key+']')},icon(glyph)));
  }
  const pick=a=>{if(a.kind!=='image'||a.anim){toast('请选一张静态图片。');return}change({icon:'image',asset:a.id})};
+ const current=()=>{const x=W().layers.find(x=>x.id===l.id);return x&&x.props.icon+' '+x.props.asset};
  const color=(field,title)=>{
    const v=colOf(work,p[field]),hex=/^#[0-9a-f]{6}$/i.test(v)?v:'#ffffff';
    const control=h('input',{type:'color',value:hex,'aria-label':title});
@@ -4705,8 +4778,8 @@ function sendButtonEditor(l){
    return h('label',{class:'s-color'},h('span',{},title),h('span',{class:'s-well'},dot,text))
  };
  custom.append(icons,h('div',{class:'s-import'},
-   h('button',{class:'btn sm',onclick:()=>pickAsset(pick)},icon('image'),image?'替换图片':'导入图片'),
-   window.mcOpenLibrary?h('button',{class:'btn sm',onclick:()=>openLib(pick)},icon('lib'),'壁纸库'):null),
+   h('button',{class:'btn sm',onclick:()=>pickAsset(guarded(current,pick))},icon('image'),image?'替换图片':'导入图片'),
+   window.mcOpenLibrary?h('button',{class:'btn sm',onclick:()=>openLib(guarded(current,pick))},icon('lib'),'壁纸库'):null),
    h('div',{class:'s-colors'},image?null:color('color','图标颜色'),color('color2','按钮底色')));
  const tabs=h('div',{class:'s-switch',role:'group','aria-label':'样式来源'});
  function display(mode){
@@ -4734,9 +4807,10 @@ function moduleEditor(l){
   const find=()=>W().layers.find(x=>x.id===l.id);
   const setProp=(k,v)=>edit(()=>{const x=find();if(x)x.props[k]=v},null,{list:false,quick:true});
   const fonts=()=>qf('字体',...qChips(FONT_OPTS,find().props.font,v=>setProp('font',v),true));
-  const assetRow=(ok,apply)=>h('div',{class:'qrow',style:{marginBottom:'6px'}},
-    h('button',{class:'btn sm',onclick:()=>pickAsset(a=>ok(a)&&edit(()=>{const x=find();if(x)apply(x,a)},null,{insp:true}))},icon('pc'),'从电脑选择'),
-    h('button',{class:'btn sm',disabled:!window.mcOpenLibrary,onclick:()=>openLib(a=>ok(a)&&edit(()=>{const x=find();if(x)apply(x,a)},null,{insp:true}))},icon('lib'),'从壁纸库选择'));
+  const replace=()=>guarded(()=>find()?.props.asset,a=>edit(()=>{find().props.asset=a.id},null,{insp:true}));
+  const assetRow=()=>h('div',{class:'qrow',style:{marginBottom:'6px'}},
+    h('button',{class:'btn sm',onclick:()=>pickAsset(replace())},icon('pc'),'从电脑选择'),
+    h('button',{class:'btn sm',disabled:!window.mcOpenLibrary,onclick:()=>openLib(replace())},icon('lib'),'从壁纸库选择'));
   if(l.type==='text'){
     const ta=h('textarea',{class:'field',rows:'2','aria-label':'文字内容'});ta.value=l.props.text;
     const set=()=>edit(()=>{const x=find();if(x)x.props.text=ta.value},'qt'+l.id,{list:false});
@@ -4768,7 +4842,7 @@ function moduleEditor(l){
       ed.append(h('div',{class:'cast-trial'},mode,demo));
     }
   }
-  else if(l.type==='media')ed.append(assetRow(()=>true,(x,a)=>{x.props.asset=a.id}),F('不透明度',`layers.#${l.id}.opacity`,{t:'range',min:0,max:1,step:.01,pct:1},o));
+  else if(l.type==='media')ed.append(assetRow(),W().assets.find(a=>a.id===l.props.asset)?.anim?h('p',{class:'qnote'},STILL_NOTE):'',F('不透明度',`layers.#${l.id}.opacity`,{t:'range',min:0,max:1,step:.01,pct:1},o));
   return ed;
 }
 // Start new companions near the lower corners. If a card or character
@@ -4879,6 +4953,8 @@ const STATE_ROWS=[['thinking','思考中'],['done','完成后'],['error','出错
 const REACT_NAME=()=>Object.fromEntries(REACT);
 function poseNames(l){return l.name==='梅西'&&l.props.rows===4?['待机','颠球','举起奖杯','挠头疑惑']:Array.from({length:l.props.rows},(_,i)=>'第 '+(i+1)+' 行')}
 function tryState(st){
+  const from=endSimulation();
+  if(from&&from.scene!==S.scene)setScene(from.scene);
   if(S.scene==='launch')setScene('chat');
   clearTimeout(S._stateT);S.state=st;draw({list:false,quick:true});
   S._stateT=setTimeout(()=>{S.state='idle';draw({list:false,quick:true})},2800);
@@ -4939,7 +5015,7 @@ function sanitize(w){
   }).map(l=>{const d=L(l.type,{});
     const r={...d,id:/^[a-z0-9]{1,16}$/i.test(l.id)?l.id:uid(),name:str(l.name,40)||d.name,visible:l.visible!==false,locked:!!l.locked,
       region:one(l.region,['full','side','main','front','launch'],'full'),scenes:(Array.isArray(l.scenes)?l.scenes:[]).filter(s=>['launch','home','chat'].includes(s)),time:one(l.time,['all','day','night'],'all'),
-      blend:one(l.blend,['normal','screen','multiply','overlay','soft-light','lighten','color-dodge','difference'],'normal'),kfEase:one(l.kfEase,Object.keys(EASE),'smooth'),part:one(l.part,['theme','mine','bg'],'theme')};
+      blend:one(l.blend,['normal','screen','multiply','overlay','soft-light','lighten','color-dodge','difference'],'normal'),kfEase:one(l.kfEase,Object.keys(EASE),'smooth'),part:one(l.part,['theme','mine','bg'],'theme'),...['file','user'].includes(l.named)&&{named:l.named}};
     for(const k of['x','y','w','h','opacity','rotate','scale','kblur','start','end'])r[k]=num(l[k],d[k]);
     if(!r.scenes.length)r.scenes=['home'];
     r.props={...d.props};for(const[k,dv]of Object.entries(d.props)){const v=l.props?.[k];if(COLK.includes(k))r.props[k]=col(v,dv);else if(k==='asset')r.props[k]=ids.has(v)?v:null;else if(typeof dv==='number')r.props[k]=num(v,dv);else if(typeof dv==='boolean')r.props[k]=v==null?dv:!!v;else r.props[k]=typeof v==='string'?str(v):dv}

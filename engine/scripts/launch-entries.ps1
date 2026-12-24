@@ -73,6 +73,24 @@ namespace CodexPage {
   return [CodexPage.UnicodeShortcut]::new($Path)
 }
 
+function Get-DreamSkinLaunchIcon {
+  param([string]$StateRoot,[object[]]$Installs)
+  if(-not $Installs.Count){return $null}
+  # The program path contains the Codex version. After a Store update it is gone and
+  # Explorer shows a blank page, so point the links to a copy of the icon instead.
+  $executable=$Installs[0].Executable
+  $copy=[IO.Path]::GetFullPath((Join-Path $StateRoot 'icons/chatgpt-app-light.ico'))
+  try{
+    $source=Join-Path (Split-Path $executable -Parent) 'resources/chatgpt-app-light.ico'
+    if(Test-Path -LiteralPath $source -PathType Leaf){
+      [IO.Directory]::CreateDirectory((Split-Path $copy -Parent))|Out-Null
+      Copy-Item -LiteralPath $source -Destination $copy -Force -ErrorAction Stop
+    }
+  }catch{}
+  if(Test-Path -LiteralPath $copy -PathType Leaf){return $copy+',0'}
+  return $executable+',0'
+}
+
 function Set-DreamSkinLaunchEntries {
   param([string]$StateRoot,[string[]]$Directories,[object[]]$Installs,[string]$DesktopPath)
   if(-not $Directories){
@@ -86,6 +104,25 @@ function Set-DreamSkinLaunchEntries {
   [IO.Directory]::CreateDirectory($backupRoot)|Out-Null
   $journalPath=Join-Path $backupRoot 'entries.json'
   $entries=@();if(Test-Path -LiteralPath $journalPath){$entries=@((Read-DreamSkinUtf8File $journalPath)|ConvertFrom-Json|ForEach-Object {$_})}
+  $icon=Get-DreamSkinLaunchIcon $StateRoot $Installs
+  # Earlier versions used the versioned icon. Repair links the user has not changed since.
+  foreach($entry in $entries){
+    if(-not $icon -or -not (Test-Path -LiteralPath $entry.Path -PathType Leaf)){continue}
+    $before=$null;$beforeHash=$entry.ManagedHash
+    try{
+      if((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -cne $beforeHash){continue}
+      $link=New-DreamSkinUnicodeShortcut $entry.Path
+      if($link.IconLocation -ieq $icon){continue}
+      $before=[IO.File]::ReadAllBytes($entry.Path)
+      $link.IconLocation=$icon;$link.Save()
+      $entry.ManagedHash=(Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash
+      Write-DreamSkinUtf8FileAtomically $journalPath (ConvertTo-Json -InputObject @($entries) -Depth 4)
+    }catch{
+      # Only the picture is at stake. Keep the link and its record as they were.
+      $entry.ManagedHash=$beforeHash
+      if($before){try{[IO.File]::WriteAllBytes($entry.Path,$before)}catch{}}
+    }
+  }
   $candidates=@()
   foreach($directory in $Directories){
     if(Test-Path -LiteralPath $directory -PathType Container){
@@ -113,7 +150,7 @@ function Set-DreamSkinLaunchEntries {
     $link=New-DreamSkinUnicodeShortcut $candidate.Path
     $link.TargetPath=$launcher;$link.Arguments='';$link.WorkingDirectory=$StateRoot
     $link.Description='Codex — 自动连接原壁纸'
-    if($Installs.Count){$link.IconLocation=$Installs[0].Executable+',0'}
+    if($icon){$link.IconLocation=$icon}
     try{
       $link.Save()
       $entry=[pscustomobject]@{Path=$candidate.Path;Backup=$backup;Created=$candidate.Created;ManagedHash=(Get-FileHash -LiteralPath $candidate.Path -Algorithm SHA256).Hash}
@@ -133,14 +170,21 @@ function Restore-DreamSkinLaunchEntries {
   $backupRoot=Join-Path $StateRoot 'backups/launch-entries';$journalPath=Join-Path $backupRoot 'entries.json'
   if(-not (Test-Path -LiteralPath $journalPath)){return}
   $entries=@((Read-DreamSkinUtf8File $journalPath)|ConvertFrom-Json|ForEach-Object {$_})
+  $failed=@()
   foreach($entry in $entries){
-    if(-not (Test-Path -LiteralPath $entry.Path -PathType Leaf)){continue}
-    if((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -cne $entry.ManagedHash){continue}
-    if($entry.Created){Remove-Item -LiteralPath $entry.Path -Force}
-    elseif($entry.Backup -cmatch '^[a-f0-9]{32}\.lnk$'){
-      Copy-Item -LiteralPath (Join-Path $backupRoot $entry.Backup) -Destination $entry.Path -Force
-    }
+    # One link that cannot be written must not keep the others from being restored.
+    try{
+      if(-not (Test-Path -LiteralPath $entry.Path -PathType Leaf)){continue}
+      if((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256 -ErrorAction Stop).Hash -cne $entry.ManagedHash){continue}
+      if($entry.Created){Remove-Item -LiteralPath $entry.Path -Force -ErrorAction Stop}
+      elseif($entry.Backup -cmatch '^[a-f0-9]{32}\.lnk$'){
+        Copy-Item -LiteralPath (Join-Path $backupRoot $entry.Backup) -Destination $entry.Path -Force -ErrorAction Stop
+      }
+    }catch{$failed+=,$entry}
   }
   # Keep backups for inspection. A future opt-in gets a fresh journal.
   Move-Item -LiteralPath $journalPath -Destination (Join-Path $backupRoot ('restored-'+[guid]::NewGuid().ToString('N')+'.json'))
+  # A later attempt still has to know what is left.
+  if($failed.Count){Write-DreamSkinUtf8FileAtomically $journalPath (ConvertTo-Json -InputObject @($failed) -Depth 4)}
+  return $failed.Count
 }

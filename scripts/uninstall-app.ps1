@@ -123,25 +123,39 @@ function Remove-DynamicUninstallMediaCache {
   }
 }
 
+function Remove-DynamicStartupProfile {
+  # Written by the runtime for manage-background.ps1. Losing it only costs time.
+  param([string]$LocalData)
+  try{[IO.File]::Delete((Join-Path $LocalData 'Microsoft/Windows/PowerShell/CodexPage-Manager'))}catch{}
+}
+
 if($MyInvocation.InvocationName -ne '.'){
   try {
     . (Join-Path $PSScriptRoot 'media.ps1')
     $null=Invoke-DynamicUninstallRestore -InstallRoot (Split-Path $PSScriptRoot -Parent) -Silent:$Silent
+    # Codex has its original appearance now. A task or shortcut that cannot be put
+    # back is no reason to refuse the uninstall: trying again would fail the same way.
     $taskModule=Join-Path (Split-Path $PSScriptRoot -Parent) 'engine/scripts/background-task.ps1'
-    if(Test-Path -LiteralPath $taskModule){. $taskModule;Disable-DreamSkinBackgroundTask (Split-Path $PSScriptRoot -Parent)}
+    try{if(Test-Path -LiteralPath $taskModule){. $taskModule;Disable-DreamSkinBackgroundTask (Split-Path $PSScriptRoot -Parent)}}
+    catch{Write-Warning '后台任务未能移除，卸载会继续。'}
     $entriesModule=Join-Path (Split-Path $PSScriptRoot -Parent) 'engine/scripts/launch-entries.ps1'
+    $linksLeft=0
     if(Test-Path -LiteralPath $entriesModule){
       . (Join-Path (Split-Path $PSScriptRoot -Parent) 'engine/scripts/common-windows.ps1')
-      . $entriesModule;Restore-DreamSkinLaunchEntries (Split-Path $PSScriptRoot -Parent)
+      try{. $entriesModule;$linksLeft=[int](Restore-DreamSkinLaunchEntries (Split-Path $PSScriptRoot -Parent))}
+      catch{$linksLeft=1}
     }
     . (Join-Path (Split-Path $PSScriptRoot -Parent) 'engine/scripts/theme-windows.ps1')
     $install=Split-Path $PSScriptRoot -Parent
     Remove-DynamicUninstallUpdateCache -InstallRoot $install
     if($MediaCache -eq 'Account' -and $env:LOCALAPPDATA){
       Remove-DynamicUninstallMediaCache -ProfileRoot (Join-Path $env:LOCALAPPDATA 'CodexPage')
+      Remove-DynamicStartupProfile $env:LOCALAPPDATA
     }elseif($MediaCache -eq 'Isolated'){
       Remove-DynamicUninstallMediaCache -ProfileRoot (Join-Path $install 'test-profile')
     }
+    # The installer continues and tells which shortcuts may need attention.
+    if($linksLeft){exit 3}
     exit 0
   }catch{
     $cause=$_.Exception

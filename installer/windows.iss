@@ -70,6 +70,9 @@ Source: "{#SourceRoot}\installed-files.json"; DestDir: "{app}"; Flags: ignorever
 [UninstallDelete]
 ; MineCodex editor WebView2 cache only. User wallpapers and works are kept, as before.
 Type: filesandordirs; Name: "{app}\editor-runtime"
+; The copy of the Codex icon that the replaced shortcuts used.
+Type: files; Name: "{app}\icons\chatgpt-app-light.ico"
+Type: dirifempty; Name: "{app}\icons"
 #ifndef TestInstallRoot
 ; The uninstall helper has already checked ownership of the shared media cache.
 Type: dirifempty; Name: "{localappdata}\CodexPage"
@@ -162,6 +165,34 @@ begin
   end;
 end;
 
+{ The folder of an existing installation, unless it is the chosen one. }
+function OtherInstallation(): String;
+var
+  Previous: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#SetupSetting("AppId")}_is1'), 'Inno Setup: App Path', Previous) and
+    (CompareText(RemoveBackslashUnlessRoot(Previous), RemoveBackslashUnlessRoot(WizardDirValue)) <> 0) and
+    FileExists(AddBackslash(Previous) + 'CodexSkinManager.exe') then
+    Result := Previous;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Previous: String;
+begin
+  Result := True;
+  { An update names its own folder and must not stop here. }
+  if (CurPageID <> wpSelectDir) or WizardSilent then Exit;
+  { A second copy would take over the uninstall entry, while the background task of
+    the first one keeps putting its own wallpaper into the same Codex. }
+  Previous := OtherInstallation();
+  if Previous = '' then Exit;
+  MsgBox('CodexPage 已经安装在：' + #13#10 + Previous + #13#10#13#10 +
+    '装两份会互相干扰。请把安装位置改回这里再继续。想换位置，请先卸载现在的 CodexPage，再重新安装，壁纸库会留在原来的文件夹里。', mbInformation, MB_OK);
+  Result := False;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ExitCode: Integer;
@@ -224,7 +255,12 @@ begin
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     RaiseException('卸载已停止。请先打开 CodexPage，在“管理与更新”中恢复原始外观，完成后再卸载。');
   if ExitCode = 2 then Abort;
-  if ExitCode <> 0 then
+  if ExitCode = 3 then begin
+    Log('Some Codex shortcuts could not be restored.');
+    if not UninstallSilent then
+      MsgBox('有些 Codex 快捷方式没能改回原样，卸载会继续。如果卸载后点它们没有反应，请删除它们，再从开始菜单打开 Codex。', mbInformation, MB_OK);
+  end
+  else if ExitCode <> 0 then
     RaiseException('卸载已停止，因为还未恢复 Codex 的原始外观。请在 CodexPage 的“管理与更新”中恢复原始外观，完成后再卸载。');
 end;
 

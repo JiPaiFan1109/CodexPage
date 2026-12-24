@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -7,6 +7,28 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace DynamicSkin {
+    // Phones store a photo as the sensor saw it and note how to turn it. Codex and the
+    // thumbnails follow that note, WPF does not. Leaves the stream at its beginning.
+    public static class PhotoRotation {
+        public static Rotation Read(System.IO.Stream stream) {
+            try {
+                var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+                var data = frame.Metadata as BitmapMetadata;
+                object value = data == null ? null : data.GetQuery("System.Photo.Orientation");
+                if (value is ushort) {
+                    switch ((ushort)value) {
+                        case 3: return Rotation.Rotate180;
+                        case 6: return Rotation.Rotate90;
+                        case 8: return Rotation.Rotate270;
+                    }
+                }
+            } catch (Exception) {
+                // The note is optional. Many formats have none.
+            } finally { stream.Position = 0; }
+            return Rotation.Rotate0;
+        }
+    }
+
     // One background decode at a time, only for the item still selected after
     // the user stops browsing. Keep the existing thumbnail until the image is ready.
     public sealed class GalleryCover {
@@ -40,6 +62,7 @@ namespace DynamicSkin {
                 try {
                     using (var stream = new System.IO.FileStream(path, System.IO.FileMode.Open,
                         System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)) {
+                        var turn = PhotoRotation.Read(stream);
                         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                         var first = decoder.Frames[0];
                         double w = first.PixelWidth, h = first.PixelHeight;
@@ -52,6 +75,7 @@ namespace DynamicSkin {
                             // Fit into a bounded surface even for a very tall imported photo.
                             if (w >= h) bitmap.DecodePixelWidth = (int)Math.Min(w, 1600);
                             else bitmap.DecodePixelHeight = (int)Math.Min(h, 1600);
+                            bitmap.Rotation = turn;
                             bitmap.EndInit();
                             bitmap.Freeze();
                             source = bitmap;
@@ -321,5 +345,45 @@ namespace DynamicSkin {
                 foreach (ThumbnailPlayback player in eligible) player.Play();
             }
         }
+    }
+
+    public static class ManagerTaskbar {
+        [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    }
+
+    // WPF cannot bind ImageSource from a PSObject-wrapped property reliably.
+    public sealed class WallpaperCard : System.ComponentModel.INotifyPropertyChanged {
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+        void Notify(string name) { var handler = PropertyChanged; if (handler != null) handler(this, new System.ComponentModel.PropertyChangedEventArgs(name)); }
+        string downloadVisibility = "Collapsed", progressVisibility = "Collapsed", progressText = "";
+        int progressValue;
+        public int ProgressValue { get { return progressValue; } set { progressValue = value; Notify("ProgressValue"); } }
+        public string DownloadVisibility { get { return downloadVisibility; } set { downloadVisibility = value; Notify("DownloadVisibility"); } }
+        public string ProgressVisibility { get { return progressVisibility; } set { progressVisibility = value; Notify("ProgressVisibility"); } }
+        public string ProgressText { get { return progressText; } set { progressText = value; Notify("ProgressText"); } }
+        public string CloudVisibility { get; set; }
+        public string FavoriteVisibility { get; set; }
+        public bool IsRemoteTheme { get; set; }
+        public string DownloadLabel { get { return IsRemoteTheme ? "下载主题" : "下载壁纸"; } }
+        public string MenuVisibility { get { return CloudVisibility == "Visible" ? "Collapsed" : "Visible"; } }
+        public string SizeText { get; set; }
+        public string SendStyle { get; set; }
+        public string SendPath { get; set; }
+        public string SendInk { get; set; }
+        public string SendFill { get; set; }
+        public string GlyphVisibility { get { return string.IsNullOrEmpty(SendPath) ? "Collapsed" : "Visible"; } }
+        public string DetailVisibility { get { return string.IsNullOrEmpty(SendStyle) ? "Collapsed" : "Visible"; } }
+        public string Id { get; set; }
+        public object Item { get; set; }
+        public string Name { get; set; }
+        public string Caption { get; set; }
+        public string Placeholder { get; set; }
+        public string CurrentVisibility { get; set; }
+        public string PlayVisibility { get; set; }
+        public string VideoPath { get; set; }
+        public double CardWidth { get; set; }
+        public double CardHeight { get; set; }
+        public System.Windows.Media.ImageSource ThumbnailImage { get; set; }
     }
 }

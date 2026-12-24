@@ -39,12 +39,24 @@ try{
     $json=Join-Path $root 'update.json';[IO.File]::WriteAllText($json,($manifest|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $root 'update.sig'),[Convert]::ToBase64String($rsa.SignData([IO.File]::ReadAllBytes($json),'SHA256')))
     . (Join-Path $fixtureScripts 'publish-release-assets.ps1')
-    $script:remote=@{draft=$true;prerelease=$false;tag_name='v1.0.0';assets=@()};$script:uploads=0;$script:failUpload=$true;$script:failPublished=$true
+    $script:remote=$null;$script:uploads=0;$script:failUpload=$true;$script:failPublished=$true
+    # GitHub lists 100 releases at a time. The draft comes after them, on the second page.
+    $script:older=@(1..100|ForEach-Object {@{draft=$false;prerelease=$false;tag_name=('v0.0.'+$_);assets=@()}})
     function Invoke-DynamicReleaseCli {
       param([string[]]$Arguments)
       if($Arguments[0] -eq 'api'){
-        if(-not $script:remote.draft -and $script:failPublished){$script:failPublished=$false;throw 'fixture network loss after publication'}
-        return ($script:remote|ConvertTo-Json -Depth 5)
+        if($script:remote -and -not $script:remote.draft -and $script:failPublished){$script:failPublished=$false;throw 'fixture network loss after publication'}
+        # Only the list of releases shows a draft.
+        if($Arguments[1] -match '/releases/(?:tags/|latest$)'){
+          if(-not $script:remote -or $script:remote.draft){throw 'gh: Not Found (HTTP 404)'}
+          return ($script:remote|ConvertTo-Json -Depth 5)
+        }
+        $page=if($Arguments[1] -match '[?&]page=(\d+)$'){[int]$Matches[1]}else{1}
+        return (ConvertTo-Json @(@($script:older)+$script:remote|Where-Object {$_}|Select-Object -Skip (100*($page-1)) -First 100) -Depth 5)
+      }
+      if($Arguments[1] -eq 'create'){
+        if($script:remote){throw 'A second release was created'}
+        $script:remote=@{draft=$true;prerelease=$false;tag_name='v1.0.0';assets=@()};return ''
       }
       if($Arguments[1] -eq 'upload'){
         if($script:uploads -eq 2 -and $script:failUpload){$script:failUpload=$false;throw 'fixture upload interrupted'}
@@ -62,8 +74,11 @@ try{
     if($script:uploads -ne 10 -or $script:remote.draft){throw 'Retry must reuse matching assets and finish publication'}
     $null=Publish-DynamicReleaseAssets $root '1.0.0' 'owner/repo' -MakePublic
     if($script:uploads -ne 10){throw 'Public verification retry modified release assets'}
+    $script:older[0]=@{draft=$true;prerelease=$false;tag_name='v1.0.0';assets=@()}
+    $reason=$null;try{$null=Get-DynamicRemoteRelease 'owner/repo' 'v1.0.0'}catch{$reason="$_"}
+    if($reason -notlike 'Several releases use v1.0.0*'){throw 'Two releases of one tag on different pages were not noticed'}
   }finally{$rsa.Dispose()}
-  'PASS remote inventory, incomplete upload, mismatched digest/size and digest-less download verification'
+  'PASS remote inventory, a draft on a later page, incomplete upload, mismatched digest/size and digest-less download verification'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)
   if(-not $resolved.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe cleanup'}

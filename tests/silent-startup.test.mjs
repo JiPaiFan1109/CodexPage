@@ -68,6 +68,11 @@ test('shell probe reports the visible work scene independently of app identity',
     assert.equal(result.scene, scene);
     assert.equal(result.codex, !markers.search);
   }
+  for (const [route, small] of [['/detached-window', true], ['/spotlight', true], ['/global-dictation', true], ['/global-dictation/setup', true],
+    ['/thread/1', false], ['/space/abc?window=page', false], ['/spotlight-ideas', false]]) {
+    const result = await probe({ home: true, search: '?initialRoute=' + encodeURIComponent(route) });
+    assert.deepEqual([route, result.excludedPetSurface, result.codex, result.appDocument], [route, small, !small, !small]);
+  }
 });
 
 test('read-only chat probe reports control structure without returning conversation content', async () => {

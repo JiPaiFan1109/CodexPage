@@ -137,6 +137,23 @@ export function readRawDimensions(value, extension = "") {
   return null;
 }
 
+// GIF and AVIF pictures exist only in themes, so they are read apart from the wallpaper formats.
+export function readPictureDimensions(value) {
+  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+  if (ascii(bytes, 0, 4) === "GIF8" && bytes.length >= 10) {
+    return { width: uint16le(bytes, 6), height: uint16le(bytes, 8) };
+  }
+  if (ascii(bytes, 4, 4) !== "ftyp") return readRawDimensions(bytes);
+  // An AVIF describes the whole picture, its tiles and its alpha channel. The largest one counts.
+  let largest = null;
+  for (let at = bytes.indexOf(0x69); at >= 0 && at + 16 <= Math.min(bytes.length, 65536); at = bytes.indexOf(0x69, at + 1)) {
+    if (ascii(bytes, at, 4) !== "ispe") continue;
+    const size = { width: uint32be(bytes, at + 8), height: uint32be(bytes, at + 12) };
+    if (!largest || size.width * size.height > largest.width * largest.height) largest = size;
+  }
+  return largest;
+}
+
 export function readImageMetadata(value, extension = "") {
   const dimensions = readRawDimensions(value, extension);
   return dimensions ? classifyImageDimensions(dimensions) : null;

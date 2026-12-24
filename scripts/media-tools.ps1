@@ -59,6 +59,38 @@ function Test-DynamicMediaRuntime {
 function Assert-DynamicMediaDownloadActive {
   param([hashtable]$Cancellation)
   if($Cancellation -and $Cancellation.Cancel){throw [OperationCanceledException]::new('已取消下载转换工具。')}
+  if($Cancellation -and $Cancellation.Stop){throw [OperationCanceledException]::new('已取消导入。')}
+}
+
+function Assert-DynamicImportActive {
+  # Converting is only set while a file is read, checked or converted. The library write is never interrupted.
+  $transfer=$script:DynamicMediaDownload
+  if($transfer.Converting -and $transfer.Stop){throw [OperationCanceledException]::new('已取消导入。')}
+}
+
+function Get-DynamicImportHash {
+  # Get-FileHash cannot be stopped.
+  param([string]$Path)
+  $stream=[IO.File]::OpenRead($Path)
+  $hasher=[Security.Cryptography.SHA256CryptoServiceProvider]::new()
+  try{
+    $buffer=[byte[]]::new(1MB)
+    while(($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0){
+      Assert-DynamicImportActive
+      $null=$hasher.TransformBlock($buffer,0,$count,$null,0)
+    }
+    $null=$hasher.TransformFinalBlock($buffer,0,0)
+    return [BitConverter]::ToString($hasher.Hash).Replace('-','').ToLowerInvariant()
+  }finally{$hasher.Dispose();$stream.Dispose()}
+}
+
+function Complete-DynamicMediaConversion {
+  # The library write that follows must not be interrupted. Refuse further requests first,
+  # then honour one that came while the last tool was ending.
+  $transfer=$script:DynamicMediaDownload
+  if(!$transfer.Converting){return}
+  $transfer.Converting=$null
+  if($transfer.Stop){throw [OperationCanceledException]::new('已取消导入。')}
 }
 
 function Receive-DynamicMediaArchive {
@@ -115,6 +147,8 @@ function Get-DynamicMediaTool {
       $batch=$script:DynamicMediaBatch
       if($batch -and $batch.ToolFailure){throw $batch.ToolFailure}
       $transfer=$script:DynamicMediaDownload
+      # The user can have stopped the import before the converter was needed.
+      Assert-DynamicMediaDownloadActive $transfer
       if($transfer){$transfer.CanCancel=$true}
       try{
         if($Report){
@@ -186,6 +220,7 @@ namespace CodexPage {
     $stdout=[CodexPage.BoundedMediaOutput]::ReadAsync($process.StandardOutput,16MB)
     $stderr=[CodexPage.BoundedMediaOutput]::ReadAsync($process.StandardError,1MB)
     while(-not $process.WaitForExit(200)){
+      Assert-DynamicImportActive
       if($stdout.IsFaulted){$null=$stdout.GetAwaiter().GetResult()}
       if($stderr.IsFaulted){$null=$stderr.GetAwaiter().GetResult()}
       if($watch.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw '媒体处理超时，已停止；没有截断或保存半成品。'}
@@ -194,6 +229,8 @@ namespace CodexPage {
     }
     $output=$stdout.GetAwaiter().GetResult();$errorText=$stderr.GetAwaiter().GetResult()
     if($process.ExitCode -ne 0){
+      # The Windows error code 112 leads to the notice about disk space.
+      if($errorText.Contains('No space left on device')){throw [IO.IOException]::new('磁盘空间不足。',0x80070070)}
       if($errorText.Length -gt 1200){$errorText=$errorText.Substring($errorText.Length-1200)}
       throw ('媒体转换失败：'+$errorText.Trim())
     }
@@ -288,7 +325,8 @@ function Convert-DynamicExtendedImage {
   param([string]$SourcePath,[string]$TargetPath)
   if([IO.Path]::GetExtension($SourcePath) -ieq '.avif'){
     $null=Get-DynamicMediaProbe $SourcePath
-    $null=Invoke-DynamicMediaTool ffmpeg @('-hide_banner','-loglevel','error','-nostdin','-y','-protocol_whitelist','file,pipe','-format_whitelist','mov','-i',$SourcePath,'-frames:v','1',$TargetPath) -OutputPath $TargetPath -OutputLimit 10MB -TimeoutSeconds 60
+    # Ten bit pictures would otherwise become 16 bit PNG files several times over the size limit.
+    $null=Invoke-DynamicMediaTool ffmpeg @('-hide_banner','-loglevel','error','-nostdin','-y','-protocol_whitelist','file,pipe','-format_whitelist','mov','-i',$SourcePath,'-frames:v','1','-pix_fmt','rgb24',$TargetPath) -OutputPath $TargetPath -OutputLimit 10MB -TimeoutSeconds 60
   }else{
     Add-Type -AssemblyName PresentationCore,WindowsBase
     $stream=[IO.File]::OpenRead($SourcePath)

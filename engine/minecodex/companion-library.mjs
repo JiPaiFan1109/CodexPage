@@ -57,8 +57,11 @@ export async function importCompanion(root, assets, path) {
   if (!(await lstat(dir)).isDirectory()) throw fail('io-failed', '小玩偶目录不可用。');
   const file = join(dir, asset.id + '.json');
   const temp = join(dir, randomUUID() + '.tmp');
+  // Layers of older works can still carry the name that the same picture had before.
+  const known = (await readImports(root).catch(() => [])).find(row => row.id === asset.id)?.names ?? [];
+  const names = [...new Set([asset.name, ...known])].slice(0, 5);
   try {
-    await writeFile(temp, JSON.stringify({v:1, hash, name:asset.name, size:asset.size}), {flag:'wx',mode:0o600});
+    await writeFile(temp, JSON.stringify({v:1, hash, name:asset.name, names, size:asset.size}), {flag:'wx',mode:0o600});
     await rename(temp, file);
   } finally { await rm(temp, {force:true}).catch(()=>{}); }
   return { asset, props:standard, url, report };
@@ -72,17 +75,22 @@ async function readImports(root) {
     const id = file.name.slice(0,-5);
     if (!file.isFile() || !file.name.endsWith('.json') || !idPattern.test(id)) continue;
     try {
-      const name = join(dir,file.name);
-      const meta = await lstat(name);
-      if (!meta.isFile() || meta.size > 2048) continue;
-      const row = JSON.parse(await readFile(name,'utf8'));
+      const path = join(dir,file.name);
+      const meta = await lstat(path);
+      if (!meta.isFile() || meta.size > 8192) continue;
+      const row = JSON.parse(await readFile(path,'utf8'));
       if (row?.v !== 1 || typeof row.name !== 'string' || !/^[a-f0-9]{64}$/.test(row.hash) ||
           'a' + row.hash.slice(0,16) !== id || !Number.isSafeInteger(row.size) || row.size < 1 || row.size > sheet.maxBytes) continue;
-      found.push({ id, name:clean(row.name), hash:row.hash, size:row.size, t:meta.mtimeMs });
+      const name = clean(row.name);
+      const names = Array.isArray(row.names) ? row.names.filter(item => typeof item === 'string').map(clean) : [];
+      found.push({ id, name, names:[...new Set([name, ...names])], hash:row.hash, size:row.size, t:meta.mtimeMs });
     } catch { /* A missing or unreadable entry does not hide the rest. */ }
   }
   return found.sort((a,b)=>b.t-a.t || a.id.localeCompare(b.id));
 }
+
+// Companions are named after their files, without the extension that would give such a name away.
+export const companionNames = async root => (await readImports(root).catch(() => [])).flatMap(row => row.names);
 
 // Also recover companions used in old saved works and works received by code.
 // Never use unrelated media, opening-only figures, or arbitrary disk files.

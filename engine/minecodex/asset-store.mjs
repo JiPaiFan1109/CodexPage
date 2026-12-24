@@ -1,10 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, readdir, rename, rm, utimes } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join } from 'node:path';
+import { readActiveWork } from './active-work.mjs';
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const filePattern = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp|avif|mp4|webm)$/;
+const temporaryPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/;
+const DAY = 24 * 60 * 60 * 1000;
 const assetId = name => `a${name.slice(0, 16)}`;
 const assetUrl = name => `https://media.minecodex.test/${name}`;
 const formats = {
@@ -18,6 +21,33 @@ const formats = {
 };
 formats['.jpeg'] = formats['.jpg'];
 const error = (code, message) => Object.assign(new Error(message), { code });
+
+// Codex shows only the first frame of a moving picture, so the editor has to know which ones move.
+function hasSecondFrame(gif) {
+  let at = 13 + (gif[10] & 128 ? 6 << (gif[10] & 7) : 0);
+  const skipBlocks = () => { while (gif[at]) at += gif[at] + 1; at++; };
+  for (let frames = 0; at < gif.length;) {
+    const kind = gif[at++];
+    if (kind === 0x21) at++;
+    else if (kind === 0x2c) {
+      if (++frames > 1) return true;
+      at += 9;
+      if (gif[at - 1] & 128) at += 6 << (gif[at - 1] & 7);
+      at++;
+    } else return false;
+    skipBlocks();
+  }
+  return false;
+}
+async function isMoving(path) {
+  if (extname(path) === '.gif') return hasSecondFrame(await readFile(path));
+  if (extname(path) !== '.webp') return false;
+  const file = await open(path, 'r');
+  try {
+    const { buffer } = await file.read(Buffer.alloc(21), 0, 21, 0);
+    return buffer.toString('ascii', 12, 16) === 'VP8X' && (buffer[20] & 2) !== 0;
+  } finally { await file.close(); }
+}
 
 async function hasExpectedContent(path, size, expectedHash, valid) {
   const metadata = await lstat(path);
@@ -37,10 +67,14 @@ async function hasExpectedContent(path, size, expectedHash, valid) {
 export function createAssetStore(root) {
   if (!isAbsolute(root)) throw new TypeError('Expected an absolute state directory');
   const directory = join(root, 'minecodex', 'assets');
+  const folders = [root, join(root, 'minecodex'), directory];
+  async function checkFolder(path) {
+    if (!(await lstat(path)).isDirectory()) throw error('io-failed', '素材目录无效。');
+  }
   async function prepare() {
-    for (const path of [root, join(root, 'minecodex'), directory]) {
+    for (const path of folders) {
       await mkdir(path).catch(reason => { if (reason.code !== 'EEXIST') throw reason; });
-      if (!(await lstat(path)).isDirectory()) throw error('io-failed', '素材目录无效。');
+      await checkFolder(path);
     }
   }
   async function findAssets(ids) {
@@ -49,6 +83,52 @@ export function createAssetStore(root) {
     const entries = await readdir(directory, { withFileTypes: true });
     return new Map(entries.filter(entry => entry.isFile() && filePattern.test(entry.name) && wanted.has(assetId(entry.name)))
       .map(({ name }) => [assetId(name), name]));
+  }
+  // A file that was just chosen may not be in a saved work yet, and an open editor can still undo back to one.
+  const touch = name => utimes(join(directory, name), new Date(), new Date()).then(() => true, reason => reason.code !== 'ENOENT');
+  async function keep(ids) {
+    for (const name of (await findAssets(ids)).values()) await touch(name);
+  }
+  // Deletes the files that have not changed since then. One that is in use stays for the next time.
+  // Behind a link the files belong to something else, so nothing is deleted there.
+  async function removeOlder(age, isSpare) {
+    for (const path of folders) await checkFolder(path);
+    for (const name of (await readdir(directory)).filter(isSpare)) {
+      const path = join(directory, name);
+      try {
+        const info = await lstat(path);
+        if (info.isFile() && info.mtimeMs < Date.now() - age) await rm(path);
+      } catch { /* Not worth an error. */ }
+    }
+  }
+  // Copies left behind when an import was cut short.
+  const removeUnfinished = () => removeOlder(DAY, name => temporaryPattern.test(name)).catch(() => {});
+  // Works, downloaded themes and imported companions share these files. If any of them cannot
+  // be read, it may be the only one that names a file, so nothing is removed at all.
+  async function removeUnused(store) {
+    const works = await store.list();
+    const active = await readActiveWork(root);
+    if (works.some(work => work.error) || (active && !works.some(work => work.id === active.id))) return;
+    const used = new Set();
+    for (const folder of ['works', 'presets', 'companions', 'themes']) {
+      const path = join(root, 'minecodex', folder);
+      // Only a folder that does not exist is empty. A link can lead to a drive that is not connected.
+      const names = await checkFolder(path).then(() => readdir(path), reason => { if (reason.code === 'ENOENT') return []; throw reason; });
+      // A work that could not be read is kept under another name. A newer version may still open it. Everything in it that
+      // could name a picture counts, also with escaped letters, a missing quotation mark or as part of a file name.
+      for (const name of names.filter(name => /\.json\.damaged-/.test(name))) {
+        const text = (await readFile(join(path, name), 'utf8')).replace(/\\u([a-f0-9]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
+        for (const [, hash] of text.matchAll(/(?=([a-f0-9]{16}))/g)) used.add('a' + hash);
+      }
+      for (const name of names.filter(name => /\.(?:json|minecodex)$/i.test(name))) {
+        used.add(basename(name, extname(name)));
+        JSON.parse((await readFile(join(path, name), 'utf8')).replace(/^\uFEFF/, ''), (key, value) => {
+          if (typeof value === 'string' && /^a[a-f0-9]{16}$/.test(value)) used.add(value);
+          return value;
+        });
+      }
+    }
+    await removeOlder(7 * DAY, name => filePattern.test(name) && !used.has(assetId(name)));
   }
   async function resolve(ids) {
     return Object.fromEntries([...await findAssets(ids)].map(([id, name]) => [id, assetUrl(name)]));
@@ -100,7 +180,8 @@ export function createAssetStore(root) {
   async function importFile(path, kinds, expectedHash) {
     const format = formats[extname(path).toLowerCase()];
     if (!format || !kinds.includes(format[0]) || !(await lstat(path)).isFile()) throw error('invalid', '请选择支持的图片或视频。');
-    return importStream(createReadStream(path), format, basename(path), expectedHash);
+    const asset = await importStream(createReadStream(path), format, basename(path), expectedHash);
+    return { ...asset, anim: await isMoving(join(directory, basename(asset.url))) };
   }
   // Local originals, embedded art and downloaded themes share the same content-addressed files.
   async function verifiedCopy(format, label, size, digest) {
@@ -110,7 +191,7 @@ export function createAssetStore(root) {
     const found = await resolve([id]);
     if (found[id] !== assetUrl(filename)) return null;
     try {
-      if (!await hasExpectedContent(join(directory, filename), size, digest, valid)) return null;
+      if (!await hasExpectedContent(join(directory, filename), size, digest, valid) || !await touch(filename)) return null;
     } catch (reason) {
       if (reason.code === 'ENOENT') return null;
       throw reason;
@@ -199,10 +280,10 @@ export function createAssetStore(root) {
       const destination = join(directory, name);
       await link(temporary, destination).catch(async reason => {
         if (reason.code !== 'EEXIST') throw reason;
-        if (!await hasExpectedContent(destination, size, digest)) await rename(temporary, destination);
+        if (!await hasExpectedContent(destination, size, digest) || !await touch(name)) await rename(temporary, destination);
       });
       return { id: assetId(name), name: label.slice(0, 80), kind, size, url: assetUrl(name) };
     } finally { await rm(temporary, { force: true }).catch(() => {}); }
   }
-  return { importFile, importEmbedded, importChunks, resolve, readEmbedded, prepareRuntimeAssets, describe, readPart };
+  return { keep, removeUnfinished, removeUnused, importFile, importEmbedded, importChunks, resolve, readEmbedded, prepareRuntimeAssets, describe, readPart };
 }

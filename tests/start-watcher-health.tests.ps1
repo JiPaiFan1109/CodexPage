@@ -1,6 +1,21 @@
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 . (Join-Path $repo 'engine/scripts/common-windows.ps1')
+# Another Codex (31) can be open beside the connected one (41). Only that one may come forward.
+& {
+  function Get-DreamSkinCodexProcesses {param($Codex) @{ProcessId=31};@{ProcessId=41}}
+  function Get-DreamSkinPortListeners {param($Port) if($Port -eq 9345){@{OwningProcess=[uint32]41};@{OwningProcess=[uint32]41}}}
+  function Test-DreamSkinCodexPortOwner {param($Port,$Codex) $script:owner}
+  function New-Object {
+    param($ComObject)
+    [pscustomobject]@{Name=$ComObject}|Add-Member -MemberType ScriptMethod -Name AppActivate -PassThru -Value {param($id) $script:fronted+=@($id);return $script:accepts}
+  }
+  foreach($case in @(@{Owner=$true;Accepts=$true;Fronted='41';Result=$true},@{Owner=$true;Accepts=$false;Fronted='41';Result=$false},@{Owner=$false;Accepts=$true;Fronted='';Result=$false})){
+    $script:owner=$case.Owner;$script:accepts=$case.Accepts;$script:fronted=@()
+    $result=Invoke-DreamSkinCodexWindowActivation -Codex @{} -Port 9345
+    if(($script:fronted -join ',') -ne $case.Fronted -or $result -ne $case.Result){throw "Brought [$script:fronted] forward and returned $result"}
+  }
+}
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'engine/scripts/start-dream-skin.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Startup script did not parse'}
@@ -21,7 +36,8 @@ try {
     if($ArgumentList -contains '--once'){return [pscustomobject]@{ExitCode=0;Output=@('{}')}}
     throw 'Unexpected native operation'
   }
-  function Invoke-DreamSkinCodexWindowActivation {param($Codex) return $true}
+  $script:fronted=@()
+  function Invoke-DreamSkinCodexWindowActivation {param($Codex,$Port) $script:fronted+=@("$Port");return $true}
   foreach($exit in @(0,2)) {
     $script:verifyExit=$exit
     $Injector='fixture-injector';$node=@{Path='fixture-node'};$Port=9345
@@ -64,6 +80,7 @@ try {
     if($video -and ($verifyDeadline -ne $videoLimit -or $lastTransfer -ne 150)){throw 'A live upload did not receive bounded time to finish'}
     if(!$video -and $script:onceCount -ne 1){throw 'Static wallpaper lost its one-shot fallback'}
   }
+  if(($script:fronted -join ',') -ne '9345,9345'){throw 'The window to bring forward was not looked up by its connection'}
   $videoServer=@{Ready=$true};$injectorVideoArgs=@('--video-state','fixture-ready.json')
   $verifyDeadline=(Get-Date).AddSeconds(-1);$videoLimit=$verifyDeadline.AddSeconds(60)
   $lastTransfer=150;$script:verifyCount=0;$script:onceCount=0

@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { attachVideoFile, restoreVideoCache, persistVideoCache } from './video-cache.mjs';
+import { attachVideoFile, dropVideoCache, restoreVideoCache, persistVideoCache } from './video-cache.mjs';
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
 const VERIFIED_BYTES_IDLE_MS = 5000;
 const READ_IDLE_MS = 30_000;
 const READ_LIMIT_MS = 120_000;
+// These steps also wait for the first picture, up to 8 s, on a page that may be busy.
+const ATTACH_MS = 30_000;
+// Whether a page may be playing the stored copy, or has just written it.
+let copyUsed = false;
 let cached = null;
 let cachedExpiry = null;
 const pendingReads = new Map();
@@ -124,7 +128,16 @@ export async function installVideoBlob(session, videoConfig, report, stageToken 
     } catch { /* The upload below reports real problems. */ }
   }
   const cacheConfig = { fileSize: videoConfig.fileSize, fileSha256: videoConfig.fileSha256 };
-  if (videoConfig.persistentCache !== false && await session.evaluate(`(${restoreVideoCache.toString()})(${JSON.stringify(cacheConfig)}, ${JSON.stringify(key)}, ${JSON.stringify(initial.token)}, 2000, ${Boolean(stageToken)})`)) return;
+  if (videoConfig.persistentCache !== false) {
+    copyUsed = true;
+    const restored = await session.evaluate(`(${restoreVideoCache.toString()})(${JSON.stringify(cacheConfig)}, ${JSON.stringify(key)}, ${JSON.stringify(initial.token)}, 2000, ${Boolean(stageToken)})`, ATTACH_MS)
+      .catch(error => {
+        // The copy only saves time. Without an answer about it, read the video itself.
+        if (!error.message.startsWith('CDP command timed out')) throw error;
+        return false;
+      });
+    if (restored) return;
+  }
   const bytes = await readVerified(videoConfig, key, report);
   const generation = randomUUID();
   const tokenLiteral = JSON.stringify(initial.token);
@@ -195,7 +208,7 @@ export async function installVideoBlob(session, videoConfig, report, stageToken 
         if (s.videoUpload?.generation === ${generationLiteral}) delete s.videoUpload;
         throw error;
       }
-    })()`);
+    })()`, ATTACH_MS);
     if (!committed) throw Error('Video upload cancelled: runtime changed');
   } catch (error) {
     await session.evaluate(`(() => {
@@ -206,4 +219,10 @@ export async function installVideoBlob(session, videoConfig, report, stageToken 
     })()`).catch(() => {});
     throw error;
   }
+}
+
+// For the watcher, which has given every page its wallpaper itself: a stored copy that
+// none of them needed is left over from an earlier version or another wallpaper.
+export async function dropUnusedVideoCopy(session) {
+  return !copyUsed && await session.evaluate(`(${dropVideoCache.toString()})()`, ATTACH_MS) === true;
 }

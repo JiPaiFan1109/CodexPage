@@ -55,12 +55,14 @@ export async function readActiveWork(stateRoot) {
   return { id: value.id };
 }
 
-// Codex application documents only; the pet overlay surface is excluded.
+// Codex application documents only. The pet, the detached window that Codex prepares out of
+// sight, the quick entry and dictation never show the main screen, like in injector.mjs.
+const SMALL_WINDOW_ROUTE = /^\/(?:avatar-overlay|detached-window|spotlight|global-dictation)(?:[/?]|$)/;
 export function acceptsCodexDocument(url) {
   const page = url instanceof URL ? url : new URL(url);
   const initialRoute = page.searchParams.get('initialRoute') || '';
   return page.protocol === 'app:' && (page.host === 'codex' || page.host === '-') &&
     !page.username && !page.password &&
     !page.pathname.endsWith('/avatar-overlay-composition-surface.html') &&
-    initialRoute !== '/avatar-overlay' && !initialRoute.startsWith('/avatar-overlay/');
+    !SMALL_WINDOW_ROUTE.test(initialRoute);
 }

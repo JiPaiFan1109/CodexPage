@@ -12,6 +12,9 @@ param(
   [string]$UpdateReadyToken
 )
 $ErrorActionPreference = 'Stop'
+# Windows records which methods opening the window needs and prepares them on another core next
+# time. PowerShell already chose the folder. uninstall-app.ps1 removes the file.
+if($PSCmdlet.ParameterSetName -eq 'Gui'){try{[Runtime.ProfileOptimization]::StartProfile('CodexPage-Manager')}catch{}}
 if (-not $InstallRoot) { $InstallRoot = Split-Path $PSScriptRoot -Parent }
 # Use the same workspace as the release, but keep test downloads and the
 # active-work pointer separate when the packaged EXE runs --prepare-only.

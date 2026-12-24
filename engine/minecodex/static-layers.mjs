@@ -295,6 +295,28 @@ const mediaMasks = {
   none: 'none', fadeb: 'linear-gradient(#000 55%, transparent)', fadel: 'linear-gradient(to left, #000 55%, transparent)',
   fadee: 'radial-gradient(#000 50%, transparent)', circle: 'radial-gradient(circle closest-side, #000 99%, transparent)',
 };
+// The part of a picture that a layer shows, and how much smaller than that it is drawn.
+function drawnSize(type, p, bitmap) {
+  const sw = bitmap.width / (type === 'sprite' ? p.cols : 1);
+  const sh = bitmap.height / (type === 'sprite' ? p.rows : 1);
+  return { sw, sh, ratio: Math.min(1, 2048 / Math.max(sw, sh)) };
+}
+// Every picture layer has a canvas of its own, also when several show the same picture. When those of a scene need
+// more than the budget, all become smaller alike. What is left is for companions, which need their whole sheet.
+function shareCanvases(layers, resolveBitmap, budget) {
+  const areas = new Map();
+  let total = 0;
+  for (const layer of layers) {
+    const bitmap = (layer.type === 'media' || layer.type === 'sprite') && layer.asset?.kind === 'image' ? resolveBitmap(layer.asset.id) : null;
+    if (!bitmap) continue;
+    const { sw, sh, ratio } = drawnSize(layer.type, layer.props, bitmap);
+    areas.set(layer, sw * sh * ratio ** 2);
+    total += areas.get(layer);
+  }
+  budget.scale = Math.min(1, Math.sqrt(budget.pixels / total));
+  budget.pixels -= total * budget.scale ** 2;
+  budget.reserved = layer => (areas.get(layer) ?? 0) * budget.scale ** 2;
+}
 function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
   const doc = layer.ownerDocument;
   const bitmap = asset?.kind === 'image' ? resolveBitmap(asset.id) : null;
@@ -306,13 +328,9 @@ function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
   const Bitmap = doc.defaultView.ImageBitmap;
   if (!Bitmap || !(bitmap instanceof Bitmap) || !bitmap.width || !bitmap.height) throw new TypeError('Expected an open ImageBitmap');
   const sprite = type === 'sprite';
-  const sw = bitmap.width / (sprite ? p.cols : 1);
-  const sh = bitmap.height / (sprite ? p.rows : 1);
-  const ratio = Math.min(1, 2048 / Math.max(sw, sh));
-  const width = Math.max(1, Math.floor(sw * ratio));
-  const height = Math.max(1, Math.floor(sh * ratio));
-  budget.pixels -= width * height;
-  if (budget.pixels < 0) throw new RangeError('Static layer bitmap budget exceeded');
+  const { sw, sh, ratio } = drawnSize(type, p, bitmap);
+  const width = Math.max(1, Math.floor(sw * ratio * budget.scale));
+  const height = Math.max(1, Math.floor(sh * ratio * budget.scale));
   const canvas = doc.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -483,8 +501,14 @@ function buildLayer(doc, layer, resolveBitmap, budget, painters, animated, scene
     if (scene && type === 'media' && layer.asset?.kind === 'video') {
       prepareVideo(node, body, layer.asset, p, budget.videos, resolveVideo);
     }
-    const companion = type === 'sprite' && p.live && layer.asset && budget.mountCompanion
-      ? budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget) : null;
+    let companion = null;
+    if (type === 'sprite' && p.live && layer.asset && budget.mountCompanion) {
+      // It takes its whole sheet in place of the canvas that was set aside for this layer.
+      const reserved = budget.reserved(layer);
+      budget.pixels += reserved;
+      companion = budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget);
+      if (!companion) budget.pixels -= reserved;
+    }
     const paint = companion || (body.firstElementChild ? null : drawMedia(body, type, layer.asset, p, resolveBitmap, budget, scene?.state));
     if (animated && paint) painters.set(layer.id, paint);
   }
@@ -528,6 +552,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
     updating = true;
     const budget = { pixels: 16 * 1024 * 1024, canvases: [], particles: 300, particleLayers: 4, videos: [],
       events: new AbortController(), buddies: 4, mountCompanion: renderer && next.scene !== 'launch' ? mountCompanion : null };
+    shareCanvases(next.layers, resolveBitmap, budget);
     let nextStop = () => {};
     const clock = carry ? readAnimationClock() : { time: 0, reactionStart: 0 };
     if (restartReaction) clock.reactionStart = clock.time;
@@ -636,6 +661,14 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
         }
       }
       if (disposed) throw new Error('Static layer mount was unmounted during update');
+      for (const entry of budget.videos) {
+        entry.previous = currentVideos.find(item => item.layer.dataset.minecodexLayer === entry.layer.dataset.minecodexLayer &&
+          item.assetId === entry.assetId && item.blob === entry.blob);
+        // A clip that is already playing has made its entrance. Other layers of a new scene replay theirs.
+        entry.entered = Boolean(entry.previous && (!carry || entry.previous.entered));
+        const actor = entry.entered && actors.find(({ node }) => node === entry.layer);
+        if (actor) actor.track.motion = { ...actor.track.motion, enter: 'none' };
+      }
       if (actors.length) {
         const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock, quality);
         nextStop = animationRun.stop;
@@ -659,10 +692,10 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
         root.setAttribute('popover', 'manual');
         root.showPopover();
       }
-      if (carry && playback) {
+      if (playback) {
         for (const entry of budget.videos) {
-          const previous = currentVideos.find(item => item.layer.dataset.minecodexLayer === entry.layer.dataset.minecodexLayer &&
-            item.assetId === entry.assetId && item.blob === entry.blob);
+          const { previous } = entry;
+          delete entry.previous;
           if (!previous) continue;
           previous.video.style.cssText = entry.video.style.cssText;
           previous.video.defaultPlaybackRate = entry.rate;
@@ -730,30 +763,28 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
 
 function scheduleLiveText(doc, view, updates, readTime) {
   if (!updates.length) return () => {};
-  const motion = view.matchMedia('(prefers-reduced-motion: reduce)');
   const hasClock = updates.some(update => update.minute);
   const hasCalendar = updates.some(update => update.daily);
   let timer;
   function sync() {
     if (timer !== undefined) view.clearTimeout(timer);
     timer = undefined;
-    if (doc.hidden || (motion.matches && !hasCalendar)) return;
+    if (doc.hidden) return;
     const now = readTime();
     const labels = clockLabels(now);
-    for (const { paint, node, daily } of updates) if (daily || !motion.matches) paint(node, labels);
+    // The right time is content, not motion: it also changes with reduced motion.
+    for (const { paint, node } of updates) paint(node, labels);
     // Use the next local midnight so a daylight-saving change cannot drift the card.
-    const delay = hasClock && !motion.matches ? 60000 - (now.getTime() % 60000)
+    const delay = hasClock ? 60000 - (now.getTime() % 60000)
       : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) - now;
     timer = view.setTimeout(sync, delay);
   }
   sync();
   doc.addEventListener('visibilitychange', sync);
-  motion.addEventListener('change', sync);
   if (hasCalendar) view.addEventListener('focus', sync);
   return () => {
     if (timer !== undefined) view.clearTimeout(timer);
     doc.removeEventListener('visibilitychange', sync);
-    motion.removeEventListener('change', sync);
     if (hasCalendar) view.removeEventListener('focus', sync);
   };
 }

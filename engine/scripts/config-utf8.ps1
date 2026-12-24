@@ -202,7 +202,15 @@ function Write-DreamSkinBytesAtomically {
       }
       $preserveReplacementBackup = $false
     } elseif ([System.IO.File]::Exists($fullPath)) {
-      [System.IO.File]::Replace($temporary, $fullPath, $replacementBackup)
+      # Antivirus, backup and sync programs hold either file for a moment now and then.
+      # Windows has changed nothing after 0x80070020 (file in use) and 0x80070497
+      # (cannot remove the file to be replaced). No other error is safe to repeat.
+      for ($attempt = 1; ; $attempt++) {
+        try { [System.IO.File]::Replace($temporary, $fullPath, $replacementBackup); break } catch {
+          if ($attempt -ge 5 -or $_.Exception.GetBaseException().HResult -notin -2147024864, -2147023721) { throw }
+          Start-Sleep -Milliseconds 100
+        }
+      }
     } else {
       # Move fails rather than overwriting if a writer creates the destination
       # after the absent-file precondition check.

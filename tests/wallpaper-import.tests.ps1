@@ -49,5 +49,18 @@ try {
     Assert ($video.Item.Kind -eq 'Video' -and $video.Item.Size -eq 3) 'Converted video not saved'
     Assert (@(Get-ChildItem (Split-Path $video.Item.MediaPath) -Filter 'source*').Count -eq 0) 'Original video retained'
   } finally {Set-Item Function:Convert-DynamicVideo $original}
+  # The chosen file may lie behind a folder link: a Downloads folder that was moved to another
+  # drive, or OneDrive. It is only read and copied, so that is fine. The library stays strict.
+  $moved=Join-Path $root 'moved';$link=Join-Path $root 'Downloads';[IO.Directory]::CreateDirectory($moved)|Out-Null
+  $bitmap=New-Object Drawing.Bitmap 32,12
+  try{$bitmap.Save((Join-Path $moved 'linked.png'),[Drawing.Imaging.ImageFormat]::Png)}finally{$bitmap.Dispose()}
+  New-Item -ItemType Junction -Path $link -Value $moved|Out-Null
+  try{
+    $linked=Import-DynamicWallpaper (Join-Path $link 'linked.png') Image $state
+    Assert ((Get-DynamicWallpaperItem $state $linked.Item.Id).IsAvailable -and $linked.Item.Name -ceq 'linked') 'A picture behind a folder link was not imported'
+    Assert (@(Get-ChildItem -LiteralPath $moved).Count -eq 1) 'Import changed the folder of the chosen file'
+    $failed=$false;try{Import-DynamicWallpaper (Join-Path $moved 'linked.png') Image (Join-Path $link 'state')}catch{$failed=$true}
+    Assert ($failed -and @(Get-ChildItem -LiteralPath $moved).Count -eq 1) 'A library behind a folder link was accepted'
+  }finally{[IO.Directory]::Delete($link)}
   'PASS: durable imports, content deduplication, source independence, import isolation and failure cleanup'
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}

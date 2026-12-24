@@ -226,7 +226,7 @@ try{
     $videos=@(Videos $controls.WallpaperList)
     Wait-VideoState { @($videos|Where-Object {$_.Source -and $_.Source.LocalPath -in $items.MediaPath}).Count -eq 3 } 'Original thumbnails restarted'
   }
-  $script:SkinManager.Busy=$true;Update-DynamicManagerButtons
+  $script:SkinManager.Busy=$true;$script:SkinManager.PendingOperation='Import';Update-DynamicManagerButtons
   Wait-Released 'Write operation released the video handles' $items.MediaPath
   $script:SkinManager.Busy=$false;Update-DynamicManagerButtons
   Switch-DynamicManagerFilter Image;Pump 500

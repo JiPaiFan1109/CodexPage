@@ -50,12 +50,14 @@ try{
   Rename-DynamicWallpaper $partial $catalog.items[0].id '保留改名'|Out-Null
   $interruptedStage=Join-Path (Get-DynamicWallpaperPaths $partial).Staging ('default-'+$catalog.items[1].id)
   [void][IO.Directory]::CreateDirectory($interruptedStage)
-  [IO.File]::WriteAllBytes((Join-Path $interruptedStage 'wallpaper.mp4'),[byte[]]@(99))
+  foreach($name in 'wallpaper.mp4','notes.md'){[IO.File]::WriteAllBytes((Join-Path $interruptedStage $name),[byte[]]@(99))}
   $catalog.items[1].sha256=$goodHash;Write-DreamSkinUtf8FileAtomically $manifest ($catalog|ConvertTo-Json -Depth 5)
   Initialize-DynamicDefaultWallpapers $partial $fixture
   $resumed=@(Get-DynamicWallpaperItems $partial)
   Assert ($resumed.Count -eq 3 -and $resumed[0].Name -eq '保留改名') 'Resume duplicated or overwrote completed items'
-  Assert (-not [IO.Directory]::Exists($interruptedStage)) 'Interrupted copy was not cleaned up'
+  # Remove-DynamicUnfinishedImports decides about the folder of an interrupted copy, because it knows which files are ours.
+  Assert ([IO.File]::Exists((Join-Path $interruptedStage 'notes.md'))) 'A file of the user was deleted'
+  Assert (@([IO.Directory]::EnumerateDirectories((Get-DynamicWallpaperPaths $partial).Staging)).Count -eq 1) 'Resuming left a working folder behind'
   $unsafe=Join-Path $root 'unsafe';$catalog.items[0].id='../outside'
   Write-DreamSkinUtf8FileAtomically $manifest ($catalog|ConvertTo-Json -Depth 5)
   $rejected=$false;try{Initialize-DynamicDefaultWallpapers $unsafe $fixture}catch{$rejected=$true}
@@ -66,7 +68,21 @@ try{
   $cloudLibrary=Join-Path $root 'cloud-library';Initialize-DynamicDefaultWallpapers $cloudLibrary $slim
   $marker=Get-Content (Join-Path $cloudLibrary 'wallpaper-library/defaults.json') -Raw|ConvertFrom-Json
   Assert ($marker.complete -and $marker.cloudDefaults -and @(Get-DynamicWallpaperItems $cloudLibrary).Count -eq 0) 'A slim package must leave defaults in the cloud'
-  'PASS defaults: exact media, order, idempotence, rename/delete, existing library, interrupted resume, corrupt hash and unsafe path'
+  # A record damaged by a power cut must not keep the library closed. The user's items stay as they are.
+  $marker=Join-Path $cloudLibrary 'wallpaper-library/defaults.json'
+  $damage=@{empty=[byte[]]@();zeros=[byte[]]::new(40);cut=[Text.Encoding]::UTF8.GetBytes('{"schema":1,"comp')}
+  foreach($kind in $damage.Keys){
+    [IO.File]::WriteAllBytes($marker,$damage[$kind])
+    Initialize-DynamicDefaultWallpapers $cloudLibrary $slim
+    Assert ((Get-Content $marker -Raw|ConvertFrom-Json).cloudDefaults -and @(Get-DynamicWallpaperItems $cloudLibrary).Count -eq 0) "The $kind record was not started again"
+    [IO.File]::WriteAllBytes((Join-Path $existing 'wallpaper-library/defaults.json'),$damage[$kind])
+    Initialize-DynamicDefaultWallpapers $existing $repo
+    Assert ((Get-Content (Join-Path $existing 'wallpaper-library/defaults.json') -Raw|ConvertFrom-Json).complete -and @([IO.Directory]::EnumerateDirectories($paths.Items)).Count -eq 1) "The $kind record changed an existing library"
+  }
+  [IO.File]::WriteAllText($marker,'{"schema":2,"complete":true}')
+  $rejected=$false;try{Initialize-DynamicDefaultWallpapers $cloudLibrary $slim}catch{$rejected=$true}
+  Assert ($rejected -and [IO.File]::ReadAllText($marker) -match '"schema":2') 'The record of a newer version was replaced'
+  'PASS defaults: exact media, order, idempotence, rename/delete, existing library, interrupted resume, damaged record, corrupt hash and unsafe path'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)
   if($resolved.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($resolved)){

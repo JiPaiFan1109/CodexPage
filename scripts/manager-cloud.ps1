@@ -149,7 +149,8 @@ function Complete-DynamicCloudWork {
     }
   } elseif ($result -and $result.Entries) {
     $ui.CloudEntries = @($result.Entries)
-    if ($ui.Busy) { $ui.SyncPending = $true } else { Update-DynamicManagerList }
+    # The new catalog is in memory. Showing it needs no second scan of the library.
+    if (Test-DynamicManagerBrowsable) { Update-DynamicManagerList $ui.Selected.Id } else { $ui.CloudListPending = $true }
   }
   if ($ui.CloudQueue.Count) { Start-DynamicCloudJob Download } elseif (!$ui.CloudReady.Count) { $ui.CloudTimer.Stop() }
 }

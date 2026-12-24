@@ -69,6 +69,7 @@ export function connectRendererHost(work, root, contract, options = {}) {
       --mc-ink-base: 9 12 24;
       --mc-rail-tint: ${lightArtwork ? Math.max(.63, rail) : rail};
     }
+    ${framed} [data-app-shell-surface-backing]::before,
     ${framed} :is([data-app-shell-surface-backing], ${shellSelector}, ${homeElement}, ${chatSelector},
                  [class*="WorkspaceContent-"], [class*="_WorkspaceContent_"]) {
       background: transparent !important;
@@ -194,15 +195,17 @@ export function connectRendererHost(work, root, contract, options = {}) {
 
   function measure() {
     if (!mountedShell || !root.isConnected) return;
+    // Codex zooms its frame. Rectangles are in window pixels, the lengths below in those of the frame.
+    const zoom = root.parentElement.currentCSSZoom || 1;
     const { left, top } = mountedShell.getBoundingClientRect();
-    const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) + 10;
+    const safeTop = Math.max(0, top, observedTitlebar?.getBoundingClientRect().bottom ?? 0) / zoom + 10;
     const input = observedComposer?.getBoundingClientRect();
-    const safeBottom = (input?.height ? Math.min(input.top, view.innerHeight) : view.innerHeight) - 8;
+    const safeBottom = (input?.height ? Math.min(input.top, view.innerHeight) : view.innerHeight) / zoom - 8;
     const set = (name, n) => {
       const value = `${Math.round(n * 100) / 100}px`;
       if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
     };
-    set('--minecodex-sidebar-width', Math.max(0, Math.min(view.innerWidth, left)));
+    set('--minecodex-sidebar-width', Math.max(0, Math.min(view.innerWidth, left)) / zoom);
     set('--minecodex-widget-top', safeTop);
     set('--minecodex-widget-bottom', safeBottom);
     root.toggleAttribute('data-compact-widgets', safeBottom - safeTop < 380);

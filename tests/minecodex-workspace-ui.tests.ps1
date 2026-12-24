@@ -8,7 +8,7 @@ function Show-MineCodexShareDialog {param($Owner,$Name,$Info) $global:WorkspaceU
 # The real clipboard belongs to the user and may be held by other programs; capture the copied text instead.
 function Set-MineCodexClipboardText {
   param([string]$Text)
-  if($global:WorkspaceUi.clipboardBusy){throw '剪贴板暂时被其他程序占用，CodexPage 码没有复制成功，请再试一次。'}
+  if($global:WorkspaceUi.clipboardBusy){throw (New-MineCodexUserError '剪贴板暂时被其他程序占用，CodexPage 码没有复制成功，请再试一次。')}
   $global:WorkspaceUi.copied=$Text
 }
 $original=${function:New-DynamicSkinManagerWindow}

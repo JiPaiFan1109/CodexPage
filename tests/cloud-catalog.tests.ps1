@@ -164,10 +164,17 @@ try {
   Assert (@($gallery | Where-Object Id -EQ $bundledId).Count -eq 1 -and -not @($gallery | Where-Object Id -EQ $bundledId)[0].IsCloud) 'A downloaded item must replace its cloud card'
 
   # The remote image downloads too; a second download is a no-op.
+  # An earlier version left its working folder behind, and somebody put a file of their own in there.
+  $staging = (Get-DynamicWallpaperPaths $state).Staging
+  $abandoned = Join-Path $staging ('cloud-' + $remoteId)
+  [IO.Directory]::CreateDirectory($abandoned) | Out-Null
+  foreach ($name in 'wallpaper.png', 'notes.md') { [IO.File]::WriteAllText((Join-Path $abandoned $name), 'mine') }
   Save-DynamicCloudWallpaper -StateRoot $state -InstallRoot $install -Id $remoteId
   Save-DynamicCloudWallpaper -StateRoot $state -InstallRoot $install -Id $remoteId
   $image = @(Get-DynamicWallpaperItems $state | Where-Object Id -EQ $remoteId)
   Assert ($image.Count -eq 1 -and $image[0].IsAvailable -and $image[0].Kind -eq 'Image') 'Remote images download into the library'
+  Assert ((Test-Path (Join-Path $abandoned 'notes.md')) -and [IO.File]::ReadAllText((Join-Path $abandoned 'notes.md')) -eq 'mine') 'Downloading again deleted a file of the user'
+  Assert (@([IO.Directory]::EnumerateDirectories($staging)).Count -eq 1) 'A finished download left its working folder behind'
   try { Save-DynamicCloudWallpaper -StateRoot $state -InstallRoot $install -Id ('d' * 32); throw 'unexpected' } catch { Assert ($_.Exception.Message -ne 'unexpected') 'Unknown IDs must be refused' }
   # Libraries set up by earlier versions do not get deleted defaults back as cloud cards.
   $upgraded = Join-Path $root 'upgraded'; [IO.Directory]::CreateDirectory((Join-Path $upgraded 'wallpaper-library')) | Out-Null

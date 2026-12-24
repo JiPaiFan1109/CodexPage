@@ -275,6 +275,9 @@ function normalizeLayers(value, context) {
       props: fields(own(source, 'props'), rules, context),
       motion: fields(own(source, 'motion'), motionRules), react: fields(own(source, 'react'), reactRules) };
     layer.end = Math.max(layer.start, layer.end);
+    // Whose words the name is: of the file that the layer was made from, or of the user. Older works do not tell.
+    const named = own(source, 'named');
+    if (named === 'file' || named === 'user') layer.named = named;
     if (type === 'sprite') {
       layer.props.frames = Math.min(layer.props.frames, layer.props.cols);
       for (const key of ['rowIdle', 'rowThinking', 'rowDone', 'rowError']) layer.props[key] = Math.min(layer.props[key], layer.props.rows - 1);

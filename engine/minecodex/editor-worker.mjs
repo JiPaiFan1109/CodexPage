@@ -1,12 +1,12 @@
 import { createWorkStore } from './work-store.mjs';
 import { createEditorSession, backgroundLane } from './editor-session.mjs';
-import { importCompanion, listCompanions } from './companion-library.mjs';
+import { companionNames, importCompanion, listCompanions } from './companion-library.mjs';
 import { createAssetStore } from './asset-store.mjs';
 import { decodeWork } from './share-code.mjs';
 import { clearCloudKey, cloudShareSize, createCloudClient, downloadWork, isCloudCode, readCloudConfig, rememberCloudShare,
   saveCloudKey, uploadWork } from './cloud-share.mjs';
 import { validateWork } from './schema.mjs';
-import { cardForWork, installPreset, libraryRows, removePresetIndex } from './preset-library.mjs';
+import { cardForWork, installPreset, libraryRows, presetAssetNames, removePresetIndex } from './preset-library.mjs';
 import { loadEditorCatalog, readReferences, SOURCE_THEMES } from './theme-catalog.mjs';
 import { join } from 'node:path';
 
@@ -14,6 +14,7 @@ import { join } from 'node:path';
 const [root, selected, fixture] = process.argv.slice(2);
 const store = createWorkStore(root);
 const assets = createAssetStore(root);
+void assets.removeUnfinished();
 // Only a standalone full-catalog test imports the raw source archives. Prepare
 // those fixtures before the host starts its normal editor.ready round trip.
 const fixtureCatalog = fixture === '--fixture-source-themes'
@@ -118,8 +119,9 @@ async function dispatch(command, emit = () => {}) {
       const config = await readCloudConfig(root);
       const typed = typeof command.key === 'string' && command.key.trim() ? command.key.trim() : '';
       const client = createCloudClient({ urls: config.urls, key: typed || config.key });
+      const publicNames = await presetAssetNames(root, (await readReferences()).entries ?? [], assets);
       let result;
-      try { result = await uploadWork({ client, work, store: assets, onProgress: emit,
+      try { result = await uploadWork({ client, work, store: assets, publicNames, fileNames: await companionNames(root), onProgress: emit,
         onCreated: entry => rememberCloudShare(root, { ...entry, workId: command.id, name: work.meta.name, at: Date.now() }) }); }
       catch (error) {
         // A saved key that the service refuses is forgotten, so the next share asks for a new one.
@@ -140,6 +142,10 @@ async function dispatch(command, emit = () => {}) {
     case 'delete':
       await store.deleteWork(command.id, command.revision);
       await removePresetIndex(root, command.id, (await readReferences()).entries ?? []);
+      await assets.removeUnused(store).catch(() => {});
+      return null;
+    case 'archive-damaged':
+      await store.archiveDamaged(command.id);
       return null;
     case 'fixture.bump':
       return store.renameWork(selected, command.revision, command.name);
@@ -167,7 +173,7 @@ async function dispatch(command, emit = () => {}) {
           },
         },
         importAsset: (kinds, file) => file ? assets.importFile(file, kinds) : cancelled(),
-        resolveAssets: ids => assets.resolve(ids),
+        resolveAssets: async ids => { await assets.keep(ids); return assets.resolve(ids); },
         importCompanion: path => importCompanion(root, assets, path),
         getCatalog: async () => {
           const [catalog, companions] = await Promise.all([
@@ -214,7 +220,11 @@ async function replyTo(command) {
       if (reply.closed) reply.applyWorkId = data.payload.applyWorkId;
     } else reply = { ok: true, data };
   } catch (error) {
-    reply = { ok: false, error: error.code === 'adoption-error' ? error.message : '无法处理编辑器请求。' };
+    // Earlier unfinished imports may be what fills the disk.
+    if (command?.kind === 'adopt') await assets.removeUnused(store).catch(() => {});
+    // Only these messages were written for the user. The host shows them as they are.
+    const userMessage = error.code === 'adoption-error';
+    reply = { ok: false, error: userMessage ? error.message : '无法处理编辑器请求。', ...(userMessage && { userMessage }) };
     if (error.code === 'ENOSPC' || error.code === 'EDQUOT' || error.reason === 'disk-full') reply.errorCode = 'disk-full';
     if (command?.kind === 'create-from-media' && error.code === 'too-large') reply.errorCode = 'media-too-large';
   }

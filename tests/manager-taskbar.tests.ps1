@@ -5,6 +5,8 @@ Add-Type -TypeDefinition @"
 public static class TaskbarIdentityProbe {
   [System.Runtime.InteropServices.DllImport("shell32.dll")]
   public static extern int GetCurrentProcessExplicitAppUserModelID(out System.IntPtr appId);
+  [System.Runtime.InteropServices.DllImport("user32.dll")]
+  public static extern int GetWindowLong(System.IntPtr window,int index);
 }
 "@
 $originalLocalAppData=$env:LOCALAPPDATA
@@ -19,7 +21,11 @@ try{
   }finally{if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::FreeCoTaskMem($pointer)}}
   if($null -eq $window.Icon -or $window.Icon.Width -le 0){throw 'Manager taskbar icon did not load'}
   if($null -eq $window.FindName('CodexIcon').Source -or $window.FindName('CodexIconFallback').Visibility -ne 'Collapsed'){throw 'Bundled connection icon did not load without the local cache'}
-  'PASS: independent manager taskbar identity, manager icon, bundled connection icon without local cache'
+  # Windows minimizes on a taskbar click only with this style. The frame must stay borderless.
+  $style=[TaskbarIdentityProbe]::GetWindowLong([Windows.Interop.WindowInteropHelper]::new($window).EnsureHandle(),-16)
+  if(!($style -band 0x20000)){throw 'The taskbar button cannot minimize the manager'}
+  if(($style -band 0x40000) -or ($style -band 0xC00000) -eq 0xC00000){throw 'The manager window gained a system frame'}
+  'PASS: independent manager taskbar identity, minimizing from the taskbar, manager icon, bundled connection icon without local cache'
 }finally{
   if($window){$window.Close()}
   $env:LOCALAPPDATA=$originalLocalAppData

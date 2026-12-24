@@ -400,3 +400,25 @@ test('a failed half of a video upload cancels the batch and a late half cannot a
   assert.equal(await complete(),false);
   assert.equal(f.attached.length,0);
 });
+
+test('a cache that answers too late leads to the original video instead of failing the wallpaper', async t => {
+  const { bytes, config } = fixture();
+  const calls = mockFetch(t, bytes);
+  const f = sessionFixture(), evaluate = f.session.evaluate, waits = {};
+  let failure = 'CDP command timed out: Runtime.callFunctionOn';
+  f.session.evaluate = async (expression, timeoutMs) => {
+    if (expression.startsWith('(async function restoreVideoCache')) { waits.restore = timeoutMs; throw Error(failure); }
+    if (expression.includes('new Blob(s.videoUpload.chunks')) waits.commit = timeoutMs;
+    return evaluate(expression);
+  };
+  await installVideoBlob(f.session, config);
+  assert.equal(calls(), 1);
+  assert.equal(f.attached.length, 1);
+  assert.deepEqual(waits, { restore: 30000, commit: 30000 });
+  // A page that is gone is not a slow cache: nothing is read for it.
+  failure = 'CDP session closed';
+  const gone = fixture();
+  delete f.state.videoBlobKey;
+  await assert.rejects(installVideoBlob(f.session, gone.config), /session closed/);
+  assert.equal(calls(), 1);
+});

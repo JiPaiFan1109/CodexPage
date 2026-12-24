@@ -55,7 +55,7 @@ function Set-DynamicStudioFavorite {
 
 function Switch-DynamicStudioFavorite {
   $ui=$script:SkinManager
-  if($ui.Busy -or !$ui.Selected){return}
+  if(!(Test-DynamicManagerBrowsable) -or !$ui.Selected){return}
   $id=$ui.Selected.Id
   $add=!$ui.Favorites.ContainsKey($id)
   try{
@@ -175,7 +175,7 @@ function Reset-DynamicStudioLocation {
 function Set-DynamicStudioLocation {
   param([string]$Section,[string]$Source='Mine',[string]$Id)
   $ui=$script:SkinManager
-  if($ui.Busy -or !(Test-DynamicManagerDraftSaved)){return}
+  if(!(Test-DynamicManagerBrowsable) -or !(Test-DynamicManagerDraftSaved)){return}
   Close-DynamicStudioMenus
   if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Close-DynamicCodexPreview}
   Reset-DynamicStudioLocation $Section $Source
@@ -186,7 +186,7 @@ function Set-DynamicStudioLocation {
 function Switch-DynamicManagerFilter {
   param([ValidateSet('All','Theme','Image','Video')][string]$Filter)
   $ui=$script:SkinManager
-  if($ui.Busy -or !(Test-DynamicManagerDraftSaved)){return}
+  if(!(Test-DynamicManagerBrowsable) -or !(Test-DynamicManagerDraftSaved)){return}
   $ui.Filter=if($ui.Filter -eq $Filter){'All'}else{$Filter}
   $ui.PageIndex=0
   Update-DynamicManagerList
@@ -195,7 +195,7 @@ function Switch-DynamicManagerFilter {
 function Move-DynamicStudioSelection {
   param([int]$Delta,[switch]$Page)
   $ui=$script:SkinManager
-  if($ui.Busy -or !$ui.VisibleItems.Count -or !(Test-DynamicManagerDraftSaved)){return}
+  if(!(Test-DynamicManagerBrowsable) -or !$ui.VisibleItems.Count -or !(Test-DynamicManagerDraftSaved)){return}
   if($Page){
     $index=$ui.PageIndex+$Delta
     if($index -lt 0 -or $index -ge $ui.PageCount){return}

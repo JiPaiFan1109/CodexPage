@@ -422,5 +422,6 @@ function setup(){
  });
  watch.observe($('#quick'),{childList:true});
 }
-return {build,setup,buildRoster,rosterHeader,thumbNode,currentName,setOwned,addTheme,managed};
+return {build,setup,buildRoster,rosterHeader,thumbNode,currentName,setOwned,addTheme,managed,
+ find:id=>inventory().find(row=>row.asset.id===id)};
 })();

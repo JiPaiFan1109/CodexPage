@@ -190,6 +190,25 @@ export function createWorkStore(stateRoot) {
     deleteWork(id, revision) {
       return update(id, revision, () => null);
     },
+    // A work this version cannot read may still be good: a newer version can have written it.
+    // Take it off the list, but keep the file. Read it again first, so that a work that is
+    // readable by now, or only locked for a moment, stays where it is.
+    archiveDamaged(id) {
+      return enqueue(async () => {
+        const path = fileFor(root, id);
+        await prepare();
+        try { await readRecord(path); }
+        catch (error) {
+          if (!(error instanceof WorkError) || !['validation-failed', 'too-large'].includes(error.code)) throw error;
+          const ending = `.damaged-${Date.now()}-${randomUUID()}`;
+          await rename(path, path + ending);
+          const cover = join(root, `${id}.png`);
+          await rename(cover, cover + ending).catch(() => {});
+          return;
+        }
+        throw new WorkError('conflict', '作品已更新，请重新打开。');
+      });
+    },
     lastLaunchDay(id) {
       return enqueue(async () => {
         const path = `${fileFor(root, id)}.launch`;

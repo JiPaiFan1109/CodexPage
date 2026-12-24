@@ -19,6 +19,25 @@ try{
     if(-not (Test-DreamSkinPaused $fixture)){throw 'Invalid source did not disable wallpaper restoration'}
   }
   if($script:opened -ne 2 -or $script:results -ne 2){throw 'Missing source did not use normal Codex launch'}
+  # Saving a setting, a backup or a sync program holds theme.json for a moment. That says
+  # nothing about the source, but a file that stays unreadable still opens the original look.
+  $theme=Join-Path $fixture 'active-theme/theme.json'
+  [IO.File]::WriteAllText($theme,'{"schemaVersion":1,"image":"picture.png"}')
+  if(Test-DreamSkinExternalSourceMissing $fixture){throw 'A wallpaper without a source cannot lose it'}
+  foreach($content in $null,'{"schemaVersion":1,"ima',''){
+    $worker=[PowerShell]::Create();$ready=[Threading.ManualResetEventSlim]::new($false)
+    try{
+      $null=$worker.AddScript('param($Path,$Content,$Ready) $good=[IO.File]::ReadAllText($Path);if($null -ne $Content){[IO.File]::WriteAllText($Path,$Content);$Ready.Set();[Threading.Thread]::Sleep(200);[IO.File]::WriteAllText($Path,$good)}else{$file=[IO.File]::Open($Path,"Open","ReadWrite","None");try{$Ready.Set();[Threading.Thread]::Sleep(200)}finally{$file.Dispose()}}').AddArgument($theme).AddArgument($content).AddArgument($ready)
+      $running=$worker.BeginInvoke()
+      if(!$ready.Wait(5000)){throw 'The writer did not start'}
+      $missing=Test-DreamSkinExternalSourceMissing $fixture
+      $null=$worker.EndInvoke($running)
+      if($missing){throw "A theme that is being written was taken for a missing source: [$content]"}
+    }finally{$worker.Dispose();$ready.Dispose()}
+  }
+  [IO.File]::WriteAllText($theme,'{"schemaVersion":1,"ima')
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  if(!(Test-DreamSkinExternalSourceMissing $fixture) -or $clock.Elapsed.TotalSeconds -gt 5){throw 'A damaged theme must open the original appearance, and soon'}
   'PASS deleted image/video opens native Codex appearance before engine startup'
 }finally{
   if([IO.Path]::GetFullPath($fixture).StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){Remove-Item -LiteralPath $fixture -Recurse -Force}

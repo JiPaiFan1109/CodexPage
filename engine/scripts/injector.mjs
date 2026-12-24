@@ -317,7 +317,7 @@ export class CdpSession {
     const objectId = result?.objectId;
     if (!objectId) throw new Error("Missing renderer document");
     return {
-      evaluate: async (expression) => {
+      evaluate: async (expression, timeoutMs) => {
         if (!isCurrent()) throw new Error("Renderer update superseded");
         const reply = await this.send("Runtime.callFunctionOn", {
           objectId,
@@ -328,16 +328,16 @@ ${expression}
 );
           }`,
           awaitPromise: true, returnByValue: true, userGesture: false,
-        });
+        }, timeoutMs);
         if (reply.exceptionDetails) throw new Error("Renderer evaluation failed on the verified document");
         return reply.result?.value;
       },
       // Hands one local file to the verified document, as if it had been chosen in
       // a file dialog. The page can read that file and learns nothing about its path.
       withFile: async (filePath, apply, ...values) => {
-        const call = async (target, functionDeclaration, options = {}) => {
+        const call = async (target, functionDeclaration, options = {}, timeoutMs) => {
           if (!isCurrent()) throw new Error("Renderer update superseded");
-          const reply = await this.send("Runtime.callFunctionOn", { objectId: target, functionDeclaration, userGesture: false, ...options });
+          const reply = await this.send("Runtime.callFunctionOn", { objectId: target, functionDeclaration, userGesture: false, ...options }, timeoutMs);
           if (reply.exceptionDetails) throw new Error("Local file was not accepted by the renderer");
           return reply.result;
         };
@@ -352,7 +352,7 @@ ${expression}
           await this.send("DOM.setFileInputFiles", { files: [filePath], objectId: input });
           return (await call(input, apply.toString(), {
             arguments: values.map((value) => ({ value })), awaitPromise: true, returnByValue: true,
-          }))?.value;
+          }, 30000))?.value;
         } finally { void this.send("Runtime.releaseObject", { objectId: input }).catch(() => {}); }
       },
       release: () => this.send("Runtime.releaseObject", { objectId }).catch(() => {}),
@@ -913,6 +913,10 @@ export async function refreshWallpaperPayload(themeDir, current, videoConfig, au
   return current;
 }
 
+// Windows of Codex that never show its main screen: the pet, the prepared detached window,
+// the quick entry and dictation. They get neither wallpaper nor theme, like in active-work.mjs.
+const SMALL_WINDOW_ROUTE = /^\/(?:avatar-overlay|detached-window|spotlight|global-dictation)(?:[/?]|$)/;
+
 // waitMs: let the page itself watch for its interface to appear. Asking again and
 // again from outside would queue behind the work of a starting Codex each time.
 export async function probeSession(session, includeStructure = false, waitMs = 0) {
@@ -936,8 +940,7 @@ function probeExpression(includeStructure) {
       .get('initialRoute') || '';
     const pathname = String(location.pathname || '');
     const excludedPetSurface = location.protocol === 'app:' && (
-      pathname.endsWith('/avatar-overlay-composition-surface.html') ||
-      initialRoute === '/avatar-overlay' || initialRoute.startsWith('/avatar-overlay/')
+      pathname.endsWith('/avatar-overlay-composition-surface.html') || ${SMALL_WINDOW_ROUTE}.test(initialRoute)
     );
     const genericCodexSurface = () => {
       if (location.protocol !== 'app:') return false;
@@ -1300,7 +1303,7 @@ export function earlyPayloadFor(payload, revision) {
     if (location.protocol !== "app:" || (window.top && window.top !== window)) return;
     const route = new URLSearchParams(location.search || "").get("initialRoute") || "";
     if (String(location.pathname || "").endsWith("/avatar-overlay-composition-surface.html") ||
-        route === "/avatar-overlay" || route.startsWith("/avatar-overlay/")) return;
+        ${SMALL_WINDOW_ROUTE}.test(route)) return;
     const generationKey = "__CODEX_DREAM_SKIN_EARLY_GENERATION__";
     const appliedKey = "__CODEX_DREAM_SKIN_EARLY_APPLIED__";
     const generation = ${JSON.stringify(revision)};
@@ -2094,6 +2097,7 @@ export async function externalSourceUnavailable(themeDir) {
 
 const UNHEALTHY_RECHECK_MS = 1500;
 const UNHEALTHY_RECONNECT_MS = 60000;
+const UNANSWERED_RECONNECT_MS = 600000;
 const NEW_TARGET_WINDOW_MS = 90000;
 const PENDING_SHELL_WAIT_MS = 1000;
 const SESSION_REPORT_MS = 3000;
@@ -2132,6 +2136,11 @@ export function createVideoProgressReporter(write = console.log) {
   };
 }
 
+async function dropUnusedVideoCopy(session) {
+  const { dropUnusedVideoCopy: drop } = await import("./video-blob.mjs");
+  return drop(session);
+}
+
 async function runWatch(options) {
   const identityAnchor = await connectBrowserIdentityAnchor(options.port, options.browserId, options.timeoutMs);
   const sessions = new Map();
@@ -2148,6 +2157,7 @@ async function runWatch(options) {
   let lastStrongThemeAuditAt = 0;
   let lastSessionAuditAt = 0;
   const unhealthySince = new Map();
+  const unansweredSince = new Map(); // first question without an answer since the wallpaper was last seen
   let loadedPayload = null;
   const videoConfig = options.videoState && !await externalSourceUnavailable(options.themeDir) ? await loadVideoReadiness(options.videoState) : null;
   if (videoConfig) videoConfig.filePath = await localVideoFile(options.themeDir, videoConfig, options.videoState);
@@ -2172,6 +2182,7 @@ async function runWatch(options) {
   // The monitor and the manager want to know when the wallpaper was really shown.
   let reported = null;
   let nextReportAt = 0;
+  let copyChecked = false;
   const reportSession = async () => {
     if (reported === "visible" || paused || Date.now() < nextReportAt) return;
     // A window can stay minimized for hours. The monitor waits 90 s for this answer.
@@ -2207,7 +2218,10 @@ async function runWatch(options) {
         const isCurrent = () => !paused && !stopping && !identityAnchor.closed && !session.closed &&
           sessions.get(id) === session && fallbackTargets.get(id) && loadedPayload === current;
         if (!isCurrent()) return;
-        reapplyToSession(session, current.payload, current.video, isCurrent).catch((error) => {
+        reapplyToSession(session, current.payload, current.video, isCurrent).then((applied) => {
+          // The interface can come later than the page itself. Look again soon.
+          if (!applied && isCurrent()) unhealthySince.set(id, Date.now());
+        }).catch((error) => {
           if (Date.now() - lastReinjectErrorLogAt >= 30000) {
             console.error(`[dream-skin] reinject failed for ${target.id}: ${error.message}`);
             lastReinjectErrorLogAt = Date.now();
@@ -2356,7 +2370,9 @@ async function runWatch(options) {
       // A reload leaves the page without wallpaper state until the Codex shell returns,
       // which can take tens of seconds. Re-check quickly instead of dropping the session,
       // and reconnect only after a sustained failure (TASK-114).
-      for (const id of unhealthySince.keys()) if (!sessions.has(id)) unhealthySince.delete(id);
+      for (const checks of [unhealthySince, unansweredSince]) {
+        for (const id of checks.keys()) if (!sessions.has(id)) checks.delete(id);
+      }
       const auditInterval = unhealthySince.size ? UNHEALTHY_RECHECK_MS : 10000;
       if (!paused && Date.now() - lastSessionAuditAt >= auditInterval) {
         lastSessionAuditAt = Date.now();
@@ -2364,10 +2380,20 @@ async function runWatch(options) {
           try {
             if (await maintainSession(session, loadedPayload.payload, loadedPayload.video)) {
               unhealthySince.delete(id);
+              unansweredSince.delete(id);
               continue;
             }
           } catch (error) {
             if (!unhealthySince.has(id)) console.error(`[dream-skin] health repair deferred for ${id}: ${error.message}`);
+            if (!session.closed && error.message.startsWith("CDP command timed out")) {
+              // A page too busy to answer has not lost its wallpaper. Connecting again would
+              // send everything once more to a busy page, so only its answers count here.
+              if (!unansweredSince.has(id)) unansweredSince.set(id, Date.now());
+              if (Date.now() - unansweredSince.get(id) < UNANSWERED_RECONNECT_MS) {
+                unhealthySince.set(id, Date.now());
+                continue;
+              }
+            }
           }
           const since = unhealthySince.get(id) ?? Date.now();
           if (!session.closed && Date.now() - since < UNHEALTHY_RECONNECT_MS) {
@@ -2375,6 +2401,7 @@ async function runWatch(options) {
             continue;
           }
           unhealthySince.delete(id);
+          unansweredSince.delete(id);
           await removeEarlyPayload(session, earlyScripts.get(id));
           earlyScripts.delete(id);
           fallbackTargets.delete(id);
@@ -2460,6 +2487,12 @@ async function runWatch(options) {
         catch (error) { console.error(`[dream-skin] MineCodex work sync failed: ${error.message}`); }
       }
       await reportSession();
+      // Once, long after the start, and only when no page of this Codex is left out.
+      if (!copyChecked && !paused && sessions.size && Date.now() - startedAt >= NEW_TARGET_WINDOW_MS &&
+          targets.every((target) => sessions.has(target.id) || cleanedPets.has(target.id))) {
+        copyChecked = true;
+        dropUnusedVideoCopy(sessions.values().next().value).catch(() => {});
+      }
       // Find the first page of a starting Codex quickly, then settle down.
       const starting = waiting.size > 0 || (!sessions.size && Date.now() - startedAt < NEW_TARGET_WINDOW_MS);
       await new Promise((resolve) => setTimeout(resolve, starting ? 150 : 1200));

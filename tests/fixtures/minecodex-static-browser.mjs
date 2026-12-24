@@ -205,11 +205,13 @@ fixture: try {
     const largeBitmap = await createImageBitmap(large);
     large.width = large.height = 0;
     const budgetMount = mount(night, root, { resolveBitmap: () => largeBitmap });
-    const prior = root.querySelector('[data-minecodex-static]');
     try {
-      let budgetRejected = false;
-      try { budgetMount.update(planLayers(mediaWork)); } catch (error) { budgetRejected = /budget exceeded/.test(error.message); }
-      expect(budgetRejected && root.querySelector('[data-minecodex-static]') === prior, 'Over-budget update was not rolled back');
+      // Five canvases of the full size would need more than the budget, so all of them are smaller.
+      budgetMount.update(planLayers(mediaWork));
+      const sizes = Array.from(root.querySelectorAll('canvas'), canvas => canvas.width * canvas.height);
+      const total = sizes.reduce((sum, size) => sum + size, 0);
+      expect(sizes.length === 5 && new Set(sizes).size === 1 && total <= 16 * 1024 * 1024 && total > 16e6, 'Copies did not share the canvas budget: ' + sizes);
+      const prior = root.querySelector('[data-minecodex-static]');
       largeBitmap.close();
       let closedRejected = false;
       try { budgetMount.update(planLayers(mediaWork)); } catch (error) { closedRejected = /open ImageBitmap/.test(error.message); }
@@ -220,7 +222,7 @@ fixture: try {
     }
     window.fixture = { mount, planLayers, templates, root, now };
     return { cycles: 15, listeners, schedules, failedUpdatePreserved: true, initialRollback: true,
-      spriteFrame: true, nativeHitTarget: true, canvasReleased: true, budgetRollback: true, closedBitmapRejected: true,
+      spriteFrame: true, nativeHitTarget: true, canvasReleased: true, budgetShared: true, closedBitmapRejected: true,
       elapsedMs: Math.round(performance.now() - started) };
   });
 
@@ -1487,6 +1489,8 @@ fixture: try {
           replacementComposer.append(stop);
           await waitFrame();
           if (!thinkingVisible()) throw new Error('Expected an active turn before switching conversations');
+          // The composer shows the state of the conversation it belongs to now.
+          stop.remove();
           shell.append(otherChat);
           chat.hidden = true;
           otherChat.hidden = false;
@@ -1494,7 +1498,6 @@ fixture: try {
           await waitFrame();
           if (badgeVisible() || thinkingVisible()) throw new Error('An active turn crossed conversation scope');
           chat.append(final.cloneNode());
-          stop.remove();
           await waitFrame();
           if (badgeVisible() || thinkingVisible()) throw new Error('Background completion changed the foreground conversation');
           otherChat.hidden = true;

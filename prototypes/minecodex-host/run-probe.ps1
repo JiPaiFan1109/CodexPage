@@ -600,11 +600,15 @@ chrome.webview.addEventListener('message', event => {
         # Process information is optional. The WebView2 event and close deadline remain in force.
       }
     }.GetNewClosure()
+    $refuseRequest={param($page,[string]$id)
+      $busy=@{v=1;re=$id;ok=$false;error=@{code='busy';message='编辑器正在处理请求。'}}
+      $page.PostWebMessageAsJson(($busy|ConvertTo-Json -Depth 4 -Compress))
+    }
     $finishWindowClose={param([bool]$saved,[bool]$unconfirmed=$false,[bool]$importing=$false)
       # GetNewClosure() only captures this block's own locals. When run-probe.ps1 is called with & from the
       # manager (workspace-view.ps1), $layout, $report and $windowClose are not locals here, so the inner
       # closures below would see $null. Copy them first.
-      $layout=$layout;$report=$report;$windowClose=$windowClose;$watchRenderer=$watchRenderer
+      $layout=$layout;$report=$report;$windowClose=$windowClose;$watchRenderer=$watchRenderer;$core=$core
       $closeTimer.Stop()
       $rendererCheck.Stop()
       if($windowClose.renderer){$windowClose.renderer.Dispose();$windowClose.renderer=$null}
@@ -622,6 +626,14 @@ chrome.webview.addEventListener('message', event => {
         return
       }
       $windowClose.showingFailure=$true
+      # A save can still wait until the cover has been captured. It must not answer the question either.
+      $waiting=$replies.queue.ToArray()
+      $replies.queue.Clear()
+      foreach($line in $waiting){
+        $request=ConvertFrom-Json -InputObject (ConvertFrom-Json -InputObject $line).message
+        if($request.type -cin 'work.save','work.saveAsCopy'){& $refuseRequest $core $request.id}
+        else{$replies.queue.Enqueue($line)}
+      }
       $showFailure={
         try{
           if($report.processFailed -or $report.workerFailed){
@@ -639,7 +651,11 @@ chrome.webview.addEventListener('message', event => {
             [Windows.MessageBoxButton]::YesNo,[Windows.MessageBoxImage]::Warning,[Windows.MessageBoxResult]::No)
           if($choice -eq 'Yes'){$report.editorClosed=$true;$layout.Close()}
           else{& $watchRenderer 1000}
-        }finally{$windowClose.showingFailure=$false}
+        }finally{
+          $windowClose.showingFailure=$false
+          # The page saves nothing on its own until it knows that editing goes on.
+          if(!$report.editorClosed){try{$core.PostWebMessageAsJson('{"v":1,"type":"host.closeCancelled","payload":{}}')}catch{}}
+        }
       }.GetNewClosure()
       $null=$layout.Dispatcher.BeginInvoke([Action]$showFailure)
     }.GetNewClosure()
@@ -730,9 +746,11 @@ chrome.webview.addEventListener('message', event => {
       }
       if($request.type -cin 'editor.dirty','work.save','work.saveAsCopy'){$windowClose.persisted=$false}
       $opensPicker=$request.type -ceq 'asset.import'
-      if(($replies.queue.Count + $replies.outstanding) -ge 20 -or ($opensPicker -and $report.pickerOpen)){
-        $busy=@{v=1;re=$request.id;ok=$false;error=@{code='busy';message='编辑器正在处理请求。'}}
-        $sender.PostWebMessageAsJson(($busy|ConvertTo-Json -Depth 4 -Compress))
+      # The question whether to give the changes up is open. A save that still waited for the previous one
+      # must not answer it. The page saves again as soon as the user goes on editing.
+      $asking=$windowClose.showingFailure -and $request.type -cin 'work.save','work.saveAsCopy'
+      if($asking -or ($replies.queue.Count + $replies.outstanding) -ge 20 -or ($opensPicker -and $report.pickerOpen)){
+        & $refuseRequest $sender $request.id
         return
       }
       if($request.type -cin 'work.save','work.saveAsCopy'){

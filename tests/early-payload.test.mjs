@@ -81,8 +81,9 @@ test('pause invalidates pending and late early scripts even when the shell arriv
   assert.equal(box.window.__CODEX_DREAM_SKIN_EARLY_GENERATION__, undefined);
 });
 
-test('early script ignores both pet routes and child frames before scheduling', () => {
+test('early script ignores small windows, both pet routes and child frames before scheduling', () => {
   for (const location of [{ search:'?initialRoute=%2Favatar-overlay%2Fpet' },
+    { pathname:'/detached-window.html', search:'?initialRoute=%2Fdetached-window' }, { search:'?initialRoute=%2Fspotlight' },
     { pathname:'/avatar-overlay-composition-surface.html' }, { child:true }]) {
     const box = sandbox();
     Object.assign(box.context.location, location);
@@ -116,7 +117,7 @@ test('watcher cleans a pet once with no payload, then accepts a main page on the
     waitForCodexProbe: async () => loops < 4 ? {excludedPetSurface:true} : {codex:true},
     cleanupExcludedSurface: async () => { cleaned++; return true; },
     registerEarlyPayload: async () => { sent++; return 'registered'; },
-    removeEarlyPayload:async () => {}, applyToSession:async () => { sent++; },
+    removeEarlyPayload:async () => {}, applyToSession:async () => { sent++; }, dropUnusedVideoCopy: async () => false,
   });
   vm.runInContext(body, context);
   await context.runWatch({});
@@ -124,11 +125,11 @@ test('watcher cleans a pet once with no payload, then accepts a main page on the
 });
 
 // The watcher against a Codex that is still starting, with a clock of its own.
-async function watch({ targets, probe, list, paused = () => false, verify = () => ({pass:true}), until }) {
+async function watch({ targets, probe, list, paused = () => false, verify = () => ({pass:true}), maintain = async () => true, reapply = () => {}, video, until }) {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../engine/scripts/injector.mjs', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('async function runWatch(options)'), source.indexOf('if (path.resolve(process.argv[1]'));
-  const loaded = {revision:'rev', payload:'private', theme:{id:'theme'}};
+  const loaded = {revision:'rev', payload:'private', theme:{id:'theme'}, video};
   const log = {events:[], connections:new Map(), closed:[], unhandled:0};
   let stop, time = 0;
   const context = vm.createContext({
@@ -136,17 +137,22 @@ async function watch({ targets, probe, list, paused = () => false, verify = () =
     Date:Object.assign(function () { return {toISOString: () => String(time)}; }, {now: () => time}), Promise,
     setTimeout(fn, delay, ...args) { setImmediate(() => { time += delay; if (until(time, log)) stop(); fn(...args); }); },
     STRONG_THEME_AUDIT_MS:30000, NEW_TARGET_WINDOW_MS:90000, PENDING_SHELL_WAIT_MS:1000, SESSION_REPORT_MS:3000,
-    verifySession: async () => { log.verified = (log.verified ?? 0) + 1; return verify(time); }, maintainSession: async () => true,
+    UNHEALTHY_RECHECK_MS:1500, UNHEALTHY_RECONNECT_MS:60000, UNANSWERED_RECONNECT_MS:600000,
+    verifySession: async () => { log.verified = (log.verified ?? 0) + 1; return verify(time); },
+    reapplyToSession: async () => { log.events.push(`reapplied ${time}`); return reapply(time); },
+    maintainSession: session => maintain(time, ms => { time += ms; }, session),
     connectBrowserIdentityAnchor: async () => ({close(){}}), createWatchWorks: async () => null,
     externalSourceUnavailable: async () => false, fileExists: async () => paused(time),
     loadPayload: async () => loaded, refreshWallpaperPayload: async () => loaded,
     listAppTargets: () => list ? list(time, log) : Promise.resolve(targets(time)),
     connectTarget: async target => { log.connections.set(target.id, (log.connections.get(target.id) ?? 0) + 1);
-      return {id:target.id, closed:false, close(){ this.closed = true; log.closed.push(target.id); }, evaluate:async () => false}; },
+      return {id:target.id, closed:false, close(){ this.closed = true; log.closed.push(target.id); }, evaluate:async () => false,
+        on(name, listener) { log.load = listener; }}; },
     waitForCodexProbe: async (session, wait) => { time += Math.min(wait, 200); return probe(session.id, time); },
     registerEarlyPayload: async session => { log.events.push('early ' + session.id); return 'registered'; },
     removeEarlyPayload:async () => {}, removeFromSession:async session => { log.events.push('removed ' + session.id); },
     applyToSession:async session => { log.events.push(`applied ${session.id} ${time}`); },
+    dropUnusedVideoCopy: async session => { (log.dropped ??= []).push([session.id, time]); throw Error('storage denied'); },
   });
   vm.runInContext(body, context);
   await context.runWatch({});
@@ -203,4 +209,66 @@ test('a failing list request, a closed page and a pause are handled while waitin
 
   const pausedStart = await watch({ targets: () => [page('main')], paused: time => time < 8000, probe: (_, time) => time < 3000 ? starting : {codex:true}, until: time => time > 20000 });
   assert.equal(pausedStart.events.find(x => /applied|removed/.test(x)), 'removed main', 'Nothing may be shown during a pause');
+});
+
+// A page that does not answer within 10 s, as the connection reports it.
+const unanswered = async wait => { wait(10000); throw Error('CDP command timed out: Runtime.evaluate'); };
+
+test('a page too busy to answer keeps its connection and its wallpaper', async () => {
+  let asked = 0;
+  const log = await watch({
+    targets: () => [page('main')], probe: () => ({codex:true}), until: time => time > 400000,
+    // Silent for 100 s, then able to answer only now and then.
+    maintain: async (time, wait) => time < 20000 || time > 300000 || (time > 120000 && ++asked % 4 === 0) ? true : unanswered(wait),
+  });
+  assert.equal(log.connections.get('main'), 1);
+  assert.equal(log.events.filter(x => x.startsWith('applied')).length, 1, 'Sending the wallpaper again makes a busy page busier');
+});
+
+test('a page that answers without a wallpaper is connected again after a minute, also when it was silent before', async () => {
+  const reconnected = async (maintain, until) => {
+    const log = await watch({ targets: () => [page('main')], probe: () => ({codex:true}), until: time => time > until, maintain });
+    return log.events.filter(x => x.startsWith('applied')).map(x => Number(x.split(' ')[2]))[1];
+  };
+  const missing = await reconnected(async time => time < 20000, 100000);
+  assert.ok(missing > 80000 && missing < 90000, String(missing));
+  const afterSilence = await reconnected(async (time, wait) => time < 20000 ? true : time < 60000 ? unanswered(wait) : false, 160000);
+  assert.ok(afterSilence > 120000 && afterSilence < 140000, String(afterSilence));
+  const silentForGood = await reconnected(async (time, wait) => time < 20000 ? true : unanswered(wait), 760000);
+  assert.ok(silentForGood > 610000 && silentForGood < 720000, `A connection that never answers is not kept for good: ${silentForGood}`);
+});
+
+test('a closed connection is replaced at once, whatever its last error was', async () => {
+  let failed = false;
+  const log = await watch({
+    targets: () => [page('main')], probe: () => ({codex:true}), until: time => time > 40000,
+    maintain: async (time, wait, session) => { if (time < 20000 || failed) return true; failed = true; session.closed = true; return unanswered(wait); },
+  });
+  assert.equal(log.connections.get('main'), 2);
+  assert.ok(Number(log.events.filter(x => x.startsWith('applied'))[1].split(' ')[2]) < 35000);
+});
+
+test('a video wallpaper returns soon after a reload whose interface comes late', async () => {
+  // The regular check runs every 10 s, so the moment of the reload matters.
+  for (let reload = 21000; reload < 31000; reload += 1000) for (const late of [100, 600, 4000]) {
+    let loadedAt = 0, shownAt = 0;
+    const show = time => { if (loadedAt && !shownAt && time >= loadedAt + late) shownAt = time; return !loadedAt || shownAt > 0; };
+    const log = await watch({
+      targets: null, list: async (time, log) => { if (time > reload && !loadedAt) { loadedAt = time; log.load(); } return [page('main')]; },
+      probe: () => ({codex:true}), video: {}, until: time => time > 60000,
+      maintain: async time => show(time), reapply: show,
+    });
+    assert.ok(shownAt > 0 && shownAt - loadedAt - late <= 3000, `${reload} ${late}: ${shownAt - loadedAt}`);
+    assert.equal(log.connections.get('main'), 1);
+  }
+});
+
+test('the leftover video copy is looked at once, late, and only when every page got its wallpaper here', async () => {
+  const shown = await watch({ targets: () => [page('main'), page('other')], probe: () => ({codex:true}), until: time => time > 300000 });
+  assert.equal(shown.dropped.length, 1);
+  assert.ok(shown.dropped[0][1] >= 90000);
+  const unknown = await watch({ targets: () => [page('main'), page('error')], probe: id => ({codex:id === 'main'}), until: time => time > 300000 });
+  assert.equal(unknown.dropped, undefined, 'The other page could still be playing it');
+  const paused = await watch({ targets: () => [page('main')], paused: () => true, probe: () => ({codex:true}), until: time => time > 300000 });
+  assert.equal(paused.dropped, undefined);
 });

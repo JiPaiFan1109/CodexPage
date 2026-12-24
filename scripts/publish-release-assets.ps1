@@ -34,6 +34,19 @@ function Assert-DynamicRemoteReleaseAssets {
   }
 }
 
+function Get-DynamicRemoteRelease {
+  param([string]$Repo,[string]$Tag)
+  # GitHub's address for a tag only knows published releases. The list has the drafts as well, on any of its pages.
+  $found=@();$page=0
+  do{
+    $page++
+    $list=(Invoke-DynamicReleaseCli @('api',('repos/'+$Repo+'/releases?per_page=100&page='+$page)))|ConvertFrom-Json
+    $found+=@($list|Where-Object tag_name -ceq $Tag)
+  }while(@($list).Count -eq 100)
+  if($found.Count -gt 1){throw ('Several releases use '+$Tag+', delete the extra drafts first')}
+  if($found.Count){return $found[0]}
+}
+
 function Publish-DynamicReleaseAssets {
   param([string]$Directory,[string]$TargetVersion,[string]$Repo,[switch]$MakePublic)
   if($TargetVersion -notmatch '^\d+\.\d+\.\d+$' -or $Repo -notmatch '^[\w.-]+/[\w.-]+$'){throw 'Invalid release identity'}
@@ -41,13 +54,13 @@ function Publish-DynamicReleaseAssets {
   $names=@(& (Join-Path $PSScriptRoot 'get-release-assets.ps1') -OutputDirectory $Directory -Version $TargetVersion)
   $manifest=Read-DynamicSignedUpdate (Join-Path $Directory 'update.json') (Join-Path $Directory 'update.sig') (Join-Path $PSScriptRoot 'update-public-key.xml') $TargetVersion
   Assert-DynamicUpdateFile (Join-Path $Directory 'CodexPage-Setup.exe') $manifest
-  $tag='v'+$TargetVersion;$endpoint='repos/'+$Repo+'/releases/tags/'+$tag
-  try{$release=(Invoke-DynamicReleaseCli @('api',$endpoint))|ConvertFrom-Json}
-  catch{
-    if($_.Exception.Message -notmatch 'HTTP 404'){throw}
+  $tag='v'+$TargetVersion
+  $release=Get-DynamicRemoteRelease $Repo $tag
+  if(-not $release){
     $notes=Join-Path (Split-Path $PSScriptRoot -Parent) ('docs/releases/'+$tag+'.md')
     $null=Invoke-DynamicReleaseCli @('release','create',$tag,'--repo',$Repo,'--verify-tag','--draft','--title',('CodexPage '+$tag),'--notes-file',$notes)
-    $release=(Invoke-DynamicReleaseCli @('api',$endpoint))|ConvertFrom-Json
+    $release=Get-DynamicRemoteRelease $Repo $tag
+    if(-not $release){throw 'The new draft release is not listed yet, run this again'}
   }
   if(-not $release.draft){
     # Publication may have succeeded before a network failure interrupted verification.
@@ -67,11 +80,11 @@ function Publish-DynamicReleaseAssets {
       $null=Invoke-DynamicReleaseCli @('release','upload',$tag,'--repo',$Repo,(Join-Path $Directory $name))
     }
   }
-  $release=(Invoke-DynamicReleaseCli @('api',$endpoint))|ConvertFrom-Json
+  $release=Get-DynamicRemoteRelease $Repo $tag
   Assert-DynamicRemoteReleaseAssets $release $names $Directory $Repo $tag
   if($MakePublic){
     $null=Invoke-DynamicReleaseCli @('release','edit',$tag,'--repo',$Repo,'--draft=false','--latest')
-    $release=(Invoke-DynamicReleaseCli @('api',$endpoint))|ConvertFrom-Json
+    $release=Get-DynamicRemoteRelease $Repo $tag
     if($release.draft -or $release.prerelease){throw 'Release did not become public and stable'}
     Assert-DynamicRemoteReleaseAssets $release $names $Directory $Repo $tag
     $latest=(Invoke-DynamicReleaseCli @('api',('repos/'+$Repo+'/releases/latest')))|ConvertFrom-Json

@@ -35,8 +35,12 @@ html[data-dream-skin="active"][data-dream-video-state="playing"] #codex-dream-sk
 html[data-dream-skin="active"][data-dream-video-state="playing"] #codex-dream-skin-video-overlay {
   background: rgb(3 7 16 / .664);
 }
-/* Newer shells paint a separate backing behind both home and thread content. */
-html[data-dream-skin="active"] :is([data-app-shell-frame], [data-app-shell-surface-backing]),
+/* Newer shells paint a separate backing behind both home and thread content.
+   Codex 26.1218 and later paint it with a pseudo-element of that backing.
+   The part "ground" is the same box, found by its place. */
+html[data-dream-skin="active"] :is([data-app-shell-frame], [data-app-shell-surface-backing], [data-ds-part="ground"]),
+html[data-dream-skin="active"] :is([data-app-shell-surface-backing], [data-ds-part="ground"])::before,
+html[data-dream-skin="active"] [data-ds-part="ground"]::after,
 html[data-dream-skin="active"] :is(main.main-surface, [data-app-shell-main-surface], [class*="_MainContentSurface_"], [data-ds-part="main"], [data-ds-part="home"], .thread-scroll-container) {
   background-color: transparent !important;
   background-image: none !important;
@@ -76,7 +80,8 @@ html[data-dream-skin="active"] [data-composer-utility-rail] {
 html[data-dream-skin="active"] [data-ds-part="composer"][class*="HomeComposer"] {
   border-radius: 22px;
 }
-html[data-dream-skin="active"] [data-ds-part="composer"] > [data-composer-body] {
+/* Its body is several boxes further in on the start page. */
+html[data-dream-skin="active"] [data-ds-part="composer"] [data-composer-body] {
   background-color: transparent !important;
 }
 /* Text scrolls behind the composer of a conversation and behind the headings of the summary panel. */

@@ -6,14 +6,18 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import worker, { CHUNK } from '../cloud/minecodex-share/src/worker.mjs';
 import { createAssetStore } from '../engine/minecodex/asset-store.mjs';
 import { cloudShareSize, createCloudClient, downloadWork, normalizeCloudCode, readCloudConfig, rememberCloudShare, saveCloudKey, uploadWork }
   from '../engine/minecodex/cloud-share.mjs';
+import { importCompanion } from '../engine/minecodex/companion-library.mjs';
 import { validateWork } from '../engine/minecodex/schema.mjs';
 import { createWorkStore } from '../engine/minecodex/work-store.mjs';
 import { createMemoryBucket, startCloudServer, uploadKey } from './support/cloud-share-server.mjs';
+import { png as companionSheet } from './support/minecodex-companion-sheet.mjs';
 
 const { key } = uploadKey();
 const png = size => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(size - 8)]);
@@ -44,6 +48,9 @@ test('cloud codes are normalized for retyping and rejected when malformed', () =
   assert.equal(normalizeCloudCode('CP-OIL2QX9M4ABCDE'), 'CP-0112QX9M4ABCDE');
   assert.equal(normalizeCloudCode('CP-7K2QX9M4ABCDEU'), null);
   assert.equal(normalizeCloudCode('MC1.abc'), null);
+  // The manager recognizes codes itself before it asks the worker. Both use these samples.
+  const samples = JSON.parse(readFileSync(new URL('./support/cloud-code-samples.json', import.meta.url), 'utf8'));
+  for (const { text, code } of samples) assert.equal(normalizeCloudCode(text), code, text);
 });
 
 test('the service address must be https, or http on this computer for testing', async t => {
@@ -181,7 +188,7 @@ test('cloud shares keep referenced built-ins and hidden art, without sending unu
   assert.deepEqual(work, original);
   const manifest = await client.request('/v1/shares/' + code);
   assert.deepEqual(manifest.assets.map(a => a.id), ['aspare']);
-  assert.deepEqual(manifest.work.assets, [work.assets[1], { id: 'aspare', kind: 'image', name: '伙伴备选' }]);
+  assert.deepEqual(manifest.work.assets, [work.assets[1], { id: 'aspare', kind: 'image', name: '图片 1' }]);
 
   const received = await downloadWork({ client, code, store });
   const checked = validateWork(received.work);
@@ -233,6 +240,13 @@ test('the manager worker shares to the cloud and adopts a cloud code with progre
   assert.deepEqual({ ...info.data.cloud, hasKey: undefined }, { available: true, hasKey: undefined, bytes: bytes.length, files: 1 });
   assert.equal(refused.ok, false);
   assert.equal(refused.error, '上传钥匙无效，请向维护者确认。');
+  // An older work has a layer named after a sprite sheet that is no longer in it. Only the list of companions knows.
+  await writeFile(join(from, '某某的玩偶.png'), companionSheet());
+  await importCompanion(from, createAssetStore(from), join(from, '某某的玩偶.png'));
+  const older = structuredClone(created.work);
+  older.layers[0].name = '某某的玩偶 副本';
+  const sharing = createWorkStore(from), current = await sharing.load(created.id);
+  await sharing.save(created.id, current.revision, older);
   // Progress lines come before the reply.
   const lines = await runWorker(from, [{ kind: 'share-cloud', id: created.id, author: '小王' }]);
   assert.ok(lines.slice(0, -1).every(line => line.progress?.stage === 'upload'));
@@ -252,6 +266,8 @@ test('the manager worker shares to the cloud and adopts a cloud code with progre
   const done = adopted.at(-1);
   assert.equal(done.ok, true, JSON.stringify(done));
   assert.equal(done.data.files, 1);
+  assert.deepEqual(done.data.work.assets.map(asset => asset.name), ['图片 1']);
+  assert.equal(done.data.work.layers[0].name, '图片 副本');
   assert.equal(done.data.work.meta.license, 'remix');
   assert.ok(done.data.work.layers.every(layer => !layer.locked));
   assert.equal(done.data.work.meta.remixOf.author, '小王');
@@ -326,7 +342,7 @@ function downloadFixture(files) {
     }
     return { id: 'a' + i, sha256: sha(bytes), type: 'image/png', size: bytes.length, parts };
   });
-  const work = { assets: assets.map(({ id }) => ({ id, name: id })), layers: assets.map(({ id }) => ({ props: { asset: id } })) };
+  const work = { v: 1, meta: {}, theme: {}, assets: assets.map(({ id }) => ({ id, name: id })), layers: assets.map(({ id }) => ({ props: { asset: id } })) };
   const manifest = { chunk, assets, work };
   const client = get => ({
     async request(route, options) {
@@ -368,7 +384,7 @@ test('transient errors while reading the manifest and a media part recover indep
 
 test('a missing share fails immediately and a persistent outage has a finite retry budget', async () => {
   const { code } = downloadFixture([]);
-  for (const [reason, attempts] of [['not-found', 1], ['network', 3]]) {
+  for (const [reason, attempts] of [['not-found', 1], ['network', 4]]) {
     let count = 0;
     const client = createCloudClient({ urls: ['https://share.invalid'], fetch: async () => {
       count++;
@@ -444,6 +460,28 @@ test('independent downloads overlap in a bounded pool and keep layer order', { t
   assert.equal(peak, 3);
   assert.deepEqual(result.work.assets.map(a => a.size), files.map(f => f.length));
   assert.deepEqual(result.work.layers.map(l => l.props.asset), files.map(f => 'a' + sha(f).slice(0, 16)));
+});
+
+test('one stall that hits three downloads at once counts once, while repeated stalls still end the transfer', { timeout: 30000 }, async t => {
+  let clock = 1000;
+  t.mock.method(performance, 'now', () => clock);
+  const run = async (name, stalls) => {
+    const store = createAssetStore(await tempRoot(t, name));
+    const fixture = downloadFixture([png(60), png(61), png(62)]);
+    let requests = 0, waiting = [];
+    const client = fixture.client(async bytes => {
+      if (++requests > stalls * 3) return bytes;
+      // All three wait for an answer over the same four and a half minutes.
+      await new Promise(resolve => {
+        waiting.push(resolve);
+        if (waiting.length === 3) { clock += 270000; waiting.forEach(go => go()); waiting = []; }
+      });
+      throw Object.assign(Error('no answer'), { code: 'adoption-error', reason: 'network', transient: true });
+    });
+    return downloadWork({ client, code: fixture.code, store }).then(result => result.files, error => error.reason);
+  };
+  assert.equal(await run('stall', 1), 3);
+  assert.equal(await run('stalls', 3), 'network');
 });
 
 test('failed media cancels sibling requests and cleans up before returning', { timeout: 30000 }, async t => {
@@ -570,6 +608,291 @@ test('a lost finish reply is safe and the delete token is saved before finishing
   assert.equal(saved.deleteToken, result.deleteToken);
 });
 
+// `change` may answer a request itself; `send` passes it on to the service.
+function flakyClient(cloud, change) {
+  const seen = [];
+  return { seen, client: createCloudClient({ urls: [cloud.url], key, fetch: async (url, init) => {
+    const step = init.method + ' ' + new URL(url).pathname.replace(/CP-\w+|[a-f0-9]{64}/g, '*');
+    seen.push(step);
+    return await change(step, seen.filter(entry => entry === step).length, () => fetch(url, init)) ?? fetch(url, init);
+  } }) };
+}
+
+test('a short outage and single server errors neither fail nor repeat a charge when sharing and importing', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const root = await tempRoot(t, 'outage');
+  const { created } = await workWithPicture(root, png(CHUNK * 2 + 500));
+  const share = { work: created.work, store: createAssetStore(root) };
+  const usage = () => JSON.parse(cloud.bucket.objects.get('meta/usage.json'));
+  const plain = await startCloudServer();
+  t.after(() => plain.close());
+  await uploadWork({ ...share, client: createCloudClient({ urls: [plain.url], key }) });
+  const expected = JSON.parse(plain.bucket.objects.get('meta/usage.json'));
+
+  let back;
+  const { client } = flakyClient(cloud, async (step, time, send) => {
+    if (step.startsWith('PUT') && time > 1) {
+      back ??= Date.now() + 1000;
+      if (Date.now() < back) throw new TypeError('fetch failed');
+    }
+    // The service stored the part, but its answer never arrived.
+    if (step.startsWith('PUT') && time === 1) { await send(); return new Response('error code: 520', { status: 520 }); }
+    if (step.endsWith('/finish') && time === 1) return new Response('<html>', { status: 503 });
+  });
+  const { code } = await uploadWork({ ...share, client });
+  assert.deepEqual([usage().bytes, usage().daily, Object.values(usage().starts)], [expected.bytes, expected.daily, [1]]);
+
+  const other = await tempRoot(t, 'outage-import');
+  const importer = flakyClient(cloud, (step, time) => time === 1 ? new Response('<html>', { status: step.endsWith('*') ? 503 : 520 }) : undefined);
+  const imported = await downloadWork({ client: importer.client, code, store: createAssetStore(other) });
+  assert.equal(imported.files, 1);
+  assert.equal(importer.seen.length, 6);
+});
+
+test('a new share is requested again only when the first request certainly had no effect', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const work = { assets: [], layers: [] }, store = { describe: async () => new Map() };
+  const pending = () => [...cloud.bucket.objects.keys()].filter(name => /^(pending|works)\/CP-/.test(name)).length;
+  const attempt = async change => {
+    const { client, seen } = flakyClient(cloud, (step, time, send) => step === 'POST /v1/shares' ? change(time, send) : undefined);
+    const result = await uploadWork({ client, work, store }).then(() => 'ok', error => error.reason);
+    return [result, seen.filter(step => step === 'POST /v1/shares').length];
+  };
+  // Nobody listens on this port, so the connection cannot be opened.
+  const closed = await startCloudServer();
+  await closed.close();
+  assert.deepEqual(await attempt(time => time === 1 ? fetch(closed.url + '/v1/shares', { method: 'POST', body: '{}' }) : undefined), ['ok', 2]);
+  assert.deepEqual(await attempt(time => time === 1 ? Response.json({ error: 'contention' }, { status: 503 }) : undefined), ['ok', 2]);
+  assert.equal(pending(), 2);
+  // The share exists, but the answer was lost.
+  assert.deepEqual(await attempt(async (time, send) => { await send(); throw new TypeError('fetch failed'); }), ['network', 1]);
+  assert.deepEqual(await attempt(async (time, send) => { await send(); return new Response('<html>', { status: 520 }); }), ['server', 1]);
+  assert.equal(pending(), 4);
+});
+
+test('final answers are not retried and an outage during an upload ends after four attempts', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const root = await tempRoot(t, 'final');
+  const { created } = await workWithPicture(root, png(5000));
+  const upload = async answer => {
+    const { client, seen } = flakyClient(cloud, step => step.startsWith('PUT') ? answer() : undefined);
+    const reason = await uploadWork({ client, work: created.work, store: createAssetStore(root) }).then(() => 'ok', error => error.reason);
+    return [reason, seen.filter(step => step.startsWith('PUT')).length];
+  };
+  for (const [status, error] of [[401, 'key'], [404, 'not-found'], [413, 'too-large'], [429, 'busy'], [507, 'full']]) {
+    assert.deepEqual(await upload(() => Response.json({ error }, { status })), [error, 1]);
+  }
+  assert.deepEqual(await upload(() => { throw new TypeError('fetch failed'); }), ['network', 4]);
+  assert.deepEqual(await upload(() => { throw new DOMException('aborted', 'AbortError'); }), ['timeout', 2]);
+});
+
+test('a share is made only when the service confirms its code, or lists it completely after the answer was lost', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const root = await tempRoot(t, 'confirmed');
+  const { created } = await workWithPicture(root, png(700));
+  const upload = async change => {
+    const { client, seen } = flakyClient(cloud, change);
+    const { code } = await uploadWork({ client, work: created.work, store: createAssetStore(root) });
+    return [code, seen.at(-1)];
+  };
+  const unconfirmed = { code: 'adoption-error', message: 'CodexPage 云端没有确认这次分享，请重试。' };
+  for (const answer of [null, {}, { error: 'server' }, { code: 'CP-7K2QX9M4ABCDEF' }]) {
+    await assert.rejects(upload(step => step.endsWith('/finish') ? Response.json(answer) : undefined), unconfirmed, JSON.stringify(answer));
+  }
+  // Older services forget an upload once it is finished, and their lists have no part hashes.
+  const older = change => async (step, time, send) => {
+    if (step === 'GET /v1/shares/*') {
+      const share = await (await send()).json();
+      return Response.json(change({ ...share, assets: share.assets.map(({ parts, ...asset }) => asset) }));
+    }
+    if (!step.endsWith('/finish')) return;
+    if (time > 1) return Response.json({ error: 'not-found' }, { status: 404 });
+    await send();
+    throw new TypeError('fetch failed');
+  };
+  const [code, last] = await upload(older(share => share));
+  assert.match(code, /^CP-/);
+  assert.equal(last, 'GET /v1/shares/*');
+  for (const change of [() => null, () => ({}), share => ({ ...share, assets: undefined }), share => ({ ...share, assets: [] }),
+    share => ({ ...share, assets: [null] }), share => ({ ...share, assets: [{ ...share.assets[0], sha256: sha('') }] }),
+    share => ({ ...share, assets: [{ ...share.assets[0], id: 'aother' }] }), share => ({ ...share, assets: [...share.assets, { id: 'aother' }] }),
+    share => ({ ...share, assets: [{ ...share.assets[0], size: 1 }] }), share => ({ ...share, assets: [{ ...share.assets[0], type: 'image/jpeg' }] }),
+    share => ({ ...share, work: undefined }), share => ({ ...share, work: { ...share.work, layers: [] } })]) {
+    await assert.rejects(upload(older(change)), unconfirmed, String(change));
+  }
+});
+
+test('a damaged local file is named before anything is sent, and one that changes during the upload stops it', async t => {
+  const root = await tempRoot(t, 'damaged');
+  const bytes = png(CHUNK + 700);
+  const { created } = await workWithPicture(root, bytes);
+  const file = join(root, 'minecodex', 'assets', sha(bytes) + '.png');
+  const broken = Buffer.from(bytes);
+  broken[CHUNK + 5] ^= 1;
+  const work = { ...created.work, assets: created.work.assets.map(entry => ({ ...entry, name: '海边.png' })) };
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const upload = change => uploadWork({ client: createCloudClient({ urls: [cloud.url], key }), work, store: createAssetStore(root), onCreated: change });
+  const damaged = { code: 'adoption-error', reason: 'damaged-asset',
+    message: '素材“海边.png”已损坏或无法读取，请在编辑器里重新添加后再分享。' };
+  for (const content of [broken, bytes.subarray(0, CHUNK)]) {
+    await writeFile(file, content);
+    await assert.rejects(upload(), damaged);
+  }
+  assert.equal(cloud.requests, 0);
+  // Adding the picture again repairs the stored file.
+  await createAssetStore(root).importFile(join(root, 'picture.png'), ['image']);
+  await assert.rejects(upload(() => writeFile(file, broken)), damaged);
+  assert.equal([...cloud.bucket.objects.keys()].some(name => name.startsWith('works/')), false);
+  await createAssetStore(root).importFile(join(root, 'picture.png'), ['image']);
+  assert.match((await upload()).code, /^CP-/);
+});
+
+test('the file names of this computer stay out of a shared work, while the names of theme pictures are kept', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const root = await tempRoot(t, 'names');
+  const store = createAssetStore(root);
+  const add = async (name, bytes, kind = 'image') => {
+    await writeFile(join(root, name), bytes);
+    const { url, ...asset } = await store.importFile(join(root, name), [kind]);
+    return asset;
+  };
+  const long = '某某体检报告'.repeat(12);
+  const photo = await add('某某体检报告.png', png(90));
+  const report = await add(long + '.png', png(91));
+  const clip = await add('某某的婚礼.mp4', Buffer.concat([Buffer.from('00000018667479706d703432', 'hex'), randomBytes(80)]), 'video');
+  const replaced = await add('某某的旧照片.png', png(92));
+  const theme = await add('校徽.png', png(93));
+  theme.name = '北京理工大学校徽（官方 VI）';
+  const layer = (id, name, asset) => ({ id, type: 'media', name, props: { asset: asset.id } });
+  const { work } = validateWork({ v: 1, meta: { name: '周末' }, theme: {}, assets: [replaced, theme, photo, clip, report],
+    layers: [layer('l1', photo.name, photo), layer('l2', report.name, report), layer('l3', clip.name, clip), layer('l4', theme.name, theme),
+      layer('l5', '我起的名字', photo),
+      // Named after files that were exchanged for another one, or removed from the work.
+      layer('l6', replaced.name, photo), layer('l7', '某某的合影.jpg', photo)] });
+  const original = structuredClone(work);
+  const { code } = await uploadWork({ client: createCloudClient({ urls: [cloud.url], key }), work, store,
+    publicNames: new Set([theme.id + ' ' + theme.name]) });
+  assert.deepEqual(work, original);
+  for (const [name, content] of cloud.bucket.objects) {
+    if (name.endsWith('.json')) assert.doesNotMatch(content.toString('utf8'), /某某|\.png|\.mp4|\.jpg/, name);
+  }
+  const received = await downloadWork({ client: createCloudClient({ urls: [cloud.url] }), code, store: createAssetStore(await tempRoot(t, 'names-to')) });
+  const { work: opened } = validateWork(received.work);
+  assert.deepEqual(opened.assets.map(asset => asset.name), [theme.name, '图片 1', '视频 1', '图片 2']);
+  assert.deepEqual(opened.layers.map(entry => entry.name), ['图片 1', '图片 2', '视频 1', theme.name, '我起的名字', '图片', '图片']);
+  assert.deepEqual(opened.layers.map(entry => entry.props.asset), original.layers.map(entry => entry.props.asset));
+});
+
+// The shipped editor makes these layers, so they carry the names it really writes.
+async function editorPage() {
+  const html = await readFile(new URL('../prototypes/minecodex-host/editor.html', import.meta.url), 'utf8');
+  const part = (from, to) => {
+    const start = html.indexOf(from), end = html.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, from);
+    return html.slice(start, end);
+  };
+  const S = { work: { v: 1, meta: { name: '周末' }, theme: {}, assets: [], layers: [], params: [] }, undo: [], redo: [], sel: null, scene: 'home' };
+  const page = vm.createContext({ S, assetLimit: 64, inScene: () => true, toast() {}, save() {}, draw() {}, renderLeft() {}, dismissUndoNotice() {},
+    h: () => ({ value: page.typed }), bindInlineEditor: (field, done) => done(true) });
+  vm.runInContext([part('const uid=', 'const RM='), part('const TYPES=', 'const LAUNCH='), part('function W(', 'function dismissUndoNotice('),
+    part('function snap(', 'let statusProgress'), part('function renameRow(', '/* add popover */'),
+    part('function addLayer(', 'function removeLayer('), part('function dupLayer(', '/* assets */'),
+    part('function dropAsset(', '/* ================= inspector')].join('\n'), page);
+  // The user types another name for the selected layer.
+  const rename = name => {
+    page.typed = name;
+    page.renameRow({ stopPropagation() {}, currentTarget: { replaceWith() {} } }, page.selL());
+  };
+  return { S, page, rename };
+}
+
+test('looking at the name of a layer does not turn a file name that was cut off into a typed one', async () => {
+  const { S, page, rename } = await editorPage();
+  S.work.assets.push({ id: 'a0123456789abcdef', kind: 'image', name: 'client-2026-12-private-record-project-A draft.png' });
+  page.useAsset(S.work.assets[0]);
+  // Saving cuts the name off after 40 characters, here behind a space, which the name field leaves out.
+  S.work = validateWork(JSON.parse(JSON.stringify(S.work))).work;
+  S.sel = S.work.layers[0].id;
+  const { name } = page.selL();
+  assert.equal(name, 'client-2026-12-private-record-project-A ');
+  rename(name);
+  assert.deepEqual([page.selL().name, page.selL().named, S.undo.length], [name, 'file', 1]);
+  rename('夏天');
+  assert.deepEqual([page.selL().name, page.selL().named], ['夏天', 'user']);
+});
+
+test('copies of a layer and layers whose picture was exchanged do not reveal a file name either', async t => {
+  const cloud = await startCloudServer();
+  t.after(() => cloud.close());
+  const root = await tempRoot(t, 'copies');
+  const store = createAssetStore(root);
+  const { S, page, rename } = await editorPage();
+  const expected = [], companion = '某某的玩偶 v2';
+  // Imports a picture, makes a layer of it and copies that. The names are the ones other people should see.
+  const place = async (file, ...names) => {
+    await writeFile(join(root, 'source.png'), png(100 + expected.length));
+    const { url, ...asset } = await store.importFile(join(root, 'source.png'), ['image']);
+    page.edit(() => S.work.assets.push({ ...asset, name: file }));
+    S.sel = null;
+    page.useAsset(S.work.assets.at(-1));
+    for (let i = 1; i < names.length; i++) page.dupLayer(page.selL());
+    expected.push(...names);
+    return S.work.assets.at(-1);
+  };
+  const { id: other } = await place('某某体检报告.png', '图片 1', '图片 1 副本', '图片 1 副本 副本');
+  // Saved names end after 40 characters. That can be in the middle of what a copy adds, or before the extension.
+  await place('某'.repeat(33) + '.png', '图片 2', '图片 2 副本', '图片 2 副本');
+  await place('某'.repeat(34) + '.png', '图片 3', '图片 3 副本', '图片 3 副本');
+  await place('某'.repeat(35) + '.png', '图片 4', '图片 4 副本', '图片 4 副本');
+  await place('某'.repeat(36) + '.png', '图片 5', '图片 5', '图片 5');
+  await place('某'.repeat(56) + '.png', '图片 6', '图片 6', '图片 6');
+  // Another picture takes the place of these, and then they are removed from the work.
+  for (const [file, ...names] of [['某某的旧照片.png', '图片', '图片 副本'], ['旧某'.repeat(30) + '.png', '图片', '图片'],
+    ['某'.repeat(35) + ' - 副本.png', '图片', '图片'], ['某某'.repeat(8) + ' '.repeat(40) + '.png', '图片', '图片'],
+    // Sprite sheets lose their extension when they are imported.
+    [companion, '图片', '图片 副本', '图片 副本 副本']]) {
+    const old = await place(file, ...names);
+    for (const layer of S.work.layers.filter(layer => layer.props.asset === old.id)) {
+      S.sel = layer.id;
+      page.useAsset(S.work.assets.find(asset => asset.id === other));
+    }
+    page.dropAsset(old);
+    page.undo();
+    page.redo();
+  }
+  // Names that the user typed stay as they are, however long they are and however many copies there are.
+  const long = 'my-custom-title-my-custom-title-12345678';
+  for (const [name, copies] of [['我起的名字', 13], ['夏天', 13], [long, 1]]) {
+    S.sel = null;
+    page.useAsset(S.work.assets[0]);
+    rename(name);
+    for (let i = 0; i < copies; i++) page.dupLayer(page.selL());
+  }
+  const { work } = validateWork(JSON.parse(JSON.stringify(S.work)));
+  const typed = work.layers.slice(expected.length).map(layer => layer.name);
+  assert.deepEqual([typed.length, typed[0], typed[1], typed.at(-3).length], [30, '我起的名字', '我起的名字 副本', 40]);
+  const layerNames = async (work, fileNames) => {
+    cloud.bucket.objects.clear();
+    const { code } = await uploadWork({ client: createCloudClient({ urls: [cloud.url], key }), work, store, fileNames });
+    for (const [name, content] of cloud.bucket.objects) {
+      if (name.endsWith('.json')) assert.doesNotMatch(content.toString('utf8'), /某|\.png|"named"/, name);
+    }
+    const { work: opened } = await downloadWork({ client: createCloudClient({ urls: [cloud.url] }), code, store: createAssetStore(await tempRoot(t, 'copies-to')) });
+    return opened.layers.map(layer => layer.name);
+  };
+  assert.deepEqual(await layerNames(work), [...expected, ...typed]);
+  // Works of older versions do not tell whose words a name is. Nothing may get out then, not even a name that was
+  // cut off, and the names of sprite sheets are known from their own list. A typed name of the full length is lost.
+  const older = { ...work, layers: work.layers.map(({ named, ...layer }) => layer) };
+  assert.deepEqual(await layerNames(older, [companion]), [...expected, ...typed.slice(0, -2), '图片', '图片']);
+});
+
 test('concurrent duplicate writes and interrupted storage use one reservation, even at the limit', async () => {
   const env = { SHARE: createMemoryBucket(), UPLOAD_KEYS: uploadKey().hash };
   const bytes = png(200), hash = sha(bytes);
@@ -614,6 +937,61 @@ test('stale pending shares cannot finish and expired leases release only unfinis
   await worker.scheduled({},env);
   assert.equal(usage().bytes,2*one);
   assert.equal(usage().open[first.code],undefined);
+});
+
+test('an invalid work is refused before its media, and media no layer uses is never fetched', async t => {
+  const root = await tempRoot(t, 'needed'), store = createAssetStore(root);
+  const shown = png(70), unused = png(200);
+  const fixture = downloadFixture([shown, unused]);
+  let requests = 0;
+  const client = fixture.client(bytes => { requests++; return bytes; });
+  const run = onProgress => downloadWork({ client, code: fixture.code, store, onProgress });
+  for (const broken of [{ v: 99 }, { layers: 'none' }, { theme: null }]) {
+    const { work } = fixture.manifest;
+    fixture.manifest.work = { ...work, ...broken };
+    await assert.rejects(run(), { code: 'adoption-error', message: '这个 CodexPage 码里的作品无效。' });
+    fixture.manifest.work = work;
+  }
+  assert.equal(requests, 0);
+  fixture.manifest.work.layers.pop();
+  const progress = [];
+  const result = await run(value => progress.push(value));
+  assert.equal(requests, Math.ceil(shown.length / 64));
+  assert.deepEqual(progress.at(-1), { stage: 'download', done: shown.length, total: shown.length });
+  assert.deepEqual([result.files, result.work.assets.map(a => a.name)], [1, ['a0']]);
+  assert.deepEqual(await readdir(join(root, 'minecodex', 'assets')), [sha(shown) + '.png']);
+});
+
+test('a share without the file of a picture that its work uses is refused before any media is fetched', async t => {
+  const store = createAssetStore(await tempRoot(t, 'incomplete'));
+  const fixture = downloadFixture([png(70), png(71)]);
+  const { manifest } = fixture;
+  const [first, second] = manifest.work.assets;
+  let requests = 0;
+  const client = fixture.client(bytes => { requests++; return bytes; });
+  const run = (assets, layers = []) => {
+    manifest.work = { ...manifest.work, assets, layers: [{ props: { asset: first.id } }, ...layers] };
+    return downloadWork({ client, code: fixture.code, store });
+  };
+  const using = id => [{ id: 'pet', type: 'sprite', props: { asset: id } }];
+  const incomplete = { code: 'adoption-error', message: '这个 CodexPage 码缺少作品用到的图片或视频，请让分享的人重新生成。' };
+  const spare = manifest.assets.pop();
+  // Its entry in the work may be there, be missing too, or claim to be a companion that the app draws.
+  await assert.rejects(run([first, second], using(second.id)), incomplete);
+  await assert.rejects(run([first], using(second.id)), incomplete);
+  await assert.rejects(run([first, { id: 'acat', builtin: 'dog' }], using('acat')), incomplete);
+  await assert.rejects(run([first, { ...second, data: 'data:image/png;base64,AAAA' }], using(second.id)), incomplete);
+  // The file is there, but the work itself does not list the picture. The layer would become empty without a word.
+  manifest.assets.push(spare);
+  await assert.rejects(run([first], using(second.id)), incomplete);
+  manifest.assets.pop();
+  assert.equal(requests, 0);
+  // Nothing has to be fetched for these, nor for a picture that no layer shows.
+  const picture = 'data:image/png;base64,' + png(72).toString('base64');
+  for (const entry of [{ id: 'acat', builtin: 'cat' }, { ...second, data: picture }]) {
+    assert.equal((await run([first, entry], using(entry.id))).files, 1);
+  }
+  assert.equal((await run([first, second])).files, 1);
 });
 
 test('a malformed part plan cannot trigger arbitrary reads or repeated network requests', async () => {

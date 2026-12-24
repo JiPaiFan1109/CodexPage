@@ -23,6 +23,12 @@ if(-not $startupPending){throw 'Actual startup loop did not retain hidden window
 $ResultToken='a'*32;$ConnectionOnly=$true;$startupPending=$false
 . ([scriptblock]::Create($loop.Extent.Text))
 if(-not $startupPending){throw 'Manager connection must retain the hidden payload as pending'}
+# The log only helps to find faults. A program that keeps it busy must not undo the wallpaper.
+function Write-DreamSkinUtf8FileAtomically {throw 'verify.log is busy'}
+$startupPending=$false
+. ([scriptblock]::Create($loop.Extent.Text)) 3>$null
+if(-not $startupPending){throw 'A busy log failed a finished start'}
+function Write-DreamSkinUtf8FileAtomically {}
 # Apply must still reject hidden rendering and reach its bounded failure path.
 function Test-DreamSkinRenderedVerificationOutput {return $false}
 $ConnectionOnly=$false;$startupPending=$false;$forceInjectedAfterVerifyFailure=$true;$verifyDeadline=(Get-Date).AddSeconds(-1)

@@ -15,15 +15,19 @@ test('native light and dark text stays readable over the opposite wallpaper extr
   try {
     const css = await fs.readFile(new URL('../engine/assets/earth-background.css', import.meta.url), 'utf8');
     const file = path.join(directory, 'contrast.html');
-    await fs.writeFile(file, `<!doctype html><html data-dream-skin="active"><head><style>${css}</style></head>
+    // The backing is painted twice: on itself until Codex 26.1215, by a pseudo-element since 26.1218.
+    await fs.writeFile(file, `<!doctype html><html data-dream-skin="active"><head><style>
+        .backing-test::before { content:""; position:absolute; inset:0; z-index:-1; background:#181818; }
+        ${css}</style></head>
       <body><div id="codex-dream-skin-image"></div><div id="codex-dream-skin-video-frame"></div><div id="codex-dream-skin-video-overlay"></div>
       <div data-app-shell-frame style="background-image:linear-gradient(#18181880,#18181880)">
-        <div data-app-shell-surface-backing aria-hidden="true" style="background-color:#181818"></div>
+        <div data-app-shell-surface-backing class="backing-test" aria-hidden="true" style="background-color:#181818"></div>
         <main class="main-surface">Native text
           <div data-ds-part="message" data-message-author-role="assistant"></div>
           <div data-ds-part="message" data-local-conversation-final-assistant></div>
           <div data-ds-part="message" data-message-author-role="user"></div>
           <div data-ds-part="message"></div>
+          <div data-ds-part="composer" class="HomeComposer-test"><fieldset><div><div data-composer-body style="background:#363636"></div></div></fieldset></div>
         </main>
       </div><pre id="result"></pre><script>
       const results = [];
@@ -48,13 +52,15 @@ test('native light and dark text stays readable over the opposite wallpaper extr
         const text = rgb(getComputedStyle(document.querySelector('main')).color);
         const a = luminance(text), b = luminance(background);
         const frame = getComputedStyle(document.querySelector('[data-app-shell-frame]'));
-        const backing = getComputedStyle(document.querySelector('[data-app-shell-surface-backing]'));
+        const [backing, backingLayer] = ['', '::before'].map(part => getComputedStyle(document.querySelector('[data-app-shell-surface-backing]'), part));
         const surfaces = Array.from(document.querySelectorAll('[data-ds-part="message"]'), x => getComputedStyle(x).backgroundColor);
+        const composer = document.querySelector('[data-ds-part="composer"]');
+        const composers = [composer, composer.querySelector('[data-composer-body]')].map(x => getComputedStyle(x).backgroundColor);
         // Native secondary text: the ink at 65 % over whatever is behind it.
         const soft = luminance(background.map((v, i) => (mode === 'light' ? [26, 28, 31] : [255, 255, 255])[i] * .65 + v * .35));
         const ink = luminance(mode === 'light' ? [26, 28, 31] : [255, 255, 255]);
         results.push({mode, view, video, filter, background, strength: brightness * (1 - alpha),
-          secondary: (Math.max(soft, b) + .05) / (Math.min(soft, b) + .05), nativeInk: (Math.max(ink, b) + .05) / (Math.min(ink, b) + .05), foreground, surfaces, frameImage: frame.backgroundImage, backingColor: backing.backgroundColor,
+          secondary: (Math.max(soft, b) + .05) / (Math.min(soft, b) + .05), nativeInk: (Math.max(ink, b) + .05) / (Math.min(ink, b) + .05), foreground, surfaces, composers, frameImage: frame.backgroundImage, backingColor: backing.backgroundColor, backingLayer: backingLayer.content + backingLayer.backgroundColor,
           nativeText: text, contrast: (Math.max(a,b) + .05) / (Math.min(a,b) + .05)});
       }
       document.getElementById('result').textContent = JSON.stringify(results);
@@ -86,7 +92,10 @@ test('native light and dark text stays readable over the opposite wallpaper extr
       const dark = 'rgba(8, 15, 26, 0.34)';
       assert.deepEqual(result.surfaces, result.mode === 'light' ? [clear, clear, white, white] : Array(4).fill(dark));
       assert.equal(result.backingColor, 'rgba(0, 0, 0, 0)', 'Opaque workspace backing covers the wallpaper');
+      assert.equal(result.backingLayer, '""rgba(0, 0, 0, 0)', 'The opaque layer of the workspace backing covers the wallpaper');
       assert.equal(result.frameImage, 'none', 'Native window gradient dims the wallpaper twice');
+      assert.match(result.composers[0], result.view === 'thread' ? /, 0\.93\)$/ : /, 0\.[78]\d*\)$/, 'The composer lost its own ground');
+      assert.equal(result.composers[1], clear, 'The native ground of the composer hides the wallpaper');
       assert.deepEqual(result.nativeText.slice(0,3), Array(3).fill(result.foreground), 'Native text color changed');
       assert.ok(result.contrast >= (result.view === 'home' ? 3 : 4.5), result.mode + ' wallpaper contrast was ' + result.contrast.toFixed(2));
     }

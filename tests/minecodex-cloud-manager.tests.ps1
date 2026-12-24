@@ -45,9 +45,30 @@ try{
   catch{$failed=$_.Exception.Message}
   Assert ($failed -ceq '这个 CodexPage 码不存在或已经失效。') ('A missing code was not explained: '+$failed)
   Assert ((Test-MineCodexCloudCode 'CP-7K2QX9M4ABCDEF') -and !(Test-MineCodexCloudCode 'MC1.H4sI')) 'Cloud codes were not recognized'
+  $samples=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'support/cloud-code-samples.json'))|ConvertFrom-Json
+  foreach($sample in $samples){Assert ("$(Get-MineCodexCloudCode $sample.text)" -ceq "$($sample.code)") ('Not read like the worker does: '+$sample.text)}
+  $again=Invoke-MineCodexWorkerAsync -Node $node -WorkerFile $worker -StateRoot $to -Request @{kind='adopt';code=('收到一件作品，码是 '+$shared.code+'。')}
+  Assert ($again.work.meta.name -ceq '云端测试作品') 'A code inside a message was not imported'
   Assert ((Format-MineCodexBytes 5242880) -ceq '5.0 MB' -and (Format-MineCodexBytes 2048) -ceq '2 KB') 'Sizes are not readable'
   $timer.Stop()
-  Write-Output 'PASS: cloud share and one-step import through the manager with progress and a live window'
+  # Stopped in the moment in which the last part arrives: the manager looks, and only then the worker reports it.
+  # Without that report the notice would say that nothing was shared.
+  $late=Join-Path $to 'late.mjs'
+  [IO.File]::WriteAllText($late,"import fs from 'node:fs'; const root = process.argv[2];`n"+
+    "const tell = done => process.stdout.write(JSON.stringify({ progress: { stage: 'upload', done, total: 2 } }) + '\n');`n"+
+    "tell(1); setInterval(() => { if (fs.existsSync(root + '/asked') && !fs.existsSync(root + '/told')) { tell(2); fs.writeFileSync(root + '/told', ''); } }, 5);`n")
+  $seen.Clear();$stopped=$false
+  $ask={
+    if(!$seen.Count){return $false}
+    [IO.File]::WriteAllText((Join-Path $to 'asked'),'')
+    for($i=0;$i -lt 500 -and ![IO.File]::Exists((Join-Path $to 'told'));$i++){Start-Sleep -Milliseconds 10}
+    return $true
+  }.GetNewClosure()
+  try{$null=Invoke-MineCodexWorkerAsync -Node $node -WorkerFile $late -StateRoot $to -Request @{kind='share-cloud'} -OnProgress {param($p) $seen.Add($p)}.GetNewClosure() -ShouldStop $ask}
+  catch [OperationCanceledException]{$stopped=$true}
+  Assert ($stopped -and [IO.File]::Exists((Join-Path $to 'told'))) 'The worker was not stopped in the last moment'
+  Assert ($seen[-1].done -eq 2) 'The last report of a stopped worker was lost'
+  Write-Output 'PASS: cloud share and one-step import through the manager with progress and a live window, and the last report of a stopped worker'
 }finally{
   try{$server.StandardInput.Close();if(!$server.WaitForExit(5000)){$server.Kill()}}catch{}
   $server.Dispose()

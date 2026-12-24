@@ -75,6 +75,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | 支持 Codex 26.1218 的新界面，更多打开方式都能显示壁纸，编辑器自动保存，导入和分享可以取消 |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | 打开 Codex 更快，支持 26.1215 的新界面，浅色外观更清楚，图片和视频可以拖放导入 |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | 加载和壁纸下载显示图标与百分比，修复夜间应用壁纸时图库变白的问题 |
 | 2026-12-18 | [4.1.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.1) | 更新窗口启动较慢时可继续等待或取消，修复 15 秒误报失败 |
@@ -89,7 +90,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.2.0 发布说明](docs/releases/v4.2.0.md) · [完整更新记录](CHANGELOG.md)
+[4.3.0 发布说明](docs/releases/v4.3.0.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 
@@ -97,7 +98,7 @@
 
 | 类型 | 格式与限制 |
 | --- | --- |
-| 图片 | PNG、JPG/JPEG、WebP、BMP、TIFF、AVIF，单张最大 10 MiB |
+| 图片 | PNG、JPG/JPEG/JFIF、WebP、BMP、TIFF、AVIF，单张最大 10 MiB |
 | 视频与动图 | 常见视频、GIF、APNG，单个源文件最大 2 GiB。预览和应用时均静音 |
 | 旧版外部引用 | 可继续使用原有引用，请保留对应的源文件 |
 
@@ -114,9 +115,10 @@
 ### 卸载与常见问题
 
 - **如何卸载？**　在 Windows「已安装的应用」中卸载。程序会先恢复原始外观，取消或恢复失败会中止卸载。默认保留壁纸库。
-- **找不到 Codex？**　确认当前 Windows 账户已安装 Microsoft Store 版 Codex，点左下角的连接图标重试。
+- **找不到 Codex？**　确认当前 Windows 账户已安装 Microsoft Store 版 Codex。然后点左下角的 Codex 图标 →「选择文件」，手动选择平时打开 Codex 的快捷方式，或 Codex 安装文件夹里的 `ChatGPT.exe`。
 - **壁纸没有显示？**　重新应用壁纸，保存工作后再打开 Codex。若仍未生效，请[提交问题](https://github.com/JiPaiFan1109/CodexPage/issues)，附上两个应用的版本号和遮去隐私的截图。
 - **主题无法下载或分享？**　下载、导入和分享需要联网。安装版无需填写上传钥匙，分享的素材合计不超过 100 MiB。已下载的主题可离线编辑。
+- **怎样完全退出 Codex？**　新版 Codex 关闭窗口后仍在后台运行。右键点击任务栏右下角的 Codex 图标，选择菜单最后一项退出。
 - **编辑器打不开？**　检查 Microsoft Edge WebView2 运行时是否已安装。
 
 ## 技术说明与源码构建
@@ -124,7 +126,7 @@
 <details>
 <summary>运行环境、数据位置与 ZIP 安装方式</summary>
 
-- 默认安装到 `%LOCALAPPDATA%\CodexPage`，无需管理员权限。壁纸库位于安装目录下的 `wallpaper-library`，换目录安装不会自动迁移。
+- 默认安装到 `%LOCALAPPDATA%\CodexPage`，无需管理员权限。壁纸库位于安装目录下的 `wallpaper-library`。想换安装位置，请先卸载再重新安装，壁纸库会留在原来的文件夹里，不会自动迁移。
 - 每天首次打开时自动检查更新，也可在右上角「…」里选择「检查更新」。确认更新后，程序会下载、校验并安装。
 - [发行页](https://github.com/JiPaiFan1109/CodexPage/releases)提供含运行环境的 Windows x64 ZIP 包。完整解压后运行 `Install.cmd`。GitHub 自动生成的源码 ZIP 不含运行环境和部分历史素材。要构建或运行完整测试，请用 Git 克隆仓库并选择对应标签。
 - 安装包暂未使用 Windows 发布者证书签名，可通过 [SHA-256 校验文件](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe.sha256) 核对下载。

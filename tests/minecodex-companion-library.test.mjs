@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { createAssetStore } from '../engine/minecodex/asset-store.mjs';
 import { createWorkStore } from '../engine/minecodex/work-store.mjs';
 import { createEditorSession } from '../engine/minecodex/editor-session.mjs';
-import { importCompanion, listCompanions } from '../engine/minecodex/companion-library.mjs';
+import { companionNames, importCompanion, listCompanions } from '../engine/minecodex/companion-library.mjs';
 import { cloudShareSize, createCloudClient, uploadWork } from '../engine/minecodex/cloud-share.mjs';
 import { installPreset } from '../engine/minecodex/preset-library.mjs';
 import { validateWork } from '../engine/minecodex/schema.mjs';
@@ -20,6 +20,11 @@ const getRoot = async t => {
   const dir = await mkdtemp(join(tmpdir(), 'minecodex-companions-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
+};
+const save = async (root, name) => {
+  const path = join(root, name);
+  await writeFile(path, valid);
+  return path;
 };
 const blank = () => ({ v: 1, meta: { name: '新作品' }, theme: {}, layers: [], assets: [] });
 const home = (id, props, asset) => ({ id, type: 'sprite', scenes: ['home'], props: { ...props, asset } });
@@ -88,6 +93,24 @@ test('successful imports persist independently of the work and duplicate bytes h
   assert.deepEqual(await cloudShareSize(saved.work, media), { bytes: valid.length, count: 1, missing: [] });
   await unlink(join(files, hash + '.png'));
   assert.deepEqual(await listCompanions(root, media, store), []);
+});
+
+test('a sprite sheet that is imported again under another name keeps the earlier name off shared works', async t => {
+  const root = await getRoot(t), assets = createAssetStore(root), store = createWorkStore(root);
+  const { asset } = await importCompanion(root, assets, await save(root, '某某的玩偶.png'));
+  // Entries of earlier versions know one name only.
+  const file = join(root, 'minecodex', 'companions', asset.id + '.json');
+  const { names, ...older } = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(names, ['某某的玩偶']);
+  await writeFile(file, JSON.stringify(older));
+  assert.deepEqual(await companionNames(root), ['某某的玩偶']);
+  await importCompanion(root, assets, await save(root, '新名字.png'));
+  await importCompanion(root, assets, await save(root, '新名字.png'));
+  assert.deepEqual(await companionNames(root), ['新名字', '某某的玩偶']);
+  assert.deepEqual((await listCompanions(root, assets, store)).map(row => row.asset.name), ['新名字']);
+  // However often that happens, the entry stays readable.
+  for (let i = 0; i < 8; i++) await importCompanion(root, assets, await save(root, '某'.repeat(70) + i + '.png'));
+  assert.equal((await companionNames(root)).length, 5);
 });
 
 test('old and received works preserve their own sprite layout and exclude decorations and openings', async t => {
@@ -169,7 +192,7 @@ test('a downloaded theme contributes its companion offline, even when a differen
   const server = await startCloudServer();
   t.after(() => server.close());
   const client = createCloudClient({urls:[server.url], key:uploadKey().key});
-  const { code, bytes } = await uploadWork({client,work,store:source});
+  const { code, bytes } = await uploadWork({client,work,store:source,publicNames:{has:()=>true}});
   const sha = x => createHash('sha256').update(x).digest('hex');
   const row = {key:'bit', name:work.meta.name, distribution:'download',
     download:{code,bytes,workHash:sha(JSON.stringify(work)),sourceHash:sha('fixture'),posterHash:sha(valid)}};

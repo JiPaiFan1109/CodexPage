@@ -25,7 +25,7 @@ function Test-DynamicManagerDraftSaved {
 
 function Show-DynamicCodexPreview {
   $ui=$script:SkinManager
-  if($ui.Busy -or -not $ui.Selected -or -not $ui.Selected.IsAvailable){return}
+  if(!(Test-DynamicManagerBrowsable) -or -not $ui.Selected -or -not $ui.Selected.IsAvailable){return}
   if(-not (Test-DynamicManagerDraftSaved)){return}
   $wasVisible=$ui.Controls.PreviewOverlay.Visibility -eq 'Visible'
   $ui.Controls.PreviewOverlay.Visibility='Visible'
@@ -38,7 +38,7 @@ function Show-DynamicCodexPreview {
 
 function Close-DynamicCodexPreview {
   $ui=$script:SkinManager
-  if($ui.Busy -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){return}
+  if(!(Test-DynamicManagerBrowsable) -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){return}
   if(-not (Test-DynamicManagerDraftSaved)){
     # Do not let a delayed automatic retry save a draft while the user decides to discard it.
     if($ui.OpacityTimer){$ui.OpacityTimer.Stop()}

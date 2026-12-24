@@ -22,6 +22,7 @@ try {
       body { margin:0; background:#10131a; color:#fff; }
       #frame { position:relative; height:100vh; --rail:260px; }
       [data-app-shell-surface-backing] { position:absolute; inset:0; background:#fff; }
+      [data-app-shell-surface-backing]::before { content:""; position:absolute; inset:0; z-index:-1; background:#fff; }
       aside { position:absolute; width:var(--rail); inset:0 auto 0 0; background:#111; }
       main { position:absolute; inset:36px 0 0 var(--rail); background:#222; }
       [data-app-shell-titlebar] { height:46px; }
@@ -80,12 +81,12 @@ try {
     const q = s => document.querySelector(s);
     const wall = q('[data-minecodex-layer="wall"]').getBoundingClientRect();
     const side = getComputedStyle(q('aside')).backgroundColor;
-    return {x:wall.x,width:wall.width,side,bg:getComputedStyle(q('[data-app-shell-surface-backing]')).backgroundColor};
+    return {x:wall.x,width:wall.width,side,bg:['','::before'].map(part => getComputedStyle(q('[data-app-shell-surface-backing]'), part).backgroundColor)};
   });
   assert.equal(layout.x, 0);
   assert.equal(layout.width, 1368);
   assert.match(layout.side, /^rgba\(.+, 0\.[0-9]+\)$/);
-  assert.equal(layout.bg, 'rgba(0, 0, 0, 0)');
+  assert.deepEqual(layout.bg, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
   await click('#project');
   assert.equal(await page.evaluate(() => counts.project), 1);
   await page.evaluate(() => document.querySelector('#frame').style.setProperty('--rail','0px'));

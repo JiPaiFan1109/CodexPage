@@ -10,6 +10,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace CodexDynamicSkin {
   // Everything a click needs stays within the core library. Regular expressions,
@@ -218,6 +219,14 @@ namespace CodexDynamicSkin {
         return !found;
       }, IntPtr.Zero);
       return found || !complete;
+    }
+
+    // The shell of this session starts right after signing in.
+    internal static DateTime SignedIn() {
+      var first = DateTime.MaxValue;
+      foreach (string shell in new[] { "sihost.exe", "explorer.exe" })
+        foreach (var item in Find(shell)) if (item.CreationDate < first) first = item.CreationDate;
+      return first == DateTime.MaxValue ? DateTime.MinValue : first;
     }
 
     public static string Key(CodexProcess item) {
@@ -493,6 +502,47 @@ namespace CodexDynamicSkin {
       return null;
     }
 
+    // Codex that Windows started at sign-in, or that was started for Skydive, waits in the
+    // background with its window hidden. One that goes on with a queued task has none.
+    // Nobody means that one by a click on the icon, and a connection cannot be added to it.
+    // It is left as it is: the connected Codex has a data folder of its own, and that folder
+    // decides which running Codex a click is handed to.
+    static bool InBackground(CodexProcess item, string entry) {
+      return !CodexProcesses.HasWindow(item.ProcessId) &&
+        (Switches.Has(item.CommandLine, "--open-skydive") || Switches.Starts(item.CommandLine, "codex://threads/wake/") ||
+          StartedAtSignIn(item, entry.Substring(0, entry.IndexOf('!'))));
+    }
+
+    // The same rules as Test-DreamSkinSignInLaunch.
+    const string StartEntries = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\";
+    static readonly TimeSpan SignInTime = TimeSpan.FromMinutes(5);
+
+    static bool StartedAtSignIn(CodexProcess item, string family) {
+      // Windows passes nothing but the program.
+      string line = item.CommandLine.Trim();
+      if (line[0] == '"') { if (line.IndexOf('"', 1) != line.Length - 1) return false; }
+      else foreach (char c in line) if (char.IsWhiteSpace(c)) return false;
+      if (item.CreationDate - CodexProcesses.SignedIn() > SignInTime) return false;
+      try {
+        using (var package = Registry.CurrentUser.OpenSubKey(StartEntries + family)) {
+          if (package == null) return false;
+          foreach (string name in package.GetSubKeyNames())
+            using (var start = package.OpenSubKey(name)) {
+              // 2: on, 4: on by policy.
+              object state = start == null ? null : start.GetValue("State");
+              if (state is int && ((int)state == 2 || (int)state == 4)) return true;
+            }
+        }
+      } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (System.Security.SecurityException) { }
+      return false;
+    }
+
+    // Whether there is a wallpaper to connect for, and nothing that needs the scripts.
+    static bool CanConnect(string root, string profile) {
+      return (File.Exists(Path.Combine(root, "state.json")) || File.Exists(Path.Combine(root, "recovery-intent.json"))) &&
+        !DropsArguments(root) && CheckSources(root, 800) != 0 && !HasReparsePoint(profile) && !File.Exists(profile);
+    }
+
     [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IApplicationActivationManager {
       [PreserveSig]
@@ -621,6 +671,12 @@ namespace CodexDynamicSkin {
       return mains;
     }
 
+    // Those a click with that port can have led to. What Windows does not tell may be one.
+    static List<CodexProcess> Opened(List<CodexProcess> mains, int port) {
+      if (mains != null && port > 0) mains.RemoveAll(item => !string.IsNullOrEmpty(item.CommandLine) && Switches.Number(item.CommandLine, "--remote-debugging-port=") != port);
+      return mains;
+    }
+
     static bool HasWindow(IEnumerable<CodexProcess> mains) {
       foreach (var item in mains) if (CodexProcesses.HasWindow(item.ProcessId)) return true;
       return false;
@@ -650,6 +706,7 @@ namespace CodexDynamicSkin {
           // click handed to it then would open a Codex without the wallpaper. One that is
           // still starting looks the same, so this must not take long.
           var mains = Mains(seen);
+          if (choice == Choice.ShowPlain && !pausing && InBackground(mains[0], entry)) break;
           bool closing = seen.Length > 0 && (mains.Count == 0 || (choice == Choice.ShowPlain && !pausing && !HasWindow(mains) && !CodexProcesses.OwnsWindow(mains[0].ProcessId)));
           if (!closing || wait >= 8) break;
           Thread.Sleep(250);
@@ -660,7 +717,9 @@ namespace CodexDynamicSkin {
           // Everything may have changed while waiting for the lock. Read it again.
           seen = Codex();
           if (seen == null) return null;
-          switch (Decide(seen, profile, File.Exists(pause), out port)) {
+          var decided = Decide(seen, profile, File.Exists(pause), out port);
+          bool beside = decided == Choice.ShowPlain && !File.Exists(pause) && InBackground(Mains(seen)[0], entry) && CanConnect(root, profile);
+          switch (beside ? Choice.OpenConnected : decided) {
             case Choice.ShowConnected: return Show(root, entry, seen, port, profile, start);
             // No note for the launch guard: it knows that this only hands a click over.
             // If the running Codex was closing after all, the new one stays, and the guard
@@ -671,8 +730,7 @@ namespace CodexDynamicSkin {
               Log(root, "opened: original appearance, " + Since(start) + " ms");
               return new Click();
             case Choice.OpenConnected:
-              if (!(File.Exists(Path.Combine(root, "state.json")) || File.Exists(Path.Combine(root, "recovery-intent.json"))) ||
-                  DropsArguments(root) || CheckSources(root, 800) == 0 || HasReparsePoint(profile) || File.Exists(profile)) return null;
+              if (!beside && !CanConnect(root, profile)) return null;
               Directory.CreateDirectory(profile);
               port = FreePort();
               if (port == 0) return null;
@@ -686,8 +744,9 @@ namespace CodexDynamicSkin {
                 Log(root, "opened: Codex did not keep the connection arguments");
                 return new Click();
               }
-              Log(root, "opened: with wallpaper connection, port " + port + ", " + Since(start) + " ms");
-              return new Click { Port = port, Fresh = true };
+              Log(root, "opened: with wallpaper connection, port " + port + (beside ? ", beside one in the background, " : ", ") + Since(start) + " ms");
+              // The monitor records a session only when no other Codex runs. Do not wait for that.
+              return new Click { Port = port, Fresh = !beside };
             default: return null;
           }
         } finally { operation.ReleaseMutex(); operation.Dispose(); }
@@ -727,15 +786,18 @@ namespace CodexDynamicSkin {
       }
     }
 
-    static bool Updating(string root) {
-      foreach (string name in new[] { ".update-gate", ".update-session" }) {
-        try { using (new FileStream(Path.Combine(root, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { } }
-        catch (FileNotFoundException) { }
-        catch (IOException) { return true; }
-        catch (UnauthorizedAccessException) { return true; }
-      }
+    static bool Held(string root, string name) {
+      try { using (new FileStream(Path.Combine(root, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { } }
+      catch (FileNotFoundException) { }
+      catch (IOException) { return true; }
+      catch (UnauthorizedAccessException) { return true; }
       return false;
     }
+
+    // Setup is replacing files right now, this program among them.
+    public static bool Installing(string root) { return Held(root, ".update-gate"); }
+
+    static bool Updating(string root) { return Installing(root) || Held(root, ".update-session"); }
 
     public enum Outcome { Done, Attach, Lost }
     const int MonitorPatience = 15000;
@@ -749,7 +811,7 @@ namespace CodexDynamicSkin {
       int start = Environment.TickCount;
       while (true) {
         if (Updating(root)) return Outcome.Done;
-        var mains = Mains(Codex());
+        var mains = Opened(Mains(Codex()), click.Port);
         if (mains != null) {
           if (mains.Count == 0) return click.Seen ? Outcome.Done : Outcome.Lost;
           if (!click.Seen) click.Seen = HasWindow(mains);
@@ -941,7 +1003,9 @@ namespace CodexDynamicSkin {
         string arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" + script + "\"";
         string shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         if (monitor) {
-          if (RestoredAndIdle(root)) return 0;
+          // The monitor would refuse to run anyway. Waiting for it here would keep this
+          // file in use while setup wants to replace it. Setup starts the task again.
+          if (RestoredAndIdle(root) || QuickOpen.Installing(root)) return 0;
           script = Path.Combine(root, "engine", "scripts", "multi-instance.ps1");
           arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + script + "\" -StateRoot \"" + root + "\"";
           return RunMonitor(shell, arguments, root);

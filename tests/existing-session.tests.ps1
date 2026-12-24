@@ -34,4 +34,17 @@ Assert ($null -eq (Wait-DreamSkinExistingEndpoint $codex @($plain) 9345)) 'No CD
 Assert ($script:attempts -eq 0) 'No CDP launch must not poll arbitrary ports'
 function Get-DreamSkinVerifiedCdpIdentity {return $null}
 Assert ($null -eq (Wait-DreamSkinExistingEndpoint $codex @((Process 1 12910)) 9345 -WaitMilliseconds 0)) 'Unavailable connection must remain unverified'
-'PASS: port discovery, identity, ambiguity, transient recovery, no-CDP and bounded failure'
+# The start checks a connection again that answered a moment before. The condition comes from the script itself.
+$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../engine/scripts/start-dream-skin.ps1'),[ref]$tokens,[ref]$parseErrors)
+$checks=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item2.Extent.Text -match '现有 Codex 连接已关闭'},$true)|Sort-Object {$_.Extent.Text.Length})
+$lost=[scriptblock]::Create($checks[1].Clauses[0].Item1.Extent.Text)
+$Port=12910;$script:portFree=$false
+function Test-DreamSkinPortAvailable {param($Port);$script:portFree}
+function Get-DreamSkinVerifiedCdpIdentity {param($Port,$Codex);$script:attempts++;if($script:attempts -ge 3){[pscustomobject]@{BrowserId='late'}}}
+$script:attempts=0;$debugReady=$true
+Assert (-not (& $lost)) 'One late answer of an open Codex must not count as a closed connection'
+$script:attempts=0;$debugReady=$false
+Assert ((& $lost) -and $script:attempts -eq 1) 'A start without a connection must not wait for one'
+$script:attempts=0;$debugReady=$true;$script:portFree=$true
+Assert ((& $lost) -and $script:attempts -eq 1) 'A Codex that was closed meanwhile must not be waited for'
+'PASS: port discovery, identity, ambiguity, transient recovery, one late answer, no-CDP and bounded failure'

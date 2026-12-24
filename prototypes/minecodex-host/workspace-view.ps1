@@ -72,7 +72,7 @@ function New-MineCodexShareDialog {
   $authorLabel.Target=$field
   $null=$panel.Children.Add($authorLabel)
   $null=$panel.Children.Add($field)
-  $null=$panel.Children.Add((& $muted '会显示在对方导入的作品里，可以留空。' 12 '0,6,0,0'))
+  $null=$panel.Children.Add((& $muted '会和作品名一起显示在对方导入的作品里，可以留空。' 12 '0,6,0,0'))
   # What travels with the code: always the whole work.
   $available=$Cloud -and $Cloud.available
   $files=[int]$Cloud.files
@@ -162,10 +162,20 @@ function New-MineCodexShareDialog {
   $dialog
 }
 
+# Marks a message that was written for the user. The manager shows only these word for word.
+function New-MineCodexUserError {
+  param([string]$Message)
+  $failure=[InvalidOperationException]::new($Message)
+  $failure.Data['MineCodexUserMessage']=$true
+  return $failure
+}
+
 # Runs one worker command without blocking the window (the dispatcher keeps pumping) and passes the
 # worker's progress lines ({"progress":…}) to OnProgress. Used for CP- cloud codes, which move files.
+# ShouldStop ends a transfer that is still waiting. It throws OperationCanceledException.
 function Invoke-MineCodexWorkerAsync {
-  param([string]$Node,[string]$WorkerFile,[string]$StateRoot,[hashtable]$Request,[scriptblock]$OnProgress)
+  param([string]$Node,[string]$WorkerFile,[string]$StateRoot,[hashtable]$Request,[scriptblock]$OnProgress,[scriptblock]$ShouldStop)
+  $stopped=$false
   $info=[Diagnostics.ProcessStartInfo]::new()
   $info.FileName=$Node
   $info.Arguments='"'+$WorkerFile+'" "'+$StateRoot.TrimEnd('\')+'"'
@@ -178,6 +188,7 @@ function Invoke-MineCodexWorkerAsync {
     Set-MineCodexWorkerProxy $info $WorkerFile $StateRoot
   }
   $process=[Diagnostics.Process]::Start($info)
+  $started=[datetime]::UtcNow
   try{
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($Request|ConvertTo-Json -Compress -Depth 6)+"`n")
     $process.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
@@ -186,6 +197,7 @@ function Invoke-MineCodexWorkerAsync {
     $pending=$process.StandardOutput.ReadLineAsync()
     while(!$reply){
       if(!$pending.IsCompleted){
+        if($ShouldStop -and (& $ShouldStop)){$stopped=$true;throw [OperationCanceledException]::new('已取消。')}
         $frame=[Windows.Threading.DispatcherFrame]::new()
         $timer=[Windows.Threading.DispatcherTimer]::new()
         $timer.Interval=[TimeSpan]::FromMilliseconds(80)
@@ -202,26 +214,68 @@ function Invoke-MineCodexWorkerAsync {
         $pending=$process.StandardOutput.ReadLineAsync()
       }else{$reply=$message}
     }
-    if(!$reply){throw 'CodexPage 后台进程意外退出，请重试。'}
+    if(!$reply){throw (New-MineCodexUserError 'CodexPage 后台进程意外退出，请重试。')}
     if(!$reply.ok){
       if($reply.errorCode -in 'disk-full','media-too-large'){
         $failure=[InvalidOperationException]::new('无法保存素材。')
         $failure.Data['MineCodexErrorCode']=$reply.errorCode
         throw $failure
       }
+      if($reply.userMessage -eq $true){throw (New-MineCodexUserError $reply.error)}
       throw $reply.error
     }
     $reply.data
   }finally{
-    if(!$process.HasExited){try{$process.Kill()}catch{}}
+    if(!$process.HasExited){try{$process.Kill();if($stopped){$null=$process.WaitForExit(2000)}}catch{}}
+    # Its last lines still count: with everything uploaded, the share can already exist.
+    try{
+      while($stopped -and $OnProgress -and $pending.Wait(500) -and $null -ne $pending.Result){
+        $message=$pending.Result|ConvertFrom-Json
+        if($null -ne $message.progress){& $OnProgress $message.progress}
+        $pending=$process.StandardOutput.ReadLineAsync()
+      }
+    }catch{}
     $process.Dispose()
+    if($stopped){Remove-MineCodexPartialFiles $StateRoot $started}
+  }
+}
+
+# A stopped worker cannot remove its own unfinished files. Finished files get their name in one
+# step and never end in .tmp. Other processes also write below minecodex, so only names that this
+# worker uses are touched, and only when they appeared after it started.
+function Remove-MineCodexPartialFiles {
+  param([string]$StateRoot,[datetime]$Since)
+  $unique='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp\z'
+  $names=@{assets="\A$unique";works="\A[0-9a-f]{32}\.json\.$unique";presets="\A[0-9a-f]{32}\.json\.$unique";''="\Acloud(?:-shares)?\.json\.$unique"}
+  foreach($folder in $names.Keys){
+    try{
+      $directory=[IO.DirectoryInfo]::new((Join-Path $StateRoot ('minecodex/'+$folder)))
+      if(!$directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
+      foreach($file in $directory.GetFiles('*.tmp')){
+        if($file.Name -cmatch $names[$folder] -and $file.CreationTimeUtc -ge $Since.AddSeconds(-2)){try{$file.Delete()}catch{}}
+      }
+    }catch{}
   }
 }
 
 # Cloud codes look like CP-7K2QX9M4ABCDEF; the manager sends them to the cloud import path.
+# Finds the only code in a pasted message, by the rules of normalizeCloudCode in cloud-share.mjs.
+function Get-MineCodexCloudCode {
+  param([string]$Text)
+  $raw=$Text.ToUpperInvariant()
+  $found=[regex]::Matches(($raw -creplace '\s+',''),'\ACP-?([0-9A-Z]{14})\z')
+  if(!$found.Count){
+    if($raw -cmatch '(?<![0-9A-Z])MC[01]\.'){return}
+    $found=[regex]::Matches($raw,'(?<![0-9A-Z])CP-?([0-9A-Z]{14})(?![0-9A-Z])')
+  }
+  $codes=@($found|ForEach-Object {'CP-'+($_.Groups[1].Value -creplace 'O','0' -creplace '[IL]','1')}|
+    Where-Object {$_ -cmatch '\ACP-[0-9A-HJKMNP-TV-Z]{14}\z'}|Select-Object -Unique)
+  if($codes.Count -eq 1){return $codes[0]}
+}
+
 function Test-MineCodexCloudCode {
   param([string]$Code)
-  [string]$Code -match '^\s*[Cc][Pp]-?[0-9A-Za-z]{14}\s*$'
+  [bool](Get-MineCodexCloudCode $Code)
 }
 
 function Format-MineCodexBytes {
@@ -237,7 +291,7 @@ function Set-MineCodexClipboardText {
   for($attempt=1;;$attempt++){
     try{[Windows.Clipboard]::SetText($Text);return}
     catch [Runtime.InteropServices.COMException]{
-      if($attempt -ge 8){throw '剪贴板暂时被其他程序占用，CodexPage 码没有复制成功，请再试一次。'}
+      if($attempt -ge 8){throw (New-MineCodexUserError '剪贴板暂时被其他程序占用，CodexPage 码没有复制成功，请再试一次。')}
       Start-Sleep -Milliseconds 60
     }
   }
@@ -273,13 +327,13 @@ function Initialize-MineCodexWorkspace {
   }.GetNewClosure()
   # Cloud uploads and downloads can take a while; see Invoke-MineCodexWorkerAsync.
   $callWorkerAsync={
-    param([hashtable]$request,[scriptblock]$onProgress)
-    Invoke-MineCodexWorkerAsync -Node $node -WorkerFile $workerFile -StateRoot $StateRoot -Request $request -OnProgress $onProgress
+    param([hashtable]$request,[scriptblock]$onProgress,[scriptblock]$shouldStop)
+    Invoke-MineCodexWorkerAsync -Node $node -WorkerFile $workerFile -StateRoot $StateRoot -Request $request -OnProgress $onProgress -ShouldStop $shouldStop
   }.GetNewClosure()
   $list={& $callWorker 'works.library'}.GetNewClosure()
   $downloadTheme={
-    param($key,[scriptblock]$onProgress)
-    & $callWorkerAsync @{kind='theme.install';key=[string]$key} $onProgress
+    param($key,[scriptblock]$onProgress,[scriptblock]$shouldStop)
+    & $callWorkerAsync @{kind='theme.install';key=[string]$key} $onProgress $shouldStop
   }.GetNewClosure()
   $readThumbnail={
     param($id,$presetKey)
@@ -306,16 +360,20 @@ function Initialize-MineCodexWorkspace {
     & $callWorkerAsync @{kind='create-from-media';path=$item.MediaPath;mediaKind=$item.Kind.ToLowerInvariant();name=$item.Name;sha256=$item.Sha256}
   }.GetNewClosure()
   $rename={param($item,$name) & $callWorker 'rename' $item $name}.GetNewClosure()
-  $delete={param($item) & $callWorker 'delete' $item}.GetNewClosure()
+  $delete={
+    param($item)
+    $kind=if($item.error -eq 'validation-failed'){'archive-damaged'}else{'delete'}
+    & $callWorker $kind $item
+  }.GetNewClosure()
   $adopt={
-    param($code,[scriptblock]$onProgress)
-    if(Test-MineCodexCloudCode $code){& $callWorkerAsync @{kind='adopt';code=[string]$code} $onProgress}
+    param($code,[scriptblock]$onProgress,[scriptblock]$shouldStop)
+    if(Test-MineCodexCloudCode $code){& $callWorkerAsync @{kind='adopt';code=[string]$code} $onProgress $shouldStop}
     else{& $callWorker 'adopt' $null $null $code}
   }.GetNewClosure()
   # Every code carries the whole work through the cloud.
   $share={
-    param($item,$options,[scriptblock]$onProgress)
-    & $callWorkerAsync @{kind='share-cloud';id=$item.Id;author=[string]$options.author;key=[string]$options.key} $onProgress
+    param($item,$options,[scriptblock]$onProgress,[scriptblock]$shouldStop)
+    & $callWorkerAsync @{kind='share-cloud';id=$item.Id;author=[string]$options.author;key=[string]$options.key} $onProgress $shouldStop
   }.GetNewClosure()
   $shareInfo={param($item) & $callWorker 'share-info' $item}.GetNewClosure()
   $results=@{count=0;last=$null;rendererExitAttempted=$false;resources=[Collections.Generic.List[object]]::new()}

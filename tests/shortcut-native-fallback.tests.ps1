@@ -61,8 +61,37 @@ function Start-DreamSkinCodex {
     if(Test-Path $marker){throw 'Invalid registration or failed activation was reported as native success'}
     Remove-Item -LiteralPath (Join-Path $scripts $flag)
   }
+  # A click while setup replaces files. Run the real script the way the shortcut does.
+  $entry=Join-Path $scripts 'launch-dream-skin.ps1'
+  Copy-Item -LiteralPath $LauncherScript -Destination $entry
+  Copy-Item -LiteralPath (Join-Path (Split-Path $LauncherScript -Parent) 'loopback-http.ps1') -Destination $scripts
+  $started=Join-Path $scripts 'started.marker'
+  "[IO.File]::WriteAllText('$started','started')"|Set-Content $child -Encoding UTF8
+  $gate=[IO.File]::Open((Join-Path $fixture '.update-gate'),'OpenOrCreate','ReadWrite','None')
+  $click=$null
+  try{
+    $click=Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$entry+'"') -WindowStyle Hidden -PassThru
+    $null=$click.Handle
+    if($click.WaitForExit(8000)){throw 'A click during an update was lost'}
+    if((Test-Path $started) -or (Test-Path $marker)){throw 'Codex was opened from files that setup is replacing'}
+    $gate.Dispose()
+    if(-not $click.WaitForExit(30000) -or $click.ExitCode -ne 0){throw 'The waiting click did not finish after the update'}
+    if(-not(Test-Path $started) -or (Test-Path $marker)){throw 'The waiting click did not open Codex the usual way'}
+  }finally{
+    $gate.Dispose()
+    if($click){if(-not $click.HasExited){$click.Kill();$null=$click.WaitForExit(5000)};$click.Dispose()}
+  }
+  Remove-Item -LiteralPath $started
+  $gate=[IO.File]::Open((Join-Path $fixture '.update-gate'),'OpenOrCreate','ReadWrite','None')
+  try{
+    Invoke-DynamicShortcut -ScriptRoot $scripts -AttachOnly -GateMilliseconds 300
+    if((Test-Path $started) -or (Test-Path $marker)){throw 'Attaching during an update opened Codex'}
+    Invoke-DynamicShortcut -ScriptRoot $scripts -GateMilliseconds 300
+    if((Test-Path $started) -or -not(Test-Path $marker)){throw 'An endless update must still open Codex in its original appearance'}
+  }finally{$gate.Dispose()}
+  Remove-Item -LiteralPath $marker
   $logs=[IO.File]::ReadAllText((Join-Path $fixture 'logs/quick-launch.log'))
-  foreach($outcome in @('native-activation-requested','existing-codex-preserved','native-fallback-failed','fixture activation failure')){
+  foreach($outcome in @('update still running, native start','native-activation-requested','existing-codex-preserved','native-fallback-failed','fixture activation failure')){
     if(-not $logs.Contains($outcome)){throw "Missing diagnostic outcome: $outcome"}
   }
   $logDir=Join-Path $fixture 'logs'

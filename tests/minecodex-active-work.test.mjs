@@ -38,6 +38,17 @@ test('active work state accepts only a strict small selection file', async t => 
   assert.notEqual(await readActiveWorkStamp(root, ID), before);
 });
 
+test('document policy excludes the small windows of Codex that never show its main screen', () => {
+  // Codex 26.1215 prepares the detached window out of sight as soon as its browser is opened.
+  for (const page of ['detached-window.html?initialRoute=%2Fdetached-window', 'index.html?initialRoute=/detached-window',
+    'index.html?initialRoute=%2Fspotlight', 'index.html?initialRoute=/global-dictation', 'index.html?initialRoute=%2Fglobal-dictation%2Fsetup']) {
+    assert.equal(acceptsCodexDocument('app://-/' + page), false, page);
+  }
+  for (const route of ['/', '/local/0199', '/thread/1', '/space/abc?window=page', '/spotlight-ideas', '/settings/global-dictation']) {
+    assert.equal(acceptsCodexDocument('app://-/index.html?initialRoute=' + encodeURIComponent(route)), true, route);
+  }
+});
+
 test('document policy excludes the pet overlay and foreign origins', () => {
   assert.equal(acceptsCodexDocument('app://-/index.html'), true);
   assert.equal(acceptsCodexDocument('app://codex/index.html?initialRoute=/thread/1'), true);
@@ -237,4 +248,116 @@ test('saving the same work reuses the live follower and coalesces saves while an
   assert.deepEqual(updates, [2, 11]);
   assert.equal(mounts, 1);
   assert.equal(disposals, 1);
+});
+
+test('a selection file that is in use for a moment keeps the current work and is read again', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'minecodex-busy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'test.json');
+  await writeFile(file, '{}');
+  let selection = ID, stamp = 'one', busy = 0, reads = 0;
+  const events = [], logs = [];
+  const controller = createWorkFollowerController({
+    stateRoot: dir, bundlePath: file, contractPath: file,
+    readSelection: async () => {
+      reads++;
+      if (busy) { busy--; throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); }
+      return { id: selection };
+    },
+    readStamp: async () => stamp,
+    prepare: async (root, id) => ({ id }),
+    follow: async (session, { prepare }) => {
+      const { id } = await prepare();
+      events.push('mount ' + id[0]);
+      return { dispose: async () => { events.push('dispose ' + id[0]); } };
+    },
+    log: message => { logs.push(message); },
+  });
+  const sync = async (count, paused = false) => {
+    await controller.sync(new Map([['a', session]]), paused);
+    const deadline = Date.now() + 3000;
+    do await new Promise(resolve => setTimeout(resolve, 5));
+    while (events.length < count && Date.now() < deadline);
+  };
+  const session = { closed: false };
+  await sync(1);
+  selection = OTHER; stamp = 'two'; busy = 2;
+  await sync(1); await sync(1);
+  assert.deepEqual(events, ['mount a']);
+  assert.equal(controller.selectedWorkId, ID);
+  await sync(3);
+  assert.deepEqual(events, ['mount a', 'dispose a', 'mount b']);
+  assert.equal(logs.length, 1, 'One line is enough for one busy file');
+  await sync(3);
+  assert.equal(reads, 4, 'An unchanged selection is not read again');
+  // Pausing never waits for the file.
+  selection = ID; stamp = 'three'; busy = 1;
+  await sync(4, true);
+  assert.equal(events.at(-1), 'dispose b');
+  await controller.disposeAll();
+});
+
+test('a renderer that cannot be read once is tried again', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'minecodex-late-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundlePath = join(dir, 'bundle.js'), contractPath = join(dir, 'selectors.json');
+  await writeFile(contractPath, '{}');
+  let clock = 0, mounts = 0;
+  const logs = [];
+  const controller = createWorkFollowerController({
+    stateRoot: dir, bundlePath, contractPath,
+    readSelection: async () => ({ id: ID }), readStamp: async () => 'one',
+    follow: async (session, { bundle }) => { assert.equal(bundle, '/* late */'); mounts++; return { dispose: async () => {} }; },
+    log: message => { logs.push(message); }, now: () => clock,
+  });
+  const sessions = new Map([['a', { closed: false }]]);
+  const sync = async () => {
+    await controller.sync(sessions, false);
+    await new Promise(resolve => setTimeout(resolve, 30));
+  };
+  await sync();
+  assert.equal(logs.length, 1);
+  await writeFile(bundlePath, '/* late */');
+  await sync();
+  assert.equal(mounts, 0);
+  clock = 30000;
+  await sync();
+  assert.equal(mounts, 1);
+  await sync();
+  assert.equal(mounts, 1);
+  await controller.disposeAll();
+});
+
+test('another choice or a pause does not wait for a work that is still loading', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'minecodex-abandon-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'test.json');
+  await writeFile(file, '{}');
+  let selection = ID;
+  const events = [], logs = [];
+  const controller = createWorkFollowerController({
+    stateRoot: dir, bundlePath: file, contractPath: file,
+    readSelection: async () => ({ id: selection }), readStamp: async () => selection,
+    prepare: async (root, id) => ({ id }),
+    // Loading ends only when it is given up.
+    follow: async (session, { prepare, signal }) => {
+      const { id } = await prepare();
+      events.push('load ' + id[0]);
+      await new Promise((resolve, reject) => {
+        const giveUp = () => { events.push('given up ' + id[0]); reject(signal.reason); };
+        if (signal.aborted) giveUp(); else signal.addEventListener('abort', giveUp, { once: true });
+      });
+    },
+    log: message => { logs.push(message); },
+  });
+  const sessions = new Map([['a', { closed: false }]]);
+  const until = async count => { for (let i = 0; i < 1000 && events.length < count; i++) await new Promise(resolve => setTimeout(resolve, 2)); };
+  await controller.sync(sessions, false); await until(1);
+  selection = OTHER;
+  await controller.sync(sessions, false); await until(3);
+  assert.deepEqual(events, ['load a', 'given up a', 'load b']);
+  await controller.sync(sessions, true);
+  assert.deepEqual(events.slice(3), ['given up b']);
+  assert.equal(controller.followerCount, 0);
+  assert.deepEqual(logs, []);
 });

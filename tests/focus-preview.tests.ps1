@@ -58,6 +58,17 @@ try{
  Assert ($script:SkinManager.PageIndex -eq 1 -and $script:SkinManager.Filter -eq 'Image' -and $script:SkinManager.Selected.Id -eq '13') 'Return lost browsing context'
  Assert (-not $script:SkinManager.Playing -and $null -eq $controls.PreviewVideo.Source) 'Return retained video source'
  Render 'gallery-night-1440';$window.FindName('ThemeToggle').IsChecked=$false;Pump;Render 'gallery-day-1440'
+ # The slider only prepares the next apply. An unreadable original says that a small copy is shown.
+ Update-DynamicManagerList -SelectedId '0';Show-DynamicCodexPreview
+ Assert ($controls.OpacityPanel.Visibility -eq 'Visible' -and $controls.SelectedDetails.Text -match '背景强度.*应用到 Codex.*生效') 'The wallpaper in use does not say how a new strength takes effect'
+ $original=$items[0].MediaPath;$items[0].MediaPath=Join-Path $state 'broken.png';$null=[IO.Directory]::CreateDirectory($state);[IO.File]::WriteAllText($items[0].MediaPath,'not an image')
+ Update-DynamicManagerList -SelectedId '0'
+ Assert ($controls.PreviewImage.Source -and $controls.PreviewNotice.IsVisible -and $controls.PreviewNotice.Text -match '缩略图') 'The fallback to the thumbnail stayed silent'
+ Render 'focus-current-day-1440';Render 'focus-current-day-900' 900 525
+ $items[0].MediaPath=$original
+ Update-DynamicManagerList -SelectedId '13'
+ Assert ($controls.PreviewNotice.Visibility -eq 'Collapsed' -and $controls.SelectedDetails.Text -notmatch '背景强度') 'The notice stayed on another wallpaper'
+ Close-DynamicCodexPreview
  $script:SkinManager.Selected.IsAvailable=$false;Update-DynamicManagerButtons;Show-DynamicCodexPreview
  Assert (-not $controls.PreviewButton.IsEnabled -and $controls.PreviewOverlay.Visibility -eq 'Collapsed') 'Unavailable media opens preview'
  $script:SkinManager.Selected.IsAvailable=$true

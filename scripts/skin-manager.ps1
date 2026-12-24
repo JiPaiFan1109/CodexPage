@@ -3,6 +3,8 @@
 . (Join-Path $PSScriptRoot 'user-messages.ps1')
 . (Join-Path $PSScriptRoot 'manager-theme.ps1')
 $script:DynamicGalleryPageSize=8
+# The most files one import takes.
+$script:DynamicImportLimit=100
 . (Join-Path $PSScriptRoot 'manager/application.ps1')
 . (Join-Path $PSScriptRoot 'manager/studio.ps1')
 . (Join-Path $PSScriptRoot 'manager/work-actions.ps1')
@@ -20,67 +22,19 @@ function New-DynamicSkinManagerWindow {
   # Windows PowerShell selects older WPF behaviour, which cannot announce results to screen readers.
   [AppContext]::SetSwitch('Switch.UseLegacyAccessibilityFeatures',$false)
   Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
-  # The WPF window runs inside PowerShell; give it the manager's own taskbar identity.
-  if(-not ('DynamicSkin.ManagerTaskbar' -as [type])){
-    Add-Type -TypeDefinition @"
-namespace DynamicSkin {
-  public static class ManagerTaskbar {
-    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
-  }
-}
-"@
-  }
-  [Runtime.InteropServices.Marshal]::ThrowExceptionForHR([DynamicSkin.ManagerTaskbar]::SetCurrentProcessExplicitAppUserModelID('CodexDynamicSkin.Manager'))
-  if(-not ('DynamicSkin.WallpaperCard' -as [type])){
-    # WPF cannot bind ImageSource from a PSObject-wrapped property reliably.
-    Add-Type -ReferencedAssemblies @([Windows.Media.ImageSource].Assembly.Location,[Windows.DependencyObject].Assembly.Location) -TypeDefinition @'
-namespace DynamicSkin {
-  public sealed class WallpaperCard : System.ComponentModel.INotifyPropertyChanged {
-    public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
-    void Notify(string name) { var handler = PropertyChanged; if (handler != null) handler(this, new System.ComponentModel.PropertyChangedEventArgs(name)); }
-    string downloadVisibility = "Collapsed", progressVisibility = "Collapsed", progressText = "";
-    int progressValue;
-    public int ProgressValue { get { return progressValue; } set { progressValue = value; Notify("ProgressValue"); } }
-    public string DownloadVisibility { get { return downloadVisibility; } set { downloadVisibility = value; Notify("DownloadVisibility"); } }
-    public string ProgressVisibility { get { return progressVisibility; } set { progressVisibility = value; Notify("ProgressVisibility"); } }
-    public string ProgressText { get { return progressText; } set { progressText = value; Notify("ProgressText"); } }
-    public string CloudVisibility { get; set; }
-    public string FavoriteVisibility { get; set; }
-    public bool IsRemoteTheme { get; set; }
-    public string DownloadLabel { get { return IsRemoteTheme ? "下载主题" : "下载壁纸"; } }
-    public string MenuVisibility { get { return CloudVisibility == "Visible" ? "Collapsed" : "Visible"; } }
-    public string SizeText { get; set; }
-    public string SendStyle { get; set; }
-    public string SendPath { get; set; }
-    public string SendInk { get; set; }
-    public string SendFill { get; set; }
-    public string GlyphVisibility { get { return string.IsNullOrEmpty(SendPath) ? "Collapsed" : "Visible"; } }
-    public string DetailVisibility { get { return string.IsNullOrEmpty(SendStyle) ? "Collapsed" : "Visible"; } }
-    public string Id { get; set; }
-    public object Item { get; set; }
-    public string Name { get; set; }
-    public string Caption { get; set; }
-    public string Placeholder { get; set; }
-    public string CurrentVisibility { get; set; }
-    public string PlayVisibility { get; set; }
-    public string VideoPath { get; set; }
-    public double CardWidth { get; set; }
-    public double CardHeight { get; set; }
-    public System.Windows.Media.ImageSource ThumbnailImage { get; set; }
-  }
-}
-'@
-  }
+  # One compiler start for all types. Each start costs about half a second.
   $sources=@()
   if(-not ('DynamicSkin.ThumbnailPlayback' -as [type])){$sources+=Join-Path $PSScriptRoot 'manager-thumbnails.cs'}
   if(-not ('DynamicSkin.IconProgress' -as [type])){$sources+=Join-Path $PSScriptRoot 'icon-progress.cs'}
+  if(-not ('DynamicSkin.ThemeController' -as [type])){$sources+=Join-Path $PSScriptRoot 'manager-theme.cs'}
   if($sources.Count){
     Add-Type -Path $sources -ReferencedAssemblies @([Windows.Controls.MediaElement].Assembly.Location,
       [Windows.Media.ImageSource].Assembly.Location,
       [Windows.DependencyObject].Assembly.Location,
       [Windows.Markup.IQueryAmbient].Assembly.Location)
   }
+  # The WPF window runs inside PowerShell; give it the manager's own taskbar identity.
+  [Runtime.InteropServices.Marshal]::ThrowExceptionForHR([DynamicSkin.ManagerTaskbar]::SetCurrentProcessExplicitAppUserModelID('CodexDynamicSkin.Manager'))
   [DynamicSkin.ThumbnailPlayback]::Initialize()
   $xaml=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'skin-manager.xaml'))
   $doc=[xml]$xaml
@@ -242,7 +196,7 @@ function Show-DynamicSkinManager {
     # A queued handoff or failure waits for the current prompt. Keep the
     # read-only check alive so it can dismiss the waiting-for-window prompt.
     if($ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and
-        ($ui.PendingHandoff -or $ui.PendingUpdateNotice -or $ui.PendingFailures.Count -or $ui.CloudSyncId -or $ui.SyncPending)){
+        ($ui.PendingHandoff -or $ui.PendingUpdateNotice -or $ui.PendingFailures.Count -or $ui.CloudSyncId -or $ui.SyncPending -or $ui.CloudListPending)){
       Invoke-DynamicManagerPending
       if($ui.Busy -or $ui.UpdateClosing){return}
     }
@@ -316,7 +270,7 @@ function Show-DynamicSkinManager {
     }
     if($button.Tag -ne 'card-menu'){return}
     $eventArgs.Handled=$true
-    if($script:SkinManager.Busy -or !(Select-DynamicWallpaperContextTarget $button.DataContext)){return}
+    if(!(Select-DynamicWallpaperContextTarget $button.DataContext)){return}
     Update-DynamicManagerButtons
     $sender.ContextMenu.PlacementTarget=$button
     $sender.ContextMenu.Placement='Bottom'
@@ -339,7 +293,7 @@ function Show-DynamicSkinManager {
     $ui=$script:SkinManager
     $keyboard=$eventArgs.CursorLeft -lt 0
     if($keyboard){$valid=Select-DynamicWallpaperContextTarget $sender.SelectedItem}else{$valid=$ui.ContextTargetValid}
-    if(-not $valid -or $ui.Busy){$eventArgs.Handled=$true
+    if(-not $valid -or !(Test-DynamicManagerBrowsable)){$eventArgs.Handled=$true
     return}
     Update-DynamicManagerButtons
   })
@@ -408,6 +362,7 @@ function Show-DynamicSkinManager {
     Stop-DynamicManagerPreview
     $timer.Stop()
     if($script:SkinManager.ToastTimer){$script:SkinManager.ToastTimer.Stop()}
+    if($script:SkinManager.SearchTimer){$script:SkinManager.SearchTimer.Stop()}
     $script:SkinManager.UpdateTimer.Stop()
     $script:SkinManager.UpdateStartupTimer.Stop()
     Stop-DynamicManagerWorkers

@@ -1,4 +1,5 @@
 import sendMarks from './send-marks.cjs';
+import { isFollowUpButton, userMessage } from './chat-state.mjs';
 // These are the existing MineCodex glyphs. The native button owns its action.
 const glyphs = {
   arrow: '<path d="M12 19V5M6 11l6-6 6 6"/>',
@@ -11,9 +12,9 @@ const glyphs = {
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z"/>',
 };
 const FOOTBALL = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><clipPath id="c"><circle cx="12" cy="12" r="9.4"/></clipPath></defs><circle cx="12" cy="12" r="9.4" fill="#fff"/><g clip-path="url(#c)"><path fill="#16202a" d="M12 8.7L15.14 10.98L13.94 14.67L10.06 14.67L8.86 10.98zM12 5.4L8.77 3.05L10 -0.75L14 -0.75L15.23 3.05zM18.28 9.96L19.51 6.16L23.51 6.16L24.74 9.96L21.51 12.31zM15.88 17.34L19.88 17.34L21.11 21.14L17.88 23.49L14.64 21.14zM8.12 17.34L9.36 21.14L6.12 23.49L2.89 21.14L4.12 17.34zM5.72 9.96L2.49 12.31L-0.74 9.96L0.49 6.16L4.49 6.16z"/><path fill="none" stroke="#16202a" d="M12 8.7L12 5.4M15.14 10.98L18.28 9.96M13.94 14.67L15.88 17.34M10.06 14.67L8.12 17.34M8.86 10.98L5.72 9.96"/></g><circle cx="12" cy="12" r="9.4" fill="none" stroke="#16202a" stroke-width="1.1"/></svg>';
-const sendLabel = /^(?:(?:composer[-_])?(?:send|submit)(?:[-_]button)?|send message|发送(?:消息)?)$/i;
+const sendLabel = /^(?:(?:composer[-_])?(?:send|submit)(?:[-_]button)?|send message|发送(?:消息)?|傳送(?:訊息)?)$/i;
 const stopLabel = /^(?:(?:composer[-_])?stop(?:[-_]button)?|stop (?:generating|response|generation)|停止(?:生成|响应)?)$/i;
-const anchors = '[data-local-conversation-user-anchor], [data-message-author-role="user"]';
+
 const labels = ['data-testid', 'aria-label', 'title'];
 const matchesLabel = (button, pattern) => labels.some(attribute => pattern.test(button.getAttribute(attribute) ?? ''));
 
@@ -52,7 +53,7 @@ export function createSendButtonEffect(doc, props, work, resolveBitmap) {
   const glyph = imageForButton(doc, props, color(props.color, '#ffffff'), resolveBitmap);
   const fill = color(props.color2, '#3564dc');
   const spinning = props.icon === 'ball';
-  let button, icon, pending, effect;
+  let button, icon, composer, pending, effect;
   const motion = view.matchMedia('(prefers-reduced-motion: reduce)');
   const clearEffect = () => {
     if (!effect) return;
@@ -139,9 +140,19 @@ export function createSendButtonEffect(doc, props, work, resolveBitmap) {
   }
 
   function observeClick(event) {
-    if (props.feedback === 'none' || !icon || !button || !event.isTrusted || !button.contains(event.target) || event.button !== 0 ||
+    if (button?.contains(event.target) && event.button === 0) expectSend(event);
+  }
+  // Enter sends as well. Whether it did, or only added a line, shows in the conversation.
+  function observeKey(event) {
+    if (event.key !== 'Enter' || event.repeat || event.isComposing || event.shiftKey || event.altKey) return;
+    if (composer?.contains(event.target.closest?.('textarea, [contenteditable="true"]') ?? null)) expectSend(event);
+  }
+  function expectSend(event) {
+    if (props.feedback === 'none' || !icon || !button || !event.isTrusted ||
         button.matches(':disabled,[aria-disabled="true"]')) return;
-    pending = { rect: icon.getBoundingClientRect(), count: lastCount, stop: lastStop, until: view.performance.now() + 1600 };
+    // The button that queues a draft stands in for Stop, which comes back without a new message.
+    pending = { rect: icon.getBoundingClientRect(), count: lastCount, stop: lastStop || isFollowUpButton(button),
+      until: view.performance.now() + 1600 };
   }
 
   let lastCount = 0, lastStop = false;
@@ -156,11 +167,13 @@ export function createSendButtonEffect(doc, props, work, resolveBitmap) {
   function refresh(shell, chat, composerSelector, visible) {
     const wrappers = [...shell.querySelectorAll(composerSelector)].filter(visible);
     const controls = new Set(wrappers.flatMap(wrapper => [...wrapper.querySelectorAll('button,[role="button"]')].filter(visible)));
-    const candidates = [...controls].filter(control => matchesLabel(control, sendLabel) && !matchesLabel(control, stopLabel));
+    const candidates = [...controls].filter(control => (matchesLabel(control, sendLabel) || isFollowUpButton(control)) &&
+      !matchesLabel(control, stopLabel));
     const next = candidates.length === 1 ? candidates[0] : undefined;
     const nativeGlyphs = next?.querySelectorAll('svg');
     const nextIcon = nativeGlyphs?.length === 1 ? nativeGlyphs[0] : undefined;
-    if (icon !== nextIcon || button !== next) {
+    // A host that is being replaced clears the marks of the native button it shared with this one.
+    if (icon !== nextIcon || button !== next || (nextIcon && !nextIcon.hasAttribute('data-minecodex-send-glyph'))) {
       restoreIcon();
       if (nextIcon) {
         nextIcon.setAttribute('data-minecodex-send-glyph', props.icon);
@@ -173,7 +186,8 @@ export function createSendButtonEffect(doc, props, work, resolveBitmap) {
       icon = nextIcon;
     }
     button = next;
-    lastCount = chat ? [...chat.querySelectorAll(anchors)].filter(visible).length : 0;
+    composer = next && wrappers.find(wrapper => wrapper.contains(next));
+    lastCount = chat ? [...chat.querySelectorAll(userMessage)].filter(visible).length : 0;
     lastStop = [...controls].some(control => matchesLabel(control, stopLabel) && !control.matches(':disabled,[aria-disabled="true"]'));
     if (pending) {
       if (view.performance.now() > pending.until) pending = undefined;
@@ -193,10 +207,11 @@ export function createSendButtonEffect(doc, props, work, resolveBitmap) {
   };
   doc.addEventListener('visibilitychange', cancelReducedMotion);
   doc.addEventListener('click', observeClick, { capture: true, passive: true });
+  doc.addEventListener('keydown', observeKey, { capture: true, passive: true });
   motion.addEventListener('change', cancelReducedMotion);
   function reset() {
     restoreIcon();
-    button = icon = pending = undefined;
+    button = icon = composer = pending = undefined;
     lastCount = 0;
     lastStop = false;
     clearEffect();
@@ -204,6 +219,7 @@ export function createSendButtonEffect(doc, props, work, resolveBitmap) {
   return { refresh, reset, dispose() {
     reset();
     doc.removeEventListener('click', observeClick, true);
+    doc.removeEventListener('keydown', observeKey, true);
     motion.removeEventListener('change', cancelReducedMotion);
     doc.removeEventListener('visibilitychange', cancelReducedMotion);
   } };

@@ -62,6 +62,10 @@ function Start-DreamSkinCodex { throw 'No activation' }
   }
   [IO.File]::Delete($pause)
   Assert-TestLaunch $true 'explicit resume'
+  # Setup starts replacing files: the minute task must not keep the launcher in use.
+  $gate = [IO.File]::Open((Join-Path $root '.update-gate'),'OpenOrCreate','ReadWrite','None')
+  try { Assert-TestLaunch $false 'running setup' } finally { $gate.Dispose() }
+  Assert-TestLaunch $true 'finished setup'
   [IO.File]::WriteAllText($pause,'paused')
   [IO.File]::SetLastWriteTimeUtc($receipt,[DateTime]::UtcNow.AddMinutes(-1))
   Assert-TestLaunch $true 'newer pause'

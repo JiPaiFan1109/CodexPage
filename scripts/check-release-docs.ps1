@@ -27,4 +27,6 @@ foreach($name in @('README.md','README.en.md')){
   $row=[regex]::Match($text,'(?m)^\|\s*\d{4}-\d{2}-\d{2}\s*\|\s*\[(\d+\.\d+\.\d+)\]\(([^)]+)\)\s*\|')
   if(-not $row.Success -or $row.Groups[1].Value -cne $version -or $row.Groups[2].Value -cne $expected){throw "$name first release row or link differs from VERSION ($version)."}
 }
+$node=([IO.File]::ReadAllText((Join-Path $RepositoryRoot 'scripts/node-runtime.json')) | ConvertFrom-Json).version
+if([IO.File]::ReadAllText((Join-Path $RepositoryRoot 'SECURITY.md')) -cnotmatch ('Node\.js '+[regex]::Escape($node)+'(?!\.?\d)')){throw "SECURITY.md does not name the pinned Node.js version ($node)."}
 Write-Output "PASS release documentation matches $version"

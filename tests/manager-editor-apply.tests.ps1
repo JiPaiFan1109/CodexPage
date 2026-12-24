@@ -93,6 +93,38 @@ try{
   if($script:notice -notmatch '128 MiB' -or $script:notice -match 'private'){$issues+="Oversized wallpaper message: $script:notice"}
   Invoke-DynamicWorkAction Download @{Id=$id;IsCloud=$true;PresetKey='bit'}
   if($script:notice -notmatch '磁盘空间' -or $script:notice -match '网络|private'){$issues+="Theme storage message: $script:notice"}
+  # Reasons written for the user reach the user in every transfer. Internal errors never do.
+  $answer=Join-Path $root 'answer.mjs'
+  $ask={Invoke-MineCodexWorkerAsync $node $answer $root @{kind='adopt'}}
+  $workspace=$script:SkinManager.Workspace
+  foreach($entry in @{DownloadTheme=$ask;AdoptWork=$ask;ShareWork=$ask;ShareInfo={[pscustomobject]@{}}}.GetEnumerator()){$workspace|Add-Member NoteProperty $entry.Key $entry.Value -Force}
+  function Show-MineCodexShareDialog {@{author='';key=''}}
+  $sharedItem=@{Id=$id;Name='作品';IsAvailable=$true;Work=@{Id=$id}}
+  function Invoke-Transfer($Action){
+    $script:notice=$null
+    if($Action -eq 'Download'){Invoke-DynamicWorkAction Download @{Id=$id;IsCloud=$true;PresetKey='bit'}}
+    elseif($Action -eq 'Adopt'){Invoke-DynamicWorkAction Adopt $null 'CP-7K2QX9M4ABCDEF'}
+    else{Invoke-DynamicWorkAction Share $sharedItem}
+    return $script:notice
+  }
+  foreach($reason in '连不上 CodexPage 云端，请检查网络后重试。','上传请求过多，请一分钟后重试。','上传钥匙无效，请向维护者确认。','C:\private\file broke'){
+    $intended=$reason -notmatch 'private'
+    $reply=(@{ok=$false;error=$reason;userMessage=$intended}|ConvertTo-Json -Compress).Replace('\','\\').Replace("'","\'")
+    [IO.File]::WriteAllText($answer,"process.stdin.resume();process.stdin.on('end',()=>console.log('$reply'))")
+    foreach($action in 'Download','Adopt','Share'){
+      $shown=Invoke-Transfer $action
+      if($intended -and $shown -cne $reason){$issues+="$action hid the reason: $shown"}
+      if(!$intended -and ($shown -notmatch '未完成' -or $shown -match 'private|broke')){$issues+="$action showed an internal error: $shown"}
+    }
+  }
+  # The real worker marks its own explanations.
+  $workspace.AdoptWork={Invoke-MineCodexWorkerAsync $node $worker $root @{kind='adopt';code='nonsense'}}
+  $shown=Invoke-Transfer Adopt
+  if($shown -cne 'CodexPage 码无效。'){$issues+="Worker reason was not marked: $shown"}
+  # So do the two reasons that start in the manager itself.
+  [IO.File]::WriteAllText($answer,'process.exit(3)')
+  $shown=Invoke-Transfer Download
+  if($shown -notmatch '后台进程意外退出'){$issues+="Lost worker: $shown"}
   if($issues.Count){throw ($issues -join ' / ')}
   'PASS editor close delegates once, rechecks connection, resumes paused sessions, rolls back cancellation and preserves preview mode'
 }finally{

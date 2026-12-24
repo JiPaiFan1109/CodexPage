@@ -54,8 +54,10 @@ function Read-DynamicManagerBitmap {
       $decoder=[Windows.Media.Imaging.BitmapDecoder]::Create($stream,[Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
       $bitmap=$decoder.Frames|Sort-Object PixelWidth -Descending|Select-Object -First 1
     }else{
+      $turn=if($Path -match '\.jpe?g$' -and ('DynamicSkin.PhotoRotation' -as [type])){[DynamicSkin.PhotoRotation]::Read($stream)}
       $bitmap=New-Object Windows.Media.Imaging.BitmapImage
       $bitmap.BeginInit()
+      if($turn){$bitmap.Rotation=$turn}
       $bitmap.CacheOption=[Windows.Media.Imaging.BitmapCacheOption]::OnLoad
       $bitmap.StreamSource=$stream
       $bitmap.DecodePixelWidth=$DecodeWidth
@@ -86,6 +88,7 @@ function Update-DynamicManagerButtons {
   $item=$ui.Selected
   $work=$item.Kind -eq 'Theme'
   $ready=!$ui.Busy
+  $browse=Test-DynamicManagerBrowsable
   $editable=$ready -and $item.IsAvailable
   $state=Get-DynamicManagerActionState $item $ui.Status $ui.Busy $ui.PrepareOnly ([bool]$ui.Connection.Available)
   foreach($action in 'Import','Apply','Rename','Delete','Open','Restore'){
@@ -93,10 +96,14 @@ function Update-DynamicManagerButtons {
   }
   if($c.OpenButton){$c.OpenButton.IsEnabled=$ready}
   if($ui.PrepareOnly -and $c.ApplyButton){$c.ApplyButton.IsEnabled=[bool]$editable}
-  if($work -and $c.DeleteButton){$c.DeleteButton.IsEnabled=($editable -and $ui.ActiveWork -ne $item.Work.Id)}
+  if($work -and $c.DeleteButton){
+    # A damaged work can be taken off the list. One that is only locked right now cannot.
+    $removable=$editable -or ($ready -and $item.Error -eq 'validation-failed')
+    $c.DeleteButton.IsEnabled=($removable -and $ui.ActiveWork -ne $item.Work.Id)
+  }
   if($c.GalleryPager){
-    $c.PreviousPageButton.IsEnabled=($ui.PageIndex -gt 0 -and $ready)
-    $c.NextPageButton.IsEnabled=($ui.PageIndex -lt $ui.PageCount-1 -and $ready)
+    $c.PreviousPageButton.IsEnabled=($ui.PageIndex -gt 0 -and $browse)
+    $c.NextPageButton.IsEnabled=($ui.PageIndex -lt $ui.PageCount-1 -and $browse)
   }
   foreach($name in 'ContextApplyButton','PreviewApplyButton'){
     if($c[$name]){$c[$name].IsEnabled=$c.ApplyButton.IsEnabled}
@@ -104,36 +111,48 @@ function Update-DynamicManagerButtons {
   foreach($name in 'ApplyButton','DeleteButton','PreviewButton'){
     $button=$c[$name]
     if(!$button){continue}
-    $hint=if(!$ready){'正在处理，请完成后再操作。'}
+    $hint=if(!$browse){'正在处理，请完成后再操作。'}
+      elseif(!$ready -and $name -ne 'PreviewButton'){'正在连接 Codex，连接完成后即可操作。'}
       elseif(!$item){'请先选择一项。'}
       elseif($name -eq 'DeleteButton' -and $ui.Status.Error){'暂时无法确认当前背景，请重新打开 CodexPage 后再试。'}
-      elseif($name -eq 'DeleteButton' -and !$button.IsEnabled){'请先切换壁纸或取消应用作品。'}
       elseif($item.IsCloud){'下载到本机后即可使用。'}
+      elseif($name -eq 'DeleteButton' -and $button.IsEnabled){'从库中删除'}
+      elseif($name -eq 'DeleteButton' -and $item.Error -eq 'io-failed'){'作品暂时无法读取，请按 F5 重试。'}
+      elseif($name -eq 'DeleteButton'){'请先切换壁纸或取消应用作品。'}
       elseif(!$item.IsAvailable){'文件不可用，请重新检查原文件。'}
       elseif($name -eq 'ApplyButton' -and !$ui.Connection.Available -and !$ui.PrepareOnly){'请先点击左下角 Codex 图标选择 Codex。'}
-      else{switch($name){'ApplyButton'{'应用到 Codex'}'DeleteButton'{'从库中删除'}'PreviewButton'{'专注预览'}}}
+      else{if($name -eq 'ApplyButton'){'应用到 Codex'}else{'专注预览'}}
     $button.ToolTip=$hint
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($button,$true)
     [Windows.Automation.AutomationProperties]::SetHelpText($button,$hint)
   }
   foreach($name in 'ContextPreviewButton','PreviewButton'){
-    if($c[$name]){$c[$name].IsEnabled=[bool]$editable}
+    if($c[$name]){$c[$name].IsEnabled=[bool]($browse -and $item.IsAvailable)}
   }
   foreach($name in 'MineNavButton','FavoriteNavButton','DownloadedNavButton','ThemesTab','CreationsTab',
-    'AllFilter','ThemeFilter','ImageFilter','VideoFilter','WallpaperList','WallpaperOpacitySlider',
-    'ClosePreviewButton','SortButton','DensityButton','GallerySearch','ClearSearchButton','EmptyActionButton',
-    'FavoriteButton','PreviousItemButton','NextItemButton','ImportImageButton','ImportVideoButton','DropTile'){
+    'AllFilter','ThemeFilter','ImageFilter','VideoFilter','WallpaperList',
+    'ClosePreviewButton','SortButton','DensityButton','GallerySearch','ClearSearchButton',
+    'FavoriteButton','PreviousItemButton','NextItemButton'){
+    if($c[$name]){$c[$name].IsEnabled=$browse}
+  }
+  foreach($name in 'WallpaperOpacitySlider','ImportImageButton','ImportVideoButton','DropTile'){
     if($c[$name]){$c[$name].IsEnabled=$ready}
+  }
+  if($c.EmptyActionButton){$c.EmptyActionButton.IsEnabled=$ready -or ($browse -and $c.EmptyActionButton.Content -in '清空搜索','查看全部')}
+  if($c.ImportButton){
+    if(!$ui.ImportHint){$ui.ImportHint=$c.ImportButton.ToolTip}
+    $c.ImportButton.ToolTip=if($browse -and !$ready){'正在连接 Codex，连接完成后即可导入。'}else{$ui.ImportHint}
+    [Windows.Controls.ToolTipService]::SetShowOnDisabled($c.ImportButton,$true)
   }
   if($c.StudioNavigation){
     $c.NewWorkButton.IsEnabled=$c.ImportCodeButton.IsEnabled=($ready -and [bool]$ui.Workspace)
     $c.EditWorkButton.IsEnabled=$c.ContextEditButton.IsEnabled=($editable -and $work)
     $c.ContextCopyButton.IsEnabled=$editable -and [bool]$ui.Workspace
     $c.ContextShareButton.IsEnabled=$editable -and $work
-    $c.DownloadButton.IsEnabled=$ready -and $item.IsCloud -and !($ui.CloudProgress -and $ui.CloudProgress.ContainsKey($item.Id))
+    $c.DownloadButton.IsEnabled=$browse -and $item.IsCloud -and !($ui.CloudProgress -and $ui.CloudProgress.ContainsKey($item.Id))
     $c.PauseButton.Content=if($ui.Status.Paused){'继续显示'}else{'暂停壁纸'}
     $c.PauseButton.IsEnabled=$ready -and !$ui.PrepareOnly -and !$ui.Status.Error -and ($ui.Connection.Connected -or $ui.Status.Paused -or $ui.Status.CurrentId -or $ui.ActiveWork)
-    $c.LocateCurrentButton.IsEnabled=$ready -and [bool](Get-DynamicCurrentStudioId $ui)
+    $c.LocateCurrentButton.IsEnabled=$browse -and [bool](Get-DynamicCurrentStudioId $ui)
     $c.ClearWorkButton.Visibility=if($ui.ActiveWork){'Visible'}else{'Collapsed'}
     $c.ClearWorkButton.IsEnabled=$ready -and !$ui.PrepareOnly
     $c.ContextEditButton.Visibility=$c.ContextShareButton.Visibility=if($work){'Visible'}else{'Collapsed'}
@@ -261,7 +280,8 @@ function Update-DynamicManagerSelection {
     $ui.Controls.SelectedStatus.Text='已选中'
     $ui.Controls.SelectedDetails.Text='这里只显示预览，点击“应用到 Codex”后才会更换 Codex 的壁纸。'
     if((Get-DynamicCurrentStudioId $ui) -eq $item.Id){$ui.Controls.SelectedStatus.Text='正在使用'
-    $ui.Controls.SelectedDetails.Text='当前正在使用这张壁纸。'}
+    $ui.Controls.SelectedDetails.Text='当前正在使用这张壁纸。'
+    if($item.Kind -eq 'Image'){$ui.Controls.SelectedDetails.Text+='调整背景强度后，再点“应用到 Codex”才会在 Codex 中生效。'}}
     $ui.Controls.PreviewPlaceholder.Text='预览暂不可用'
     if($item.IsCloud){
       $ui.Controls.SelectedFormat.Text=$kind+' · 云端'
@@ -305,7 +325,8 @@ function Update-DynamicManagerSelection {
       $width=640}
       $bitmap=Read-DynamicManagerBitmap $path $width
       if(-not $bitmap){$bitmap=Read-DynamicManagerBitmap $item.ThumbnailPath
-      $ui.Controls.PreviewNotice.Text='无法显示完整预览，当前显示缩略图。'}
+      $ui.Controls.PreviewNotice.Text='无法显示完整预览，当前显示缩略图。'
+      $ui.Controls.PreviewNotice.Visibility='Visible'}
       $ui.Controls.PreviewImage.Source=$bitmap
       if(-not $bitmap){$ui.Controls.PreviewPlaceholder.Visibility='Visible'
       $ui.Controls.PreviewNotice.Text='暂时无法预览这张壁纸。请确认原文件能正常打开，再重新导入。'
@@ -351,6 +372,8 @@ function Update-DynamicManagerList {
   param([string]$SelectedId)
   $ui=$script:SkinManager
   if(!(Test-DynamicManagerDraftSaved)){return}
+  $ui.CloudListPending=$false
+  if($ui.SearchTimer){$ui.SearchTimer.Stop()}
   $c=$ui.Controls
   $hadFocus=$c.WallpaperList.IsKeyboardFocusWithin
   if(!$ui.Section){$ui.Section='Themes'}
