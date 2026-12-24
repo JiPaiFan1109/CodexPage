@@ -75,7 +75,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
-| 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | Support for Codex 26.1218, wallpapers from every way of opening Codex, automatic saving in the editor, and imports and shares you can cancel |
+| 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | Support for Codex 26.1218, wallpapers from more ways of opening Codex, automatic saving in the editor, and imports and shares you can cancel |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | Codex opens faster, support for Codex 26.1215, clearer wallpapers in light mode, and drag-and-drop import |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | New icon and percentage for loading and downloads, plus a fix for the white flash in the gallery in dark mode |
 | 2026-12-18 | [4.1.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.1) | Slow update windows stay responsive and can be cancelled after the former 15-second limit |
