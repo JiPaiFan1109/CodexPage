@@ -47,11 +47,11 @@ try{
   Assert (!$c.WallpaperList.IsEnabled -and !$c.GallerySearch.IsEnabled) 'An update hand-over left the gallery open'
   $ui.UpdateHandoff=$null;Update-DynamicManagerButtons
 
-  # Pages, filters, search, sections and the preview react at once.
-  Press 'NextPageButton';Assert ($ui.PageIndex -eq 1 -and $ui.Selected.Id -eq $items[8].Id) 'The page did not turn while connecting'
-  Press 'NextItemButton';Assert ($ui.Selected.Id -eq $items[9].Id) 'The next item was not selected while connecting'
+  # Pages, filters, search, sections and the preview react at once. A narrow screen has fewer cards on a page.
+  Press 'NextPageButton';Assert ($ui.PageIndex -eq 1 -and $ui.Selected.Id -eq $items[$ui.PageSize].Id) 'The page did not turn while connecting'
+  Press 'NextItemButton';Assert ($ui.Selected.Id -eq $items[$ui.PageSize+1].Id) 'The next item was not selected while connecting'
   $c.GallerySearch.Text='壁纸1';Pump 400
-  Assert ($c.WallpaperList.Items.Count -eq 8 -and $ui.VisibleItems.Count -eq 11) 'Searching did nothing while connecting'
+  Assert ($c.WallpaperList.Items.Count -eq $ui.PageSize -and $ui.VisibleItems.Count -eq 11) 'Searching did nothing while connecting'
   $c.GallerySearch.Clear();Pump 400
   Press 'CreationsTab';Assert ($ui.Section -eq 'Creations' -and $c.WallpaperList.Items.Count -eq 1) 'The section did not change while connecting'
   Press 'ThemesTab';Assert ($ui.Section -eq 'Themes') 'Could not return to the themes while connecting'
