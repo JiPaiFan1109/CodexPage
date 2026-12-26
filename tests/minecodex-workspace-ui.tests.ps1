@@ -43,7 +43,7 @@ try{
             & $check ($v.Panel.Visibility -eq 'Visible' -and $v.List.Items.Count -eq 3) 'Works did not appear'
             & $check ($c.CreationsLine.Visibility -eq 'Visible' -and $c.ThemesLine.Visibility -eq 'Collapsed') 'Selected tab indicator'
             & $check ($c.DownloadedNavButton.Visibility -eq 'Collapsed' -and $c.FavoriteNavButton.Visibility -eq 'Visible') 'Wrong collection shortcuts'
-            & $check ($c.ImportButton.Visibility -eq 'Visible' -and $c.ImportCodeButton.IsEnabled) 'The shared import menu is unavailable in creations'
+            & $check ($c.ImportButton.Visibility -eq 'Visible' -and $c.HeaderImportCodeButton.IsVisible -and $c.HeaderImportCodeButton.IsEnabled -and $c.ImportCodeButton.IsEnabled) 'The shared import menu is unavailable in creations'
             & $check ($c.ContextEditButton.IsEnabled -and $c.ContextShareButton.IsEnabled -and $c.ContextCopyButton.IsEnabled) 'Editable work lost its context actions'
           }
           1 {
@@ -59,16 +59,19 @@ try{
             & $check ($p.deleted -contains ('1'*32) -and $v.List.Items.Count -eq 2) 'Confirmed delete did not reach the work store'
             try{
               $v.List.SelectedIndex=-1
-              & $check (!$c.ContextShareButton.IsEnabled) 'Sharing with no selection'
+              & $check (!$c.ContextShareButton.IsEnabled -and $c.HeroShareButton.Visibility -eq 'Collapsed') 'Sharing with no selection'
               $v.List.SelectedIndex=0
               $shareItem=$c.ContextShareButton
               & $check ($shareItem.IsEnabled -and $shareItem.Visibility -eq 'Visible') 'Works menu has no sharing command'
               $shareItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
               & $check ($p.copied -ceq 'CP-7K2QX9M4ABCDEF') 'CodexPage code was not copied'
-              & $check ($c.ToastMessage.Text -match '已复制' -and $c.ToastMessage.Text -notmatch 'CP-') 'Share toast should confirm copy without showing a code'
+              & $check ($c.ToastMessage.Text -ceq 'CodexPage 码已复制。朋友点「导入 CodexPage 码」，粘贴并确认，就能得到这件作品。') 'Share toast should confirm copy without showing a code'
               & $check ($p.dialogInfo.cloud.files -eq 2) 'Share dialog did not receive upload size'
               & $check ($p.shareOptions.author -ceq '小王' -and $null -eq $p.shareOptions.license -and $null -eq $p.shareOptions.cloud) 'Unexpected share options'
               & $check ($w.IsEnabled -and $c.NewWorkButton.IsEnabled) 'Window was left disabled after sharing'
+              $p.copied=$null
+              $c.HeroShareButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+              & $check ($p.copied -ceq 'CP-7K2QX9M4ABCDEF' -and $c.HeroShareButton.IsEnabled) 'Cover action did not copy through the share workflow'
               $p.clipboardBusy=$true
               $shareItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
               & $check ($c.ToastMessage.Text -like '剪贴板暂时被其他程序占用*再试一次。') 'A busy clipboard was not explained'
@@ -76,11 +79,22 @@ try{
               # The dialog: only the author credit is chosen; the whole work always goes along and may be changed freely.
               $full=New-MineCodexShareDialog -Owner $w -Name '作品 2' -Author '原作者' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=5242880;files=2})
               $fullTexts=@($full.Content.Children|Where-Object {$_ -is [Windows.Controls.TextBlock]}|ForEach-Object Text)
-              & $check ($full.Tag.Author.Text -ceq '原作者' -and $full.Tag.Copy.Content -eq '上传并复制 CodexPage 码' -and $full.Tag.Copy.IsEnabled) 'Share dialog fields are wrong'
+              & $check ($full.Title -ceq '分享 CodexPage 码' -and $full.Content.Children[0].Text -ceq $full.Title -and $full.Tag.Author.Text -ceq '原作者' -and $full.Tag.Copy.Content -eq '上传并复制 CodexPage 码' -and $full.Tag.Copy.IsEnabled) 'Share dialog fields are wrong'
+              $confirm=$full.Tag.Copy
+              & $check ($confirm.Style -eq $w.Resources['ShareTicketButton'] -and $confirm.IsDefault -and $confirm.IsTabStop -and
+                $confirm.ToolTip -and [Windows.Automation.AutomationProperties]::GetName($confirm) -ceq $confirm.Content) 'Share ticket inaccessible'
               & $check (@($fullTexts|Where-Object {$_ -like '整个作品连同其中的 2 个图片和视频（共 5.0 MB）*随意修改*'}).Count -eq 1) 'The dialog did not say the whole work goes along'
               & $check ($null -eq $full.Tag.Key -and !($fullTexts -match '只调整|只含设置|开放的参数')) 'The dialog still offers a permission, a settings-only code or a key field'
               $buttons=@($full.Content.Children|ForEach-Object {$_}|Where-Object {$_ -is [Windows.Controls.Border]})
               & $check ($buttons.Count -eq 0) 'A choice segment is still in the dialog'
+              # The name is shared as well, so all of it is there to read, on more lines when one is too short.
+              $name='某某公司二〇二六年度客户资料汇编初稿'*3;$lines=@(foreach($entry in '作品 2',$name){
+                $long=New-MineCodexShareDialog -Owner $w -Name $entry -Author '' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=0;files=0})
+                $long.Content.Measure([Windows.Size]::new(504,2000));$line=@($long.Content.Children|Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -ceq ('「'+$entry+'」')})[0]
+                & $check ($line.TextTrimming -eq 'None' -and $line.TextWrapping -eq 'Wrap') 'The name of a shared work is cut off'
+                $line.DesiredSize.Height
+              })
+              & $check ($lines[1] -gt $lines[0]+10) 'A long name of a shared work does not continue on another line'
               # Missing media files stop the upload and are named.
               $gone=New-MineCodexShareDialog -Owner $w -Name '作品 3' -Author '' -MissingAssets @('照片','视频') -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=0;files=2})
               & $check (!$gone.Tag.Copy.IsEnabled -and @($gone.Content.Children|Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -like '*照片、视频*重新添加*'}).Count -eq 1) 'Missing media did not stop the upload'

@@ -106,6 +106,24 @@ function closeServer(server) {
   });
 }
 
+// Browsers and fetch open no page on these ports. Windows hands them out where its free ports
+// begin at 1024, as they often do with Hyper-V, WSL or Docker.
+const REFUSED_PORTS = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+  6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+
+export async function listenOnLoopback(server) {
+  for (let attempt = 1; ; attempt++) {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    server.removeAllListeners("error");
+    if (!REFUSED_PORTS.has(server.address()?.port)) return;
+    await closeServer(server);
+    if (attempt === 10) throw new Error("Windows hands out only ports that browsers refuse.");
+  }
+}
+
 export async function startVideoServer({
   filePath,
   expectedSize,
@@ -181,11 +199,7 @@ export async function startVideoServer({
     }
   });
 
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  server.removeAllListeners("error");
+  await listenOnLoopback(server);
   const address = server.address();
   if (!address || typeof address === "string") {
     await closeServer(server);

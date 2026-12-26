@@ -53,4 +53,21 @@ function Invoke-DreamSkinNative {
 }
 & ([scriptblock]::Create($branch[0].Extent.Text.Replace('exit 0','return')))
 if($script:result -ne 'pending' -or $script:observed -notcontains '--verify' -or $script:observed -contains '--once' -or -not $script:pendingState){throw 'Hidden fast connection must preserve services and return pending with read-only verification'}
-'PASS actual fast apply installs and reports success; static open verifies without a video argument'
+# Nobody is signed in. What was chosen stays, and the running session shows it after that. Only a window that is
+# out of sight needs the full checks, because they bring it forward.
+function Write-DreamSkinStartResult {param($StateRoot,$Token,$Outcome,$Category,$AppearanceRecovery);$script:result="$Outcome $Category"}
+function Invoke-DreamSkinNative {
+  param($FilePath,$ArgumentList)
+  $script:observed=@($ArgumentList)
+  [pscustomobject]@{ExitCode=2;Output=@((@{signIn=$true;targets=@(@{targetId='page';result=@{documentHidden=$hidden}})}|ConvertTo-Json -Depth 4))}
+}
+foreach($hidden in $false,$true){
+  foreach($ConnectionOnly in $false,$true){
+    $script:result=$script:pendingState=$null;$script:monitorStarts=0
+    & ([scriptblock]::Create($branch[0].Extent.Text.Replace('exit 0','return'))) 6>$null
+    if($hidden){if($script:result -or $script:monitorStarts){throw 'A hidden page for signing in was left hidden'};continue}
+    if($script:result -ne 'pending sign-in-required' -or -not $script:pendingState -or $script:monitorStarts -ne 1){throw "Signing in ended the running session: $($script:result)"}
+    if(($script:observed -contains '--once') -eq $ConnectionOnly){throw 'The way of checking changed'}
+  }
+}
+'PASS actual fast apply installs and reports success; static open verifies without a video argument; signing in keeps the session'

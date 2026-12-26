@@ -54,6 +54,9 @@ async function readTheme(file, assets, entry) {
   const { work } = result;
   if (entry && work.assets.some(a=>!a.builtin && !a.data)) return null;
   if (entry && (work.theme.look !== entry.key || work.launch.style !== entry.key || work.meta.name !== entry.name)) return null;
+  // Once it is used, all layers of it count as the theme's. Pictures that somebody added to it are named after their
+  // files. In a theme of the user's own the others can be as well.
+  for (const layer of work.layers) if (layer.type === 'media' && (layer.part === 'mine' || !entry)) layer.named ??= 'file';
   const replacements = new Map();
   const kept = [];
   for (const asset of work.assets) {

@@ -32,6 +32,14 @@ Assert-Equal $status.Managed.Count 1 'managed Dream Skin root must be recognized
 Assert-Equal $status.Foreign.Count 1 'ordinary root must be recognized as a foreign instance'
 Assert-Equal $status.IsExclusive $false 'mixed profiles must not be reusable'
 
+# The clock was set back after Codex had started. A helper that it starts now looks older than it, but tells what it is.
+$start=[datetime]'2026-01-01T12:00:00'
+$dated=foreach($row in $managed,$managedRenderer,$ordinary){
+  $copy=$row.PSObject.Copy();$copy|Add-Member CreationDate $(if($row -eq $managed){$start}else{$start.AddHours(-1)});$copy
+}
+$dated[2].ParentProcessId=10
+Assert-Equal ((Get-DreamSkinCodexMainProcesses -Processes $dated).ProcessId -join ',') '10,20' 'only what is no helper can be older than its parent'
+
 $healthy=Get-DreamSkinCodexInstanceStatus -Processes @($managed,$managedRenderer) -Port 9345 -ProfilePath $profile
 Assert-Equal $healthy.Managed.Count 1 'single managed root must be present'
 Assert-Equal $healthy.Foreign.Count 0 'single managed profile must have no foreign instance'

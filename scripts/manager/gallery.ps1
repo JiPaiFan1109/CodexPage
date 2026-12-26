@@ -87,10 +87,10 @@ function Update-DynamicManagerButtons {
   $c=$ui.Controls
   $item=$ui.Selected
   $work=$item.Kind -eq 'Theme'
-  $ready=!$ui.Busy
+  $ready=!$ui.Busy -and !$ui.UpdateClosing
   $browse=Test-DynamicManagerBrowsable
   $editable=$ready -and $item.IsAvailable
-  $state=Get-DynamicManagerActionState $item $ui.Status $ui.Busy $ui.PrepareOnly ([bool]$ui.Connection.Available)
+  $state=Get-DynamicManagerActionState $item $ui.Status (!$ready) $ui.PrepareOnly ([bool]$ui.Connection.Available)
   foreach($action in 'Import','Apply','Rename','Delete','Open','Restore'){
     if($c[($action+'Button')]){$c[($action+'Button')].IsEnabled=$state.$action}
   }
@@ -141,21 +141,30 @@ function Update-DynamicManagerButtons {
   if($c.EmptyActionButton){$c.EmptyActionButton.IsEnabled=$ready -or ($browse -and $c.EmptyActionButton.Content -in '清空搜索','查看全部')}
   if($c.ImportButton){
     if(!$ui.ImportHint){$ui.ImportHint=$c.ImportButton.ToolTip}
-    $c.ImportButton.ToolTip=if($browse -and !$ready){'正在连接 Codex，连接完成后即可导入。'}else{$ui.ImportHint}
+    $c.ImportButton.ToolTip=if($ui.UpdateClosing){'窗口正在关闭。'}elseif($browse -and !$ready){'正在连接 Codex，连接完成后即可导入。'}else{$ui.ImportHint}
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($c.ImportButton,$true)
   }
   if($c.StudioNavigation){
-    $c.NewWorkButton.IsEnabled=$c.ImportCodeButton.IsEnabled=($ready -and [bool]$ui.Workspace)
+    $c.NewWorkButton.IsEnabled=$ready -and [bool]$ui.Workspace
+    if(!$ui.CodeImportHint){$ui.CodeImportHint=$c.HeaderImportCodeButton.ToolTip}
+    foreach($ticket in $c.HeaderImportCodeButton,$c.ImportCodeButton){
+      $ticket.IsEnabled=$state.Import -and [bool]$ui.Workspace
+      if(!$ready -and $browse){$ticket.ToolTip=$c.ImportButton.ToolTip}
+      elseif(!$ui.Workspace){$ticket.ToolTip='作品库暂不可用。'}
+      else{$ticket.ToolTip=$ui.CodeImportHint}
+    }
     $c.EditWorkButton.IsEnabled=$c.ContextEditButton.IsEnabled=($editable -and $work)
     $c.ContextCopyButton.IsEnabled=$editable -and [bool]$ui.Workspace
-    $c.ContextShareButton.IsEnabled=$editable -and $work
+    $shareable=$work -and $item.Work -and $item.IsAvailable -and !$item.IsCloud -and $ui.Workspace
+    $c.HeroShareButton.Visibility=$c.ContextShareButton.Visibility=if($shareable){'Visible'}else{'Collapsed'}
+    $c.HeroShareButton.IsEnabled=$c.ContextShareButton.IsEnabled=($ready -and $shareable)
     $c.DownloadButton.IsEnabled=$browse -and $item.IsCloud -and !($ui.CloudProgress -and $ui.CloudProgress.ContainsKey($item.Id))
     $c.PauseButton.Content=if($ui.Status.Paused){'继续显示'}else{'暂停壁纸'}
     $c.PauseButton.IsEnabled=$ready -and !$ui.PrepareOnly -and !$ui.Status.Error -and ($ui.Connection.Connected -or $ui.Status.Paused -or $ui.Status.CurrentId -or $ui.ActiveWork)
     $c.LocateCurrentButton.IsEnabled=$browse -and [bool](Get-DynamicCurrentStudioId $ui)
     $c.ClearWorkButton.Visibility=if($ui.ActiveWork){'Visible'}else{'Collapsed'}
     $c.ClearWorkButton.IsEnabled=$ready -and !$ui.PrepareOnly
-    $c.ContextEditButton.Visibility=$c.ContextShareButton.Visibility=if($work){'Visible'}else{'Collapsed'}
+    $c.ContextEditButton.Visibility=if($work){'Visible'}else{'Collapsed'}
     $c.ContextCopyButton.Visibility=if($ui.Workspace -and !$item.IsCloud){'Visible'}else{'Collapsed'}
     $c.ContextApplyButton.Header=if($work){'应用作品'}else{'应用壁纸'}
     $c.ContextPreviewButton.Header=if($work){'预览作品'}else{'预览壁纸'}
@@ -248,7 +257,7 @@ function Update-DynamicManagerSelection {
   $view=$ui.Controls.WallpaperList.SelectedItem
   $keepVideo=$ui.Playing -and $ui.Controls.PreviewOverlay.Visibility -eq 'Visible' -and
     $view.Item.IsAvailable -and $view.Item.Kind -eq 'Video' -and $ui.Selected.Id -eq $view.Item.Id -and
-    $ui.Controls.PreviewVideo.Source -and $ui.Controls.PreviewVideo.Source.LocalPath -eq $view.Item.MediaPath
+    [DynamicSkin.PreviewPlayback]::Wants($ui.Controls.PreviewVideo,$view.Item.MediaPath)
   if(!$keepVideo){Stop-DynamicManagerPreview}
   $ui.Controls.PreviewPlaceholder.Visibility='Collapsed'
   $ui.Controls.OpacityPanel.Visibility='Collapsed'

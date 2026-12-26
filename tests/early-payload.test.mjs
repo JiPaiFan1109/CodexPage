@@ -102,9 +102,9 @@ test('watcher cleans a pet once with no payload, then accepts a main page on the
   let stop, loops = 0, time = 0, connected = 0, sent = 0, cleaned = 0;
   const loaded = {revision:'rev', payload:'private', theme:{}};
   const context = vm.createContext({
+    ...delays(source),
     process:{on: (_, fn) => { stop = fn; }}, console:{log(){},error(){}},
     Date:{now: () => time}, setTimeout(fn) { time += 31000; fn(); },
-    STRONG_THEME_AUDIT_MS:30000, NEW_TARGET_WINDOW_MS:90000, PENDING_SHELL_WAIT_MS:1000, SESSION_REPORT_MS:3000,
     verifySession: async () => ({pass:true}),
     connectBrowserIdentityAnchor: async () => ({close(){}}), createWatchWorks: async () => null,
     externalSourceUnavailable: async () => false, fileExists: async () => false,
@@ -124,6 +124,11 @@ test('watcher cleans a pet once with no payload, then accepts a main page on the
   assert.deepEqual({loops, connected, cleaned, sent}, {loops:4, connected:2, cleaned:1, sent:2});
 });
 
+// How long the injector waits for what.
+function delays(source) {
+  return Object.fromEntries([...source.matchAll(/^const ([A-Z_]+_MS) = (\d+);/gm)].map(([, name, value]) => [name, Number(value)]));
+}
+
 // The watcher against a Codex that is still starting, with a clock of its own.
 async function watch({ targets, probe, list, paused = () => false, verify = () => ({pass:true}), maintain = async () => true, reapply = () => {}, video, until }) {
   const { readFile } = await import('node:fs/promises');
@@ -133,11 +138,10 @@ async function watch({ targets, probe, list, paused = () => false, verify = () =
   const log = {events:[], connections:new Map(), closed:[], unhandled:0};
   let stop, time = 0;
   const context = vm.createContext({
+    ...delays(source),
     process:{on: (_, fn) => { stop = fn; }, pid:7}, console:{log: line => log.events.push(line), error(){}},
     Date:Object.assign(function () { return {toISOString: () => String(time)}; }, {now: () => time}), Promise,
     setTimeout(fn, delay, ...args) { setImmediate(() => { time += delay; if (until(time, log)) stop(); fn(...args); }); },
-    STRONG_THEME_AUDIT_MS:30000, NEW_TARGET_WINDOW_MS:90000, PENDING_SHELL_WAIT_MS:1000, SESSION_REPORT_MS:3000,
-    UNHEALTHY_RECHECK_MS:1500, UNHEALTHY_RECONNECT_MS:60000, UNANSWERED_RECONNECT_MS:600000,
     verifySession: async () => { log.verified = (log.verified ?? 0) + 1; return verify(time); },
     reapplyToSession: async () => { log.events.push(`reapplied ${time}`); return reapply(time); },
     maintainSession: session => maintain(time, ms => { time += ms; }, session),
@@ -180,6 +184,59 @@ test('a window that stays minimized is asked rarely, and still reports when it i
   });
   assert.deepEqual(log.events.filter(x => x.startsWith('@session')), ['@session:7:hidden', '@session:7:visible']);
   assert.ok(log.verified < 100, `${log.verified} full page checks in half an hour`);
+});
+
+test('the wallpaper follows when somebody has signed in, however long that takes', async () => {
+  const signIn = {...starting, signIn:true}, main = {codex:true}, said = log => log.events.filter(x => x.startsWith('@session'));
+  for (const [pages, wait] of [
+    [[[0, starting], [20000, signIn], [60000, main]], 1500],
+    [[[0, starting], [20000, signIn], [480000, main]], 1500],
+    [[[0, starting], [20000, signIn], [1500000, main]], 40000],
+    // Codex loads on the way, with nothing on the page: after signing in, and between the pages that welcome somebody.
+    [[[0, starting], [20000, signIn], [200000, starting], [202000, main]], 1500],
+    [[[0, starting], [20000, signIn], [200000, starting], [201000, signIn], [230000, starting], [231000, signIn], [260000, starting], [265000, main]], 1500],
+  ]) {
+    const end = pages.at(-1)[0];
+    const log = await watch({
+      targets: () => [page('main')], probe: (_, time) => pages.findLast(([from]) => from <= time)[1], until: time => time > end + 60000,
+    });
+    const applied = log.events.filter(x => x.startsWith('applied')).map(x => Number(x.split(' ')[2]) - end);
+    assert.equal(applied.length, 1);
+    assert.ok(applied[0] >= 0 && applied[0] < wait, `${JSON.stringify(pages)}: ${applied[0]} ms`);
+    assert.equal(log.connections.get('main') === 1, wait === 1500, `${JSON.stringify(pages)}: ${log.connections.get('main')} connections`);
+    // The monitor hears why there is no wallpaper, so that the manager can say it.
+    assert.deepEqual(said(log), ['@session:7:sign-in', '@session:7:visible']);
+  }
+  const paused = await watch({ targets: () => [page('main')], probe: () => signIn, paused: () => true, until: time => time > 20000 });
+  assert.deepEqual(said(paused), [], 'During a pause nobody waits for a wallpaper');
+  const beside = await watch({ targets: () => [page('main'), page('other')], probe: id => id === 'main' ? main : signIn, until: time => time > 20000 });
+  assert.deepEqual(said(beside), ['@session:7:visible'], 'Another window has the wallpaper');
+  // Signing out and in again takes another window.
+  const again = await watch({
+    targets: time => [page(time < 30000 ? 'main' : 'again')], probe: (id, time) => id === 'main' || time > 60000 ? main : signIn, until: time => time > 90000,
+  });
+  assert.deepEqual(said(again), ['@session:7:visible', '@session:7:sign-in', '@session:7:visible']);
+});
+
+test('a page returning after leaving the target list gets a fresh startup wait', async () => {
+  const log = await watch({
+    targets: time => time >= 10000 && time < 650000 ? [] : [page('main')],
+    probe: (_, time) => time < 10000 ? { ...starting, signIn: true } : time < 655000 ? starting : { codex: true },
+    until: time => time > 680000,
+  });
+  assert.equal(log.connections.get('main'), 2, 'An old sign-in timeout disconnected a new loading page');
+  assert.ok(log.events.some(x => x.startsWith('applied main ')));
+});
+
+test('a new route on the same target does not inherit a long retry delay', async () => {
+  const changed = 145000;
+  const log = await watch({
+    targets: time => [{ ...page('main'), url: time < changed ? 'app://-/loading.html' : 'app://-/index.html' }],
+    probe: (_, time) => time < changed ? starting : { codex: true },
+    until: time => time > changed + 35000,
+  });
+  const applied = log.events.find(x => x.startsWith('applied main '));
+  assert.ok(applied && Number(applied.split(' ')[2]) - changed < 2000, applied);
 });
 
 test('a slow window or an unanswered target list holds up nobody else', async () => {

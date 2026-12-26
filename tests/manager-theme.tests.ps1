@@ -1,6 +1,7 @@
-﻿param([string]$PreviewDirectory,[switch]$ReducedMotionFixture)
+﻿param([string]$PreviewDirectory,[switch]$ReducedMotionFixture,[string]$DocumentationDirectory)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../scripts/skin-manager.ps1')
+. (Join-Path $PSScriptRoot '../prototypes/minecodex-host/workspace-view.ps1')
 function Assert($ok,$message){if(-not $ok){throw $message}}
 function ColorHex([Windows.Media.Color]$color){return ('#{0:X2}{1:X2}{2:X2}{3:X2}' -f $color.A,$color.R,$color.G,$color.B)}
 function Assert-ConnectionFallbackContrast($window,[string]$mode){
@@ -25,24 +26,201 @@ function Settle($condition,[string]$stage){
  $background=if($diagnosticWindow){ColorHex $diagnosticWindow.FindName('DesignSurface').Background.GradientStops[0].Color}else{'unavailable'}
  throw ('Timed out waiting for '+$stage+'; thumb='+$theme.ThumbX+'; duration='+$theme.LastDuration+'; background='+$background+'; saved='+(Read-DynamicManagerTheme $state))
 }
-function Render($window,$name,$width=1440,$height=840){
- if(-not $PreviewDirectory){return}
+function Render($window,$name,$width=1440,$height=840,$visual=$null,$directory=$PreviewDirectory){
+ if(-not $directory){return}
  $window.UpdateLayout();$drawing=[Windows.Media.DrawingVisual]::new();$context=$drawing.RenderOpen()
- $brush=[Windows.Media.VisualBrush]::new($window.FindName('DesignSurface'));$brush.Stretch='Fill'
+ if(!$visual){$visual=$window.FindName('DesignSurface')}
+ $brush=[Windows.Media.VisualBrush]::new($visual);$brush.Stretch='Fill';$brush.AutoLayoutContent=$false
+ $brush.ViewboxUnits='Absolute';$brush.Viewbox=[Windows.Rect]::new(0,0,$visual.ActualWidth,$visual.ActualHeight)
  $context.DrawRectangle($brush,$null,[Windows.Rect]::new(0,0,$width,$height));$context.Close()
  $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new($width,$height,96,96,[Windows.Media.PixelFormats]::Pbgra32);$bitmap.Render($drawing)
  $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
- $stream=[IO.File]::Create((Join-Path $PreviewDirectory ($name+'.png')));try{$encoder.Save($stream)}finally{$stream.Dispose()}
+ $stream=[IO.File]::Create((Join-Path $directory ($name+'.png')));try{$encoder.Save($stream)}finally{$stream.Dispose()}
+}
+function Assert-TicketColors($button,$paper,$stub,$ink){
+ $face=$button.Template.FindName('TicketPaper',$button)
+ $tab=$button.Template.FindName('TicketStub',$button)
+ $arrow=$button.Template.FindName('TicketArrow',$button)
+ $seam=$button.Template.FindName('Perforation',$button)
+ Assert ($seam.StrokeDashArray.Count -eq 2 -and $seam.StrokeThickness -eq 1 -and $seam.ActualHeight -gt 0) 'Missing perforation'
+ $mini=$button.Tag -eq 'Mini'
+ $cut=if($mini){1}else{4.4}
+ Assert ($face.Clip -and !$face.Clip.FillContains([Windows.Point]::new($tab.ActualWidth,$cut)) -and
+   !$face.Clip.FillContains([Windows.Point]::new($tab.ActualWidth,$face.ActualHeight-$cut)) -and
+   $face.Clip.FillContains([Windows.Point]::new($tab.ActualWidth,$cut+1)) -and
+   $seam.Margin.Top -gt $cut+1 -and $seam.Margin.Bottom -gt $cut+1) ('Ticket cuts or seam: '+$button.Name)
+ $direction=$button.Template.FindName('Direction',$button)
+ if($mini){
+   Assert ($face.ActualWidth -eq 18 -and $face.ActualHeight -eq 13 -and $tab.ActualWidth -eq 6 -and
+     $direction.Visibility -eq 'Collapsed' -and $seam.StrokeDashArray[0] -eq 1) 'Mini ticket proportions'
+ }else{
+   $sign=if($button.Name -in 'HeroShareButton','ConfirmShareCodeButton'){-1}else{1}
+   $matrix=$direction.RenderTransform.Value
+   Assert ([math]::Abs($matrix.M11-$sign) -lt 0.001 -and [math]::Abs($matrix.M22-$sign) -lt 0.001) ('Wrong arrow: '+$button.Name)
+   Assert (($button.Template.FindName('CoverShadow',$button).Visibility -eq 'Visible') -eq ($button.Name -eq 'HeroShareButton')) 'Only the cover ticket casts a shadow'
+ }
+ Assert ((ColorHex $face.Background.Color) -eq $paper -and (ColorHex $tab.Background.Color) -eq $stub -and
+   (ColorHex $button.Foreground.Color) -eq $ink -and (ColorHex $arrow.Stroke.Color) -eq $ink) ('Ticket colors: '+$button.Name)
+ foreach($pair in @(@($button.Foreground.Color,$face.Background.Color,4.5),@($arrow.Stroke.Color,$tab.Background.Color,3.0))){
+   $a=$pair[0];$b=$pair[1]
+   $l1=0.2126*$a.ScR+0.7152*$a.ScG+0.0722*$a.ScB
+   $l2=0.2126*$b.ScR+0.7152*$b.ScG+0.0722*$b.ScB
+   $ratio=([Math]::Max($l1,$l2)+0.05)/([Math]::Min($l1,$l2)+0.05)
+   Assert ($ratio -ge $pair[2]) ('Contrast '+$button.Name+' '+$ratio)
+ }
+}
+function Test-TicketDialog($dialog,$ok,$caption,$name,$colors){
+ Assert ($window.Icon -and $dialog.Icon -eq $window.Icon) ('Wrong icon in the title bar: '+$name)
+ # Capture an origin-aligned root. The real panel contributes its own four margins exactly once.
+ $panel=$dialog.Content
+ $dialog.Content=$null
+ $frame=[Windows.Controls.Grid]::new()
+ $frame.Background=$dialog.Background
+ [void]$frame.Children.Add($panel)
+ $dialog.Content=$frame
+ $width=$dialog.Width
+ $frame.Measure([Windows.Size]::new($width,[double]::PositiveInfinity))
+ $height=[math]::Ceiling($frame.DesiredSize.Height)
+ $frame.Arrange([Windows.Rect]::new(0,0,$width,$height))
+ $frame.UpdateLayout()
+ $bounds=$ok.TransformToAncestor($frame).TransformBounds([Windows.Rect]::new($ok.RenderSize))
+ Assert ($bounds.Right -le $width-$panel.Margin.Right -and $bounds.Bottom -le $height-$panel.Margin.Bottom -and
+   $bounds.Left -gt $panel.Margin.Left -and $bounds.Height -eq 46) ('Cropped confirmation: '+$name)
+ Assert-TicketColors $ok @colors
+ Assert ($ok.IsDefault -and $ok.IsEnabled -and $ok.ToolTip -and $ok.Content -ceq $caption -and
+   [Windows.Automation.AutomationProperties]::GetName($ok) -ceq $caption) ('Missing confirmation: '+$name)
+ Render $window $name $width $height $frame
+}
+function Initialize-TicketScene {
+ $c=$window.Resources['ManagerControls']
+ $keys='bit','gallery-tengen','fortune','term','gallery-giyu','gallery-shinobu','gallery-rengoku','gallery-mitsuri',
+   'gallery-muichiro','gallery-obanai','gallery-sanemi','gallery-gyomei'
+ $names='暮色星河','星夜花火','银杏与风','远方电台','蓝色潮汐','紫藤花开','日落时分','春日回声','清晨薄雾','河畔月色','风过山林','群山暮雪'
+ $sizes=3.3MB,3.1MB,344KB,554KB,2.9MB,2.6MB,2.7MB,3.4MB,2.3MB,2.8MB,3.2MB,2.1MB
+ $previews=Join-Path $state 'previews'
+ if($DocumentationDirectory -or $PreviewDirectory){
+   # Reuse the release's original landscape generator. Never fall back to the like-named source JPEGs.
+   [void][IO.Directory]::CreateDirectory($previews)
+   $art=Join-Path $PSScriptRoot '../scripts/theme-cover-art.mjs'
+   $illustrations=@($keys|Where-Object {$_ -notin 'fortune','term'})
+   $draw="import {writeFileSync} from 'node:fs';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
+     const [source,folder,...keys]=process.argv.slice(1);
+     const {renderCover}=await import(pathToFileURL(source).href);
+     for(const key of keys)writeFileSync(join(folder,key+'.png'),renderCover(key));"
+   & node --input-type=module -e $draw $art $previews @illustrations
+   Assert ($LASTEXITCODE -eq 0) 'Could not render the bundled landscape illustrations'
+ }
+ $works=@(for($i=0;$i -lt $keys.Count;$i++){
+   $key=$keys[$i]
+   $path=if($key -in 'fortune','term'){Join-Path $PSScriptRoot ("../engine/minecodex/previews/"+$key+'.jpg')}
+     elseif($DocumentationDirectory -or $PreviewDirectory){Join-Path $previews ($key+'.png')}
+     else{Join-Path $PSScriptRoot '../engine/minecodex/previews/term.jpg'}
+   Assert ([IO.File]::Exists($path)) ("Missing demo cover: "+$key)
+   $id=('{0:x32}' -f ($i+1))
+   [pscustomobject]@{Id='work:'+$id;Name=$names[$i];Kind='Theme';Work=@{Id=$id};PresetKey=$key
+     IsAvailable=$false;IsCloud=$true;Size=$sizes[$i];ImportedAtUtc=[datetime]::UtcNow.AddMinutes(-8-39*$i);ThumbnailPath=$path}
+ })
+ $script:SkinManager=@{Window=$window;Controls=$c;StateRoot=$state;Section='Themes';Source='Mine';Filter='Theme';Sort='Default'
+   Status=@{};Favorites=@{};Workspace=@{State=@{}};WorkItems=$works;Connection=@{Available=$true};PrepareOnly=$true}
+ $c.WallpaperList.IsHitTestVisible=$true
+ $window.Width=1440;$window.Height=840
+ # Keep the demo free of third-party logos, accounts and local installation details.
+ $window.FindName('CodexIcon').Visibility='Collapsed'
+ $window.FindName('CodexIconFallback').Visibility='Visible'
+ $window.FindName('MineIcon').Source=[Windows.Media.DrawingImage]::new([Windows.Media.GeometryDrawing]::new($window.Resources['TicketStub'],$null,$window.Resources['GlyphLayer']))
+ $c.ConnectionLabel.Text='演示模式'
+ $c.ConnectionDetail.Text='CodexPage 4.4.0'
+ if($DocumentationDirectory){
+   Update-DynamicManagerList $works[0].Id
+   $window.UpdateLayout()
+   Assert ($c.DownloadButton.Visibility -eq 'Visible' -and $c.HeroShareButton.Visibility -eq 'Collapsed' -and
+     $c.HeroTitle.Text -ceq '暮色星河' -and $c.HeroImage.Source -and $c.PageLabel.Text -eq '1 / 2') 'Library demo selection'
+   Render $window 'library-4.4' -directory $DocumentationDirectory
+ }
+ Reset-DynamicStudioLocation Creations
+ $works=@($works|Select-Object -First 8)
+ foreach($work in $works){$work.IsAvailable=$true;$work.IsCloud=$false}
+ $works[4].Size=2680000
+ $script:SkinManager.WorkItems=$works
+ $script:SkinManager.Favorites[$works[2].Id]=$true
+ Update-DynamicManagerList $works[4].Id
+ $window.UpdateLayout()
+ Assert ($c.HeroShareButton.IsVisible -and $c.HeroShareButton.IsEnabled -and $c.HeroImage.Source -and $c.HeroTitle.Text -ceq '蓝色潮汐' -and $c.GalleryCount.Text -eq '(8)') 'Missing local project preview'
+}
+function Test-TicketScene([string]$mode){
+ $c=$window.Resources['ManagerControls']
+ $colors=if($mode -eq 'night'){'#FFE9F1FC','#FF38A8F0','#FF0F2D57'}else{'#FF0F2D57','#FF1890E0','#FFFFFFFF'}
+ $window.UpdateLayout()
+ Assert-TicketColors $c.HeaderImportCodeButton @colors
+ foreach($ticket in $c.HeaderImportCodeButton,$c.HeroShareButton){
+   $root=$ticket.Template.FindName('ActionRoot',$ticket)
+   $group=[Windows.VisualStateManager]::GetVisualStateGroups($root)[0]
+   $duration=if(Test-DynamicManagerMotionEnabled){150}else{0}
+   Assert ($group.Transitions[0].GeneratedDuration.TimeSpan.TotalMilliseconds -eq $duration -and
+     $group.Transitions[2].GeneratedDuration.TimeSpan.TotalMilliseconds -eq 0) 'Ticket ignores motion preference'
+   $hover=@($group.States|Where-Object Name -eq 'MouseOver')[0].Storyboard.Children
+   Assert ($hover[0].To -eq -1.5 -and $hover[1].To -eq 1.5 -and $hover[2].To -gt 0 -and $hover[2].To -lt 0.2) 'Missing ticket hover feedback'
+   Assert ($ticket.Template.FindName('TicketFocus',$ticket).Children[0].Data -eq $ticket.Resources['TicketOutline']) 'Focus outline does not follow ticket'
+ }
+ Assert-TicketColors $c.HeroShareButton '#FFFFFFFF' '#FF38A8F0' '#FF0F2D57'
+ Render $window "ticket-creations-$mode"
+ if($mode -eq 'night'){Render $window 'creations-4.4' -directory $DocumentationDirectory}
+ Switch-DynamicStudioMenu Import
+ $c.ImportPanel.BeginAnimation([Windows.UIElement]::OpacityProperty,$null)
+ $window.UpdateLayout()
+ Assert-TicketColors $c.ImportCodeButton @colors
+ Render $window "ticket-menu-$mode"
+ if($mode -eq 'day'){Render $window 'import-4.4' -directory $DocumentationDirectory}
+ Close-DynamicStudioMenus
+ # Measure the real menu without opening a system popup on the user's monitor.
+ $menu=$c.WallpaperList.ContextMenu
+ $menu.Resources=$window.Resources
+ $menu.Visibility='Visible'
+ $menu.Measure([Windows.Size]::new(480,780))
+ $menu.Arrange([Windows.Rect]::new([Windows.Point]::new(0,0),$menu.DesiredSize))
+ $menu.UpdateLayout()
+ Assert-TicketColors $c.ContextShareButton.Icon @colors
+ $centers=foreach($item in $c.ContextEditButton,$c.ContextShareButton){
+   $icon=$item.Icon
+   $icon.TranslatePoint([Windows.Point]::new($icon.ActualWidth/2,$icon.ActualHeight/2),$item)
+ }
+ Assert (($centers[0]-$centers[1]).Length -le 0.5) 'Share icon not centered with edit icon'
+ Assert ($c.ContextShareButton.Header -ceq '分享 CodexPage 码' -and $c.ContextShareButton.Foreground.Color -eq $window.Resources['ThemeBrush70'].Color) 'Share menu label or foreground'
+ Render $window "ticket-context-$mode" $menu.ActualWidth $menu.ActualHeight $menu
+ $dialog=New-DynamicWorkDialog Adopt $null 'CP-7K2QX9M4ABCDEF'
+ try{
+   Test-TicketDialog $dialog $dialog.Content.Children[3].Children[1] '导入 CodexPage 码' "ticket-dialog-$mode" $colors
+ }finally{$dialog.Close()}
+ $dialog=New-MineCodexShareDialog -Owner $window -Name '蓝色潮汐' -Author '' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=2680000;files=2})
+ try{
+   Test-TicketDialog $dialog $dialog.Tag.Copy '上传并复制 CodexPage 码' "ticket-share-$mode" $colors
+ }finally{$dialog.Close()}
+ if($mode -eq 'day' -and $PreviewDirectory){
+   $works=$script:SkinManager.WorkItems
+   Update-DynamicManagerList $works[2].Id
+   Assert ($c.HeroImage.Source -and $c.HeroTitle.Text -ceq '银杏与风') 'Missing light cover'
+   Render $window 'ticket-light'
+   $works[0].Name='星夜与海岸'+('远方的灯塔和夜航的帆船'*5)
+   foreach($width in 900,1200,1440){
+     $window.Width=$width;$window.Height=$width*7/12
+     Update-DynamicManagerList $works[0].Id
+     Render $window "ticket-long-$width" $width ($width*7/12)
+   }
+   Render $window 'ticket-200pct' 2880 1680
+ }
 }
 $state=Join-Path ([IO.Path]::GetTempPath()) ('codexpage-theme-'+[guid]::NewGuid().ToString('N'))
 $window=$null;$reopened=$null;$renamed=$null;$locked=$null
 try{
- if($PreviewDirectory){[void][IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($PreviewDirectory))}
+ foreach($folder in $PreviewDirectory,$DocumentationDirectory){
+   if($folder){[void][IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($folder))}
+ }
+ if($ReducedMotionFixture){function Test-DynamicManagerMotionEnabled {return $false}}
  $window=New-DynamicSkinManagerWindow -StateRoot $state
  $theme=$window.Resources['ManagerThemeController'];$toggle=$window.FindName('ThemeToggle')
  if($ReducedMotionFixture){$theme.ReduceMotion=$true}
  Assert (-not $theme.IsNight -and -not (Test-Path $state)) 'First launch must be Day without writing settings'
- $window.ShowActivated=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000
+ $window.ShowInTaskbar=$false;$window.ShowActivated=$false;$window.WindowStartupLocation='Manual';$window.Left=-10000;$window.Top=-10000
  $cards=[Collections.Generic.List[DynamicSkin.WallpaperCard]]::new()
  $samples=@();if($PreviewDirectory){$samples=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../engine/assets/default-wallpapers') -Filter thumbnail.png -Recurse)}
  for($i=0;$i -lt 12;$i++){
@@ -61,6 +239,7 @@ try{
  $expectedDuration=if([Windows.SystemParameters]::ClientAreaAnimation -and -not $ReducedMotionFixture){300}else{0}
  Assert ($theme.LastDuration -eq $expectedDuration) 'Theme animation duration ignored system or fixture preference'
  if($theme.LastDuration -gt 0){$theme.Seek(90);Assert ($theme.ThumbX -gt 0 -and $theme.ThumbX -lt 46) 'Animation did not reach an intermediate position'}
+ Assert-TicketColors $window.FindName('HeaderImportCodeButton') '#FFE9F1FC' '#FF38A8F0' '#FF0F2D57'
  $before=$theme.ThumbX;$color=$window.FindName('DesignSurface').Background.GradientStops[0].Color
  $toggle.IsChecked=$false
  if($theme.LastDuration -gt 0){Assert ([Math]::Abs($theme.ThumbX-$before) -lt 0.1) 'Reversal snapped slider';Assert ($color -eq $window.FindName('DesignSurface').Background.GradientStops[0].Color) 'Reversal snapped background'}
@@ -70,6 +249,7 @@ try{
  Write-Output ('Theme natural sample: thumb='+$theme.ThumbX+'; duration='+$theme.LastDuration+'; background='+$window.FindName('DesignSurface').Background.GradientStops[0].Color)
  # Headless/offscreen WPF has no guaranteed render tick. Sample the same native clocks deterministically.
  $theme.Seek(350)
+ $window.UpdateLayout()
  Settle { $theme.ThumbX -eq 46 -and (ColorHex $window.FindName('DesignSurface').Background.GradientStops[0].Color) -eq '#FF101B2B' } 'animation endpoint'
  Settle { (Read-DynamicManagerTheme $state) -eq 'Night' } 'debounced preference save'
  Assert ($window.FindName('WallpaperList').SelectedItem -eq $selected) 'Theme lost gallery selection'
@@ -85,7 +265,12 @@ try{
  Assert ((ColorHex $renamed.Background.Color) -eq '#FF263345') 'Rename surface stayed white'
  Assert ((ColorHex $renamed.Tag.Foreground.Color) -eq '#FFE8EDF5') 'Rename text unreadable'
  $renamed.Close();$renamed=$null
+ Initialize-TicketScene
+ Test-TicketScene night
  $theme.ReduceMotion=$true;$toggle.IsChecked=$false
+ Test-TicketScene day
+ $script:SkinManager=$null
+ $toggle.IsChecked=$true;$toggle.IsChecked=$false
  Assert ($theme.ThumbX -eq 0 -and $theme.LastDuration -eq 0) 'Reduced motion failed'
  # Close inside debounce interval: latest choice must be flushed.
  $window.Close();$window=$null

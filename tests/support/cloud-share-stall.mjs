@@ -4,6 +4,7 @@
 // its confirmation gets no reply. Prints {"url"} and stops when stdin closes.
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { listenOnLoopback } from '../../engine/scripts/video-server.mjs';
 
 const chunk = 64 * 1024;
 const picture = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(chunk + 100)]);
@@ -32,6 +33,7 @@ const server = createServer(async (request, response) => {
     response.end(parts[0]);
   }
 });
-server.listen(0, '127.0.0.1', () => process.stdout.write(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` }) + '\n'));
+await listenOnLoopback(server);
+process.stdout.write(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}` }) + '\n');
 process.stdin.resume();
 process.stdin.on('end', () => process.exit(0));

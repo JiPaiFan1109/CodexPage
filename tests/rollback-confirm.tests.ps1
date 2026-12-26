@@ -13,6 +13,7 @@ function New-Fixture($Id,$ParentId,$Line){[pscustomobject]@{ProcessId=$Id;Parent
 # Codex starts another helper while the prompt is open. Stop-DreamSkinCodex decides about it.
 $ordinary=@((New-Fixture 5 0 'x'),(New-Fixture 6 5 'x --type=renderer'))
 $connected=@(New-Fixture 1 0 'x --remote-debugging-port=9345 --user-data-dir=C:\tool')
+function Get-DreamSkinPortListeners {param($Port) if($Port -eq 9345){[pscustomobject]@{OwningProcess=[uint32]1}}}
 function Get-DreamSkinCodexProcessesExcept {
   param($Codex,$PreserveProcessIds)
   @($script:connected)+$script:ordinary+$(if($script:prompts){New-Fixture 7 1 'x --type=renderer'})|Where-Object {$_ -and $PreserveProcessIds -notcontains $_.ProcessId}
@@ -20,20 +21,50 @@ function Get-DreamSkinCodexProcessesExcept {
 function Confirm-DreamSkinRestart { $script:prompts++;return $script:consent }
 function Stop-DreamSkinCodex {param($Codex,$PreserveProcessIds,$ExpectedProcesses,[switch]$AllowForce,[switch]$AllowForceWhenHidden) if(!$ExpectedProcesses -or $AllowForce -or !$AllowForceWhenHidden){throw 'force'};$script:closed++;$script:request=($ExpectedProcesses.ProcessId -join ',')+' without '+($PreserveProcessIds -join ',')}
 $prompts=0;$closed=0;$consent=$false
+$report=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith('if ($ResultToken) {') -and $n.Extent.Text.Contains('$reportedCategory')},$true)
+function Write-DreamSkinStartResult {param($StateRoot,$Token,$Outcome,$Category,$AppearanceRecovery) $script:reported=$Category}
+function Test-Report($Expected){
+  $ResultToken='a'*32;$startFailureCategory='renderer-verification-failed';$script:reported=$null
+  $startError=@{Exception=[Exception]::new('verification failed')}
+  . ([scriptblock]::Create($report.Extent.Text))
+  if($script:reported -cne $Expected){throw "Rollback reported $script:reported instead of $Expected"}
+}
 try{Request-DreamSkinRollbackClose}catch{}
+Test-Report 'codex-close-failed'
 $consent=$true;$LaunchGuard=$true
+$script:rollbackClosePending=$false
 try{Request-DreamSkinRollbackClose}catch{}
+Test-Report 'renderer-verification-failed'
 if($closed -or $prompts -ne 1){throw 'Guard or cancellation closed the app'}
 $LaunchGuard=$false
 $AutomaticConnection=$true
+$script:rollbackClosePending=$false
 try{Request-DreamSkinRollbackClose}catch{}
+Test-Report 'renderer-verification-failed'
 if($closed -or $prompts -ne 1){throw 'Automatic connection interrupted the session'}
 $AutomaticConnection=$false
+# Both claim the port, but only 1 listens. Leave 5 and its renderer alone.
+$ordinary[0].CommandLine+=' --remote-debugging-port=9345'
 Request-DreamSkinRollbackClose
+Test-Report 'renderer-verification-failed'
 if($closed -ne 1 -or $prompts -ne 2 -or $request -ne '1,7 without 5,6'){throw "Confirmation required, closed $request"}
 $ordinary=@(New-Fixture 5 0 'x')
 Request-DreamSkinRollbackClose -Preserve 5
 if($closed -ne 2 -or $prompts -ne 3 -or $request -ne '1,7 without 5'){throw "Closed $request after a failed launch"}
+& {
+  function Stop-DreamSkinCodex {throw 'Window still open'}
+  try{Request-DreamSkinRollbackClose}catch{}
+  Test-Report 'codex-close-failed'
+}
+& {
+  function Get-DreamSkinPortListeners {param($Port)}
+  Request-DreamSkinRollbackClose
+  if($closed -ne 2 -or $prompts -ne 4){throw 'A stale port caused a rollback prompt or close'}
+  function Get-DreamSkinPortListeners {param($Port) throw 'TCP table unavailable'}
+  $failure=$null
+  try{Request-DreamSkinRollbackClose}catch{$failure="$_"}
+  if($closed -ne 2 -or $prompts -ne 4 -or $failure -notmatch 'does not tell'){throw 'An unreadable TCP table must stop rollback'}
+}
 $connected=@();$prompts=0
 Request-DreamSkinRollbackClose
 if($closed -ne 2 -or $prompts){throw 'An ordinary Codex has no connection that must be closed'}

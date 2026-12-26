@@ -138,16 +138,24 @@ function Save-DynamicCloudBlob {
   param([string]$BaseUrl, [string]$Sha256, [long]$Size, [string]$Destination, [scriptblock]$Progress)
   $count = [int][Math]::Ceiling($Size / [double]$script:DynamicCloudChunk)
   $done = 0
+  $part = $Destination + '.part'
+  foreach ($file in $Destination, $part) { Assert-DreamSkinNoReparseComponents -Path $file }
+  # A deduplicated cache hit is safe to read. Unlink the cache name before appending or truncating shared data.
   if (Test-Path -LiteralPath $Destination -PathType Leaf) {
-    $length = ([IO.FileInfo]::new($Destination)).Length
-    if ($length -gt 0 -and $length % $script:DynamicCloudChunk -eq 0 -and $length -lt $Size) { $done = [int]($length / $script:DynamicCloudChunk) }
-    elseif ($length -eq $Size -and (Get-DynamicFileSha256 $Destination) -ceq $Sha256) {
+    $cached = Get-Item -LiteralPath $Destination -Force -ErrorAction Stop
+    $length = $cached.Length
+    if ($length -eq $Size -and (Get-DynamicFileSha256 $Destination) -ceq $Sha256) {
       if ($Progress) { & $Progress 99 }
       return
     }
+    if ($length -gt 0 -and $length % $script:DynamicCloudChunk -eq 0 -and $length -lt $Size -and $cached.LinkType -ne 'HardLink') {
+      $done = [int]($length / $script:DynamicCloudChunk)
+    }
     else { [IO.File]::Delete($Destination) }
   }
-  $part = $Destination + '.part'
+  if ([IO.File]::Exists($part) -and (Get-Item -LiteralPath $part -Force -ErrorAction Stop).LinkType -eq 'HardLink') {
+    [IO.File]::Delete($part)
+  }
   # Count the retained prefix exactly once. A retried part may repeat bytes,
   # so only emit a new high-water mark. Installation and verification own 100%.
   $transfer = @{ Offset = [long]$done * $script:DynamicCloudChunk; Last = 0 }

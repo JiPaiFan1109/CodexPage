@@ -112,7 +112,7 @@
   {
     "Code": "A13",
     "Pattern": "cdp-direct-access-denied|Windows 阻止了换肤启动",
-    "Message": "Windows 阻止了 CodexPage 打开 Codex。请先手动打开 Codex，再回到这里重新连接。"
+    "Message": "Windows 阻止了 CodexPage 打开 Codex。请先从开始菜单打开 Codex，更新到最新版后再回到这里重新连接；若仍失败，请在“关于软件”中联系作者。"
   },
   {
     "Code": "A14",

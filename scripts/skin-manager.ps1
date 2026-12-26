@@ -17,6 +17,16 @@ $script:DynamicImportLimit=100
 . (Join-Path $PSScriptRoot 'manager/quality.ps1')
 . (Join-Path $PSScriptRoot 'manager/window.ps1')
 
+function Set-DynamicButtonMotion {
+  param($Button)
+  if(Test-DynamicManagerMotionEnabled){return}
+  $null=$Button.ApplyTemplate()
+  $root=$Button.Template.FindName('ActionRoot',$Button)
+  foreach($group in [Windows.VisualStateManager]::GetVisualStateGroups($root)){
+    foreach($transition in $group.Transitions){$transition.GeneratedDuration=[Windows.Duration]::new([timespan]::Zero)}
+  }
+}
+
 function New-DynamicSkinManagerWindow {
   param([string]$IconPath=(Join-Path (Split-Path $PSScriptRoot -Parent) 'appearance/skin-manager.ico'),[string]$StateRoot)
   # Windows PowerShell selects older WPF behaviour, which cannot announce results to screen readers.
@@ -112,15 +122,11 @@ function New-DynamicSkinManagerWindow {
   }
   $window.Resources['ManagerControls']=$controls
   $window.Resources['GalleryCover']=[DynamicSkin.GalleryCover]::new($window,$controls.HeroImage)
-  if(-not [Windows.SystemParameters]::ClientAreaAnimation){
-    foreach($name in 'ImportButton','ApplyButton','NewWorkButton','EditWorkButton','DownloadButton','PreviewButton','FavoriteButton'){
-      $button=$controls[$name]
-      $null=$button.ApplyTemplate()
-      $root=$button.Template.FindName('ActionRoot',$button)
-      foreach($group in [Windows.VisualStateManager]::GetVisualStateGroups($root)){
-        foreach($transition in $group.Transitions){$transition.GeneratedDuration=[Windows.Duration]::new([timespan]::Zero)}
-      }
-    }
+  foreach($ticket in $controls.HeaderImportCodeButton,$controls.ImportCodeButton,$controls.HeroShareButton,$controls.ContextShareButton.Icon){
+    [DynamicSkin.CodeTicket]::Attach($ticket)
+  }
+  foreach($name in 'ImportButton','ApplyButton','NewWorkButton','EditWorkButton','DownloadButton','PreviewButton','FavoriteButton','HeaderImportCodeButton','ImportCodeButton','HeroShareButton'){
+    Set-DynamicButtonMotion $controls[$name]
   }
   $window.FindName('AboutWordmark').Source=$window.FindName('BrandWordmark').Source
   $versionPath=Join-Path (Split-Path $PSScriptRoot -Parent) 'VERSION'
@@ -192,7 +198,7 @@ function Show-DynamicSkinManager {
   $sourceTimer.Interval=[timespan]::FromSeconds(3)
   $sourceTimer.Add_Tick({
     $ui=$script:SkinManager
-    if(-not $ui -or $ui.Busy -or $ui.UpdateClosing){return}
+    if(-not $ui -or $ui.Busy -or $ui.UpdateClosing -or $ui.DialogOpen){return}
     # A queued handoff or failure waits for the current prompt. Keep the
     # read-only check alive so it can dismiss the waiting-for-window prompt.
     if($ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and
@@ -200,10 +206,19 @@ function Show-DynamicSkinManager {
       Invoke-DynamicManagerPending
       if($ui.Busy -or $ui.UpdateClosing){return}
     }
-    if(-not $ui.PrepareOnly -and $ui.Connection.Reason -eq 'waiting-visible' -and
-        $ui.ConnectionProbeAfter -and [datetime]::UtcNow -ge $ui.ConnectionProbeAfter){
-      Start-DynamicManagerWork ConnectionProbe
-      return
+    if(-not $ui.PrepareOnly -and ($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in') -or ($ui.Connection.Reason -eq 'rendering-unverified' -and $ui.LookUntil -gt [datetime]::UtcNow)) -and $ui.ConnectionProbeAfter -and -not $ui.ProbeWorker){
+      # Codex can stay hidden for hours, so the pauses between two full checks grow. Such a pause is over as soon as
+      # a window of Codex comes into view, when Codex has ended, or when something else recorded a connection.
+      $seen=if($ui.Connection.Process){[DynamicSkin.WindowCover]::Look($ui.Connection.Process)}else{1}
+      $recorded=[IO.File]::GetLastWriteTimeUtc((Join-Path $ui.StateRoot 'state.json'))
+      $changed=($seen -ne $ui.CodexSeen -and $seen -ne 1) -or ($ui.CodexRecorded -and $recorded -ne $ui.CodexRecorded)
+      $ui.CodexSeen=$seen
+      $ui.CodexRecorded=$recorded
+      if($changed){$ui.ProbePause=0}
+      if($changed -or [datetime]::UtcNow -ge $ui.ConnectionProbeAfter){
+        Start-DynamicManagerWork ConnectionProbe
+        return
+      }
     }
     if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -or $ui.PendingOpacity -or $ui.SyncPending -or $ui.CloudSyncId){return}
     foreach($item in $ui.Items){
@@ -215,6 +230,14 @@ function Show-DynamicSkinManager {
   })
   $script:SkinManager.SourceTimer=$sourceTimer
   $sourceTimer.Start()
+  # Somebody who comes back to the manager does not wait for the rest of a pause.
+  $window.Add_Activated({
+    $ui=$script:SkinManager
+    if($ui.ConnectionProbeAfter){
+      $ui.ConnectionProbeAfter=[datetime]::UtcNow
+      $ui.ProbePause=15
+    }
+  })
   $script:SkinManager.Connection=[pscustomobject]@{Available=$false}
   . (Join-Path $PSScriptRoot 'update-ui.ps1')
   Initialize-DynamicUpdateUI

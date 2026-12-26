@@ -50,10 +50,11 @@ $outcome='success';$category='none'
 if($mode -eq 'cancelled'){$outcome='failure';$category='cancelled'}
 if($mode -eq 'failure'){$outcome='failure';$category='cdp-launch-failed'}
 if($mode -like 'pending*'){$outcome='pending'}
+if($mode -like 'sign-in*'){$outcome='pending';$category='sign-in-required'}
 if($mode -eq 'pending-connect' -and -not $ConnectionOnly){throw 'Connection-only mode was not forwarded'}
 $json=@{schemaVersion=1;token=$ResultToken;outcome=$outcome;category=$category;appearanceRecovery='not-needed'}|ConvertTo-Json -Compress
 [IO.File]::WriteAllText((Join-Path $root ('.start-result-'+$ResultToken+'.json')),$json)
-if($mode -in @('nonzero','pending-nonzero')){exit 7}
+if($mode -in @('nonzero','pending-nonzero','sign-in-nonzero')){exit 7}
 exit 0
 '@
   foreach($name in @('start-dream-skin.ps1','restore-dream-skin.ps1')){
@@ -113,6 +114,23 @@ exit 0
   try{Invoke-DynamicEngine -StateRoot $root -ConnectionOnly}catch{$failure=$_}
   if(-not $failure){throw 'Pending connection accepted a failing process'}
   'PASS pending is only accepted for a successful connection-only child; apply/restore remain strict'
+  # Nobody is signed in to Codex. The wallpaper that was chosen stays, and nothing is applied a second time.
+  [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'sign-in')
+  $before=@(Get-ChildItem $root -Filter '.start-result-*.json').Count
+  $path=Join-Path $root 'earth.mp4'
+  $prepared=[pscustomobject]@{Kind='Video';Path=$path;Preview=$preview;Size=(Get-Item $path).Length;Sha256=(Get-FileHash $path).Hash.ToLowerInvariant()}
+  Set-DynamicBackground -Prepared $prepared -StateRoot $root -Apply {Invoke-DynamicEngine -StateRoot $root}
+  $saved=[IO.File]::ReadAllText((Join-Path $root 'video-theme.json'))|ConvertFrom-Json
+  if($saved.filePath -ne $path){throw 'The wallpaper was taken back because nobody is signed in'}
+  if(@(Get-ChildItem $root -Filter '.start-result-*.json').Count -ne $before+1){throw 'It was applied more than once'}
+  Invoke-DynamicEngine -StateRoot $root -ConnectionOnly
+  foreach($mode in 'restore','sign-in-nonzero'){
+    if($mode -ne 'restore'){[IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),$mode)}
+    $failure=$null
+    try{Invoke-DynamicEngine -StateRoot $root -Restore:($mode -eq 'restore')}catch{$failure=$_}
+    if(-not $failure){throw "Signing in excused $mode"}
+  }
+  'PASS a Codex that waits for somebody to sign in keeps the wallpaper that was chosen'
 } finally {
   $env:LOCALAPPDATA=$originalLocalAppData
   $resolved=[IO.Path]::GetFullPath($sandbox)

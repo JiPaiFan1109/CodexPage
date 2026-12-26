@@ -23,12 +23,18 @@ try{
   function Invoke-DreamSkinLoopbackJson { $script:probes++;[pscustomobject]@{webSocketDebuggerUrl='ws://127.0.0.1:9345/devtools/browser/browser-123'} }
   function Get-Process { if($script:expired){return}; [pscustomobject]@{Id=11;Path=$state.nodePath;StartTime=$started} }
   function Get-CimInstance {
+    param($ClassName,$Filter)
+    if($Filter -cne "Name = 'ChatGPT.exe' AND SessionId = $([Diagnostics.Process]::GetCurrentProcess().SessionId)"){throw 'Wrong session'}
     $script:enumerations++
-    @(
-      [pscustomobject]@{ProcessId=31;ParentProcessId=300;ExecutablePath=$state.codexExe;CommandLine='"C:\Codex\ChatGPT.exe" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9345 --user-data-dir="'+$state.profilePath+'"'},
+    $both=@(
+      [pscustomobject]@{ProcessId=31;ParentProcessId=300;ExecutablePath=$state.codexExe;CommandLine='"C:\Codex\ChatGPT.exe" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9345 "--user-data-dir='+$state.profilePath+'"'},
       [pscustomobject]@{ProcessId=41;ParentProcessId=400;ExecutablePath=$state.codexExe;CommandLine='"C:\Codex\ChatGPT.exe"'}
     )
+    if($script:alone){return $both[0]}
+    return $both
   }
+  $backup=[pscustomobject]@{ProcessId=32;ParentProcessId=300;ExecutablePath=$state.codexExe;CommandLine='ChatGPT.exe --remote-debugging-address=127.0.0.1 --remote-debugging-port=9345 "--user-data-dir='+$state.profilePath+' backup"'}
+  if(Test-DynamicQuickCodexState $state @($backup)){throw 'A different profile took over the click'}
   $script:activationAttempts=0
   $script:fullStarts=0
   function Initialize-DynamicQuickPackageLauncher {$script:activationAttempts++;throw 'Package activation must not be attempted.'}
@@ -42,7 +48,14 @@ try{
   $script:expired=$true
   $result=Invoke-DynamicQuickLauncher -ScriptRoot $scripts
   if($result -or $script:fullStarts -ne 2 -or $script:probes -ne 1 -or $script:activationAttempts){throw 'Dead watcher incurred an HTTP timeout or started a window directly'}
-  'PASS: mixed profiles were checked before activation and a dead watcher bypassed the HTTP probe.'
+  # Only the Codex with the wallpaper is open. Where Windows drops the arguments, an activation would open one without it.
+  $script:expired=$false;$script:alone=$true
+  $result=Invoke-DynamicQuickLauncher -ScriptRoot $scripts
+  if($script:activationAttempts -ne 1){throw 'The window of the only Codex must be shown at once'}
+  [IO.File]::WriteAllText((Join-Path $fixture 'activation-arguments-dropped.txt'),$state.codexExe)
+  $result=Invoke-DynamicQuickLauncher -ScriptRoot $scripts
+  if($result -or $script:activationAttempts -ne 1 -or $script:fullStarts -ne 4 -or $script:probes -ne 2){throw 'An activation that loses its arguments was requested'}
+  'PASS: mixed profiles were checked before activation, a dead watcher bypassed the HTTP probe and lost arguments are left to the full start.'
 }finally{
   if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
 }

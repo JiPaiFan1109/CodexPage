@@ -30,11 +30,12 @@ function Initialize-DynamicManagerTheme {
     # An animation prevents WPF from freezing a shared resource when a template is sealed.
     $brush.BeginAnimation([Windows.Media.SolidColorBrush]::ColorProperty,[Windows.Media.Animation.ColorAnimation]::new($brush.Color,$brush.Color,[Windows.Duration]::new([timespan]::Zero)))
     $Window.Resources[$pair.key]=$brush
-    $theme.Add($brush,[Windows.Media.SolidColorBrush]::ColorProperty,$pair.day,$pair.night)
+    # Ticket ink and paper reverse contrast. Interpolating them would briefly hide the label.
+    $theme.Add($brush,[Windows.Media.SolidColorBrush]::ColorProperty,$pair.day,$pair.night,($pair.key -notlike 'Ticket*'))
   }
   $background=$Window.FindName('DesignSurface').Background.Clone();$Window.FindName('DesignSurface').Background=$background
   $nightStops=@('#101B2B','#101B2B','#101B2B')
-  for($i=0;$i -lt 3;$i++){$stop=$background.GradientStops[$i];$theme.Add($stop,[Windows.Media.GradientStop]::ColorProperty,$stop.Color.ToString(),$nightStops[$i])}
+  for($i=0;$i -lt 3;$i++){$stop=$background.GradientStops[$i];$theme.Add($stop,[Windows.Media.GradientStop]::ColorProperty,$stop.Color.ToString(),$nightStops[$i],$true)}
   foreach($name in @('BrandWordmark','AboutWordmark','ConfirmationWordmark','UpdateDialogWordmark')){
     $brand=$Window.FindName($name)
     if(-not $brand.Source){$brand.Source=$Window.FindName('BrandWordmark').Source}

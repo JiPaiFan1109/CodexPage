@@ -19,17 +19,29 @@ namespace CodexDynamicSkin {
   static class Switches {
     static bool Edge(char c) { return c == '"' || char.IsWhiteSpace(c); }
 
-    // A switch at the start of a token, such as --type=.
+    // A switch at the start of a token, such as --type=. Text within quotes, such as the name of a folder, does not count.
     public static bool Starts(string line, string name) {
-      for (int at = 0; (at = line.IndexOf(name, at, StringComparison.Ordinal)) >= 0; at++) if (at == 0 || Edge(line[at - 1])) return true;
+      for (int at = 0; (at = line.IndexOf(name, at, StringComparison.Ordinal)) >= 0; at++) {
+        if (at == 0 || line[at - 1] == '"') return true;
+        if (!char.IsWhiteSpace(line[at - 1])) continue;
+        bool quoted = false;
+        for (int before = 0; before < at; before++) if (line[before] == '"') quoted = !quoted;
+        if (!quoted) return true;
+      }
       return false;
     }
 
-    // One complete token between white space, quotes and the ends of the line.
+    // A space inside the quoted profile is part of its name, including one just after "cdp-profile".
     public static bool Has(string line, string token) {
-      for (int at = 0; (at = line.IndexOf(token, at, StringComparison.OrdinalIgnoreCase)) >= 0; at++) {
-        int end = at + token.Length;
-        if ((at == 0 || Edge(line[at - 1])) && (end == line.Length || Edge(line[end]))) return true;
+      bool quoted = false;
+      int start = 0;
+      for (int at = 0; at <= line.Length; at++) {
+        if (at < line.Length && line[at] == '"') quoted = !quoted;
+        if (at < line.Length && (quoted || (line[at] != ' ' && line[at] != '\t'))) continue;
+        string argument = line.Substring(start, at - start).Replace("\"", "");
+        if (argument == "--") break;
+        if (string.Equals(argument, token, StringComparison.OrdinalIgnoreCase)) return true;
+        start = at + 1;
       }
       return false;
     }
@@ -76,7 +88,7 @@ namespace CodexDynamicSkin {
   public static class CodexProcesses {
     const int ProcessInformation = 5, CommandLineInformation = 60;
     const int LengthMismatch = unchecked((int)0xC0000004);
-    const uint QueryLimited = 0x1000;
+    const uint QueryLimited = 0x1000, StillActive = 259;
     static readonly object Gate = new object();
     static IntPtr buffer = IntPtr.Zero;
     static int capacity;
@@ -92,6 +104,8 @@ namespace CodexDynamicSkin {
     static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")]
     static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    [DllImport("kernel32.dll")]
+    static extern bool GetProcessTimes(IntPtr process, out long created, out long ended, out long kernel, out long user);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref int size);
     [DllImport("kernel32.dll")]
@@ -149,9 +163,21 @@ namespace CodexDynamicSkin {
       return found;
     }
 
+    // Whether the process that started at that moment still has its number and runs. Get-Process
+    // looks at every process of the computer to answer that, which takes 25 to 40 ms.
+    public static bool Runs(int id, DateTime created) {
+      IntPtr handle = OpenProcess(QueryLimited, false, id);
+      if (handle == IntPtr.Zero) return false;
+      try {
+        uint code;
+        long start, end, kernel, user;
+        return GetExitCodeProcess(handle, out code) && code == StillActive &&
+          GetProcessTimes(handle, out start, out end, out kernel, out user) && start == created.ToFileTime();
+      } finally { CloseHandle(handle); }
+    }
+
     static void Describe(CodexProcess item) {
       const int NoSuchProcess = 87;
-      const uint StillActive = 259;
       IntPtr handle = OpenProcess(QueryLimited, false, item.ProcessId);
       if (handle == IntPtr.Zero) { item.Gone = Marshal.GetLastWin32Error() == NoSuchProcess; return; }
       try {
@@ -185,11 +211,12 @@ namespace CodexDynamicSkin {
       return found.ToArray();
     }
 
-    // Helper processes carry a --type switch. The parent only decides when
-    // Windows does not disclose the command line of a process.
+    // Helper processes carry a --type switch. The parent only decides when Windows does
+    // not disclose the command line of a process. One that is younger than its child only
+    // has the same number as the parent had.
     public static bool IsMain(CodexProcess item, IEnumerable<CodexProcess> all) {
       if (!string.IsNullOrEmpty(item.CommandLine)) return !Switches.Starts(item.CommandLine, "--type=");
-      foreach (var other in all) if (other.ProcessId == item.ParentProcessId) return false;
+      foreach (var other in all) if (other.ProcessId == item.ParentProcessId && other.CreationDate <= item.CreationDate) return false;
       return true;
     }
 
@@ -251,14 +278,26 @@ namespace CodexDynamicSkin {
     }
   }
 
-  // Waits for a new Codex without scanning the process table all the time: one
-  // look costs about 6 ms. Programs are opened from the taskbar, the Start menu,
-  // the desktop or a folder, so look often only right after one of those was used.
+  // Waits for a new Codex without scanning the process table all the time: one look
+  // costs about 8 ms. Programs are opened from the taskbar, the Start menu, the desktop
+  // or a folder, so look often only while one of those is used and right after. At other
+  // times look for hidden windows as well, which costs half a millisecond: a program made
+  // with Chromium has its first one 0.3 to 1 s after its start.
   public static class LaunchWatch {
+    static readonly IntPtr MessageOnly = new IntPtr(-3);
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    static HashSet<int> owners = new HashSet<int>();
+    static long looked = -3000, lively;
+    static IntPtr front;
+    static bool shell;
     [StructLayout(LayoutKind.Sequential)]
     struct LastInput { public uint Size; public uint Time; }
     [DllImport("user32.dll")]
     static extern bool GetLastInputInfo(ref LastInput info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -276,14 +315,31 @@ namespace CodexDynamicSkin {
       return !GetLastInputInfo(ref info) || unchecked((uint)Environment.TickCount - info.Time) < 2000;
     }
 
-    // True as soon as a main process appears that is not in the known keys.
-    public static bool Wait(string imageName, ICollection<string> known, int milliseconds) {
-      var watch = Stopwatch.StartNew();
-      IntPtr front = GetForegroundWindow();
-      bool shell = IsShell(front);
-      long next = 0, lively = 0;
+    static bool NewOwner() {
+      var current = new HashSet<int>();
+      bool fresh = false;
+      for (IntPtr window = IntPtr.Zero; (window = FindWindowEx(MessageOnly, window, "Chrome_MessageWindow", null)) != IntPtr.Zero; ) {
+        int owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (current.Add(owner) && !owners.Contains(owner)) fresh = true;
+      }
+      owners = current;
+      return fresh;
+    }
+
+    // Milliseconds between two looks at all processes.
+    static int Pause(bool input, bool shell, bool urgent) {
+      if (!input) return urgent ? 900 : 3000;
+      return shell || urgent ? 0 : 900;
+    }
+
+    // True as soon as a main process appears that is not in the known keys. Urgent: a new one can
+    // hand its click to a running Codex within a second, wherever that click was made.
+    public static bool Wait(string imageName, ICollection<string> known, int milliseconds, bool urgent) {
+      long next = 0, end = clock.ElapsedMilliseconds + milliseconds;
+      if (urgent) looked = -3000;
       while (true) {
-        long now = watch.ElapsedMilliseconds;
+        long now = clock.ElapsedMilliseconds;
         IntPtr current = GetForegroundWindow();
         if (current != front) {
           bool was = shell;
@@ -291,14 +347,16 @@ namespace CodexDynamicSkin {
           shell = IsShell(current);
           if (was || shell) { lively = now + 3000; next = Math.Min(next, now); }
         }
-        bool active = RecentInput();
         if (now >= next) {
-          if (CodexProcesses.HasNewMain(imageName, known)) return true;
-          now = watch.ElapsedMilliseconds;
-          next = now + (now < lively ? 100 : active ? 300 : 900);
-        } else if (active) next = Math.Min(next, now + 300);
-        if (now >= milliseconds) return false;
-        Thread.Sleep((int)Math.Max(1, Math.Min(100, Math.Min(next, milliseconds) - now)));
+          if (now < lively || NewOwner() || now - looked >= Pause(RecentInput(), shell, urgent)) {
+            looked = now;
+            if (CodexProcesses.HasNewMain(imageName, known)) return true;
+          }
+          now = clock.ElapsedMilliseconds;
+          next = now + (now < lively ? 100 : 300);
+        }
+        if (now >= end) return false;
+        Thread.Sleep((int)Math.Max(1, Math.Min(100, Math.Min(next, end) - now)));
       }
     }
   }
@@ -563,6 +621,33 @@ namespace CodexDynamicSkin {
       } finally { Marshal.FinalReleaseComObject(manager); }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int PackageFamilyNameFromFullName(string fullName, ref uint length, StringBuilder family);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int GetPackagePathByFullName(string fullName, ref uint length, StringBuilder path);
+
+    // A matching folder name alone cannot authorize running a program from a process snapshot.
+    static bool RegisteredProgram(string program, string entry) {
+      string fullName = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(program)));
+      var family = new StringBuilder(256);
+      uint size = (uint)family.Capacity;
+      if (PackageFamilyNameFromFullName(fullName, ref size, family) != 0 ||
+          !entry.StartsWith(family.ToString() + "!", StringComparison.OrdinalIgnoreCase)) return false;
+      var folder = new StringBuilder(1024);
+      size = (uint)folder.Capacity;
+      return GetPackagePathByFullName(fullName, ref size, folder) == 0 &&
+        string.Equals(program, Path.Combine(folder.ToString(), @"app\ChatGPT.exe"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // False where Windows does not let a program of the Store start from outside, as Windows 10 does.
+    // Apart from the others, because Process is in another assembly.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static bool StartAgain(string program, string arguments) {
+      AllowSetForegroundWindow(-1);
+      try { using (Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = false })) return true; }
+      catch (Win32Exception error) { if (error.NativeErrorCode != 5) throw; return false; }
+    }
+
     static bool IsCodex(string path) {
       const string folder = @"\WindowsApps\OpenAI.Codex_", program = @"\app\ChatGPT.exe";
       int at = path.IndexOf(folder, StringComparison.OrdinalIgnoreCase), from = at + folder.Length, end = path.Length - program.Length;
@@ -756,9 +841,20 @@ namespace CodexDynamicSkin {
     static Click Show(string root, string entry, CodexProcess[] processes, int port, string profile, int start) {
       // A window that is on screen now can only be closed by the user from here on.
       // Without one, Codex waits in the background or is about to end.
-      bool visible = HasWindow(Mains(processes));
-      if (Activate(entry, port > 0 ? ConnectedArguments(port, profile) : "") == 0) return null;
-      Log(root, "shown: " + (port > 0 ? "connected window, port " + port : "original appearance") + ", " + Since(start) + " ms");
+      var mains = Opened(Mains(processes), port);
+      bool visible = HasWindow(mains);
+      string arguments = port > 0 ? ConnectedArguments(port, profile) : "";
+      // Where Windows drops the arguments, an activation would open a Codex without the wallpaper. The
+      // program that runs is started once more instead, and hands the click over just the same. Where that
+      // is not allowed, it was an activation with its arguments that opened this one, and the note is old.
+      bool again = false;
+      if (port > 0 && DropsArguments(root)) {
+        var owner = mains.Find(item => ConnectedPort(item.CommandLine, profile) == port);
+        if (owner == null || !RegisteredProgram(owner.ExecutablePath, entry)) return null;
+        again = StartAgain(owner.ExecutablePath, arguments);
+      }
+      if (!again && Activate(entry, arguments) == 0) return null;
+      Log(root, "shown: " + (port > 0 ? "connected window, port " + port : "original appearance") + (again ? ", started directly, " : ", ") + Since(start) + " ms");
       return new Click { Port = port, Seen = visible };
     }
 

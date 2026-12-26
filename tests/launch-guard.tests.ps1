@@ -134,7 +134,7 @@ try {
   function Get-Process {
     param([int]$Id, $ErrorAction)
     if (-not $script:alive.ContainsKey($Id)) { return $null }
-    [pscustomobject]@{ Id = $Id; Path = $install.Executable; StartTime = $script:alive[$Id] }
+    [pscustomobject]@{ Id = $Id; Path = $(if ($Id -eq $script:elsewhere) { 'C:\other\app\ChatGPT.exe' } else { $install.Executable }); StartTime = $script:alive[$Id] }
   }
   function Start-Process { param($FilePath, $ArgumentList, [switch]$NoNewWindow, $ErrorAction, $RedirectStandardOutput, $RedirectStandardError) $script:started += , $ArgumentList }
   function Get-DreamSkinGuardUtcNow {
@@ -165,7 +165,8 @@ try {
   $script:snapshot = @(); $script:native = 0; $script:missing = $false
   function Start-DreamSkinCodex { param($Codex, $Arguments) if (@($Arguments) -match '^--remote-debugging-port=') { $script:connected += , @($Arguments); return 900 } else { $script:nativeArgs = @($Arguments); $script:native++; return 901 } }
   function Test-DreamSkinPortAvailable { param($Port) $true }
-  function Get-DreamSkinCodexSnapshot { return $script:snapshot }
+  $script:busy = 0
+  function Get-DreamSkinCodexSnapshot { if ($script:busy-- -gt 0) { throw 'The process list is busy' } return $script:snapshot }
   function Test-DreamSkinWallpaperSourceMissing { param($StateRoot) return $script:missing }
 
   $fresh = New-Fixture 20 1 '"C:\pkg\app\ChatGPT.exe" --single-argument codex://threads/42'
@@ -343,6 +344,48 @@ try {
   Assert ($script:connected.Count -eq 2 -and $script:native -eq 1) 'A lost launch must be repeated although another Codex is in the background'
   $script:native = 0
 
+  # Clicked twice: two processes with the same request, and an ordinary Codex in the background that would take
+  # the second click. One window with the wallpaper answers both. They are listed in any order.
+  $icon = '"C:\pkg\app\ChatGPT.exe"'; $link = $icon + ' --single-argument codex://threads/42'
+  # Two folders that look the same: the second one writes its last letter as an e and an accent.
+  $folder = $icon + ' --open-project "E:\caf' + [char]0xE9 + '"'; $lookalike = $icon + ' --open-project "E:\cafe' + [char]0x301 + '"'
+  foreach ($case in 'icon', 'link', 'folder', 'connected', 'later') {
+    $line = if ($case -eq 'link') { $link } elseif ($case -eq 'folder') { $folder } else { $icon }
+    $first = New-Fixture 65 1.2 $line; $second = New-Fixture 66 1 $line
+    foreach ($row in $first, $second) { $script:alive[$row.ProcessId] = $row.CreationDate.ToLocalTime() }
+    $script:stopped = @(); $script:connected = @(); $guard = @{}
+    $script:snapshot = @((New-Fixture 59 600), $second, $first)
+    # Later: it was not there yet when the monitor looked.
+    $rows = @(if ($case -eq 'connected') { $background }) + @(New-Fixture 59 600) + @(if ($case -ne 'later') { $second }) + $first
+    $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes $rows -Guard $guard -LogDirectory $root -Now $now
+    Assert ($result.Decision -eq $(if ($case -eq 'connected') { 'redirected' } else { 'replaced' }) -and $script:connected.Count -eq 1 -and
+      (($script:stopped | Sort-Object) -join ',') -eq '65,66') "Two clicks must open one window with the wallpaper ($case): $($result.Decision), stopped $($script:stopped), opened $($script:connected.Count)"
+  }
+  # Whatever may be something else keeps running: another request, one that Windows started before, one with a window,
+  # another program, one that the guard knows already, and one that CodexPage opened without wallpaper on purpose.
+  $marker = Join-Path $root 'native-launch.json'
+  foreach ($case in 'another link', 'another folder', 'sign-in', 'window', 'busy', 'another program', 'known', 'on purpose') {
+    $first = New-Fixture 65 2.2 $(if ($case -eq 'another folder') { $folder } else { $icon })
+    $second = New-Fixture 66 $(if ($case -eq 'sign-in') { 25 } else { 0.8 }) $(if ($case -eq 'another link') { $link } elseif ($case -eq 'another folder') { $lookalike } else { $icon })
+    $script:elsewhere = if ($case -eq 'another program') { 66 } else { 0 }
+    if ($script:elsewhere) { $second.ExecutablePath = 'C:\other\app\ChatGPT.exe' }
+    $guard = @{ Seen = $(if ($case -eq 'known') { @{ "66|$($second.CreationDate)" = 'startup' } } else { @{} }) }
+    if ($case -eq 'on purpose') { [IO.File]::WriteAllText($marker, '{"At":"' + $now.ToUniversalTime().ToString('o') + '"}') }
+    foreach ($row in $first, $second) { $script:alive[$row.ProcessId] = $row.CreationDate.ToLocalTime() }
+    $script:stopped = @(); $script:connected = @()
+    $script:signIn = @(if ($case -eq 'sign-in') { 66 }); $script:owning = @(52) + $(if ($case -eq 'window') { 66 })
+    $script:snapshot = @($first, $second); $script:busy = if ($case -eq 'busy') { 1 } else { 0 }
+    $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes @($first, $second) -Guard $guard -LogDirectory $root -Now $now
+    Assert ($result.Decision -eq 'replaced' -and $script:connected.Count -eq 1 -and ($script:stopped -join ',') -eq '65') "Only the same request again belongs to the click ($case): $($result.Decision), stopped $($script:stopped)"
+  }
+  $script:owning = @(52); $script:busy = 0; [IO.File]::Delete($marker)
+  # Right after signing in, Windows starts Codex while somebody clicks the icon. Nobody can tell which one is which.
+  $rows = @((New-Fixture 65 2.2), (New-Fixture 66 0.8)); $script:signIn = @(65, 66); $script:snapshot = $rows
+  $script:stopped = @(); $script:connected = @()
+  $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes $rows -Guard @{} -LogDirectory $root -Now $now
+  Assert ($result.Decision -eq 'handoff' -and !$script:stopped.Count -and !$script:connected.Count) "The start of Windows belongs to no click: $($result.Decision), stopped $($script:stopped)"
+  $script:signIn = @(); $script:snapshot = @()
+
   # Without its picture or video there is nothing to connect for. Nothing is paused either.
   $script:stopped = @(); $script:connected = @(); $script:missing = $true
   $script:alive[55] = $now.AddSeconds(-1).ToLocalTime()
@@ -376,7 +419,13 @@ try {
   }
   $script:stopped = @(); $script:connected = @()
 
-  foreach($race in 'hidden','window','child','gone','child-window','age','late-window','stranger','unreadable'){
+  $strangers = [ordered]@{
+    'stranger' = '"C:\pkg\app\ChatGPT.exe"'; 'unreadable' = $null
+    # Only the four types of Codex end with it. The one for a restart opens the next Codex.
+    'no type' = 'ChatGPT.exe --type='; 'other type' = 'ChatGPT.exe --type=renderer-task'; 'restart' = '"C:\pkg\app\ChatGPT.exe" --type=relauncher --- ChatGPT.exe'
+    'folder' = '"C:\pkg\app\ChatGPT.exe" --open-project "C:\my --type=renderer"'
+  }
+  foreach($race in @('hidden','window','child','gone','child-window','age','late-window') + $strangers.Keys){
     $script:ageRace=$race -eq 'age'
     $script:childWindow=$race -eq 'child-window'
     $script:lateWindow=$race -eq 'late-window'
@@ -391,8 +440,8 @@ try {
       $script:alive[42]=if($race -ne 'child'){$script:alive[41]}else{$now.AddHours(-1).ToLocalTime()}
     }
     # Codex starts only helpers from its own program. Another one can be the Codex that follows it.
-    if($race -in 'stranger','unreadable'){
-      $cases+=New-Fixture 44 0 $(if($race -eq 'stranger'){'"C:\pkg\app\ChatGPT.exe"'}) 41
+    if($strangers.Contains($race)){
+      $cases+=New-Fixture 44 0 $strangers[$race] 41
       $script:alive[44]=$now.ToLocalTime()
     }
     $result=Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes $cases -Guard @{} -LogDirectory $root -Now $now
@@ -445,6 +494,26 @@ try {
   $script:alive[35] = $now.AddSeconds(-1).ToLocalTime()
   $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes @((New-Fixture 35 1)) -Guard @{} -LogDirectory $root -Now $now
   Assert ($result.Decision -eq 'start-failed' -and $script:native -eq 1) 'A failed report must not open a second Codex'
+  # The one with the wallpaper runs, so the click was meant for its window. It is asked once more, and nothing else opens.
+  function Start-DreamSkinCodex { param($Codex, $Arguments) $script:connected += , @($Arguments); if ($script:fails-- -gt 0) { throw 'fixture activation failure' } return 900 }
+  $script:snapshot = @($background)
+  foreach ($failures in 1, 5) {
+    $script:fails = $failures; $script:connected = @()
+    $script:alive[37] = $now.AddSeconds(-1).ToLocalTime()
+    $result = Invoke-DreamSkinLaunchGuard -StateRoot $root -State $state -Installs @($install) -Processes @($background, (New-Fixture 37 1 $link)) -Guard @{} -LogDirectory $root -Now $now
+    Assert ($result.Decision -eq 'start-failed' -and $script:connected.Count -eq 2 -and
+      !@($script:connected | Where-Object { $_ -notcontains '--remote-debugging-port=23456' -or $_[-1] -cne 'codex://threads/42' }).Count) "A click for the running Codex must be repeated once ($failures failures): $($script:connected.Count) tries"
+  }
+
+  # --- Practice -------------------------------------------------------------
+  # The monitor goes through a replacement once before the first click, also right after signing in.
+  # It has to come as far as the process that would be closed, and must not touch anything.
+  $script:stopped = @(); $script:connected = @(); $script:native = 0; $script:asked = @(); $script:signIn = 0..9
+  function Get-Process { param([int]$Id, $ErrorAction) $script:asked += $Id }
+  $log = [IO.File]::ReadAllText((Join-Path $root 'launch-guard.log'))
+  Initialize-DreamSkinLaunchGuard $root $state @($install)
+  Assert ($script:asked.Count -eq 1 -and $script:asked[0] % 4) "Practising has to end at a process number that Windows never gives: $($script:asked)"
+  Assert (!$script:stopped.Count -and !$script:connected.Count -and !$script:native -and [IO.File]::ReadAllText((Join-Path $root 'launch-guard.log')) -ceq $log) 'Practising must not close, open or note anything'
 
   # --- Old restart prompt is gone ------------------------------------------
   $startup = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '../engine/scripts/start-dream-skin.ps1')

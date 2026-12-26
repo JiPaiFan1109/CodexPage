@@ -24,14 +24,14 @@
 ## 界面与功能
 
 <p align="center">
-  <img src="docs/images/library-4.1.png" width="1100" alt="CodexPage 4.1 中的 MineCodex 主题库，左侧是收藏与连接状态，右侧可搜索、预览和下载">
+  <img src="docs/images/library-4.4.png" width="1100" alt="CodexPage 4.4 中的 MineCodex 主题库，左侧是收藏与连接状态，右侧可搜索、预览和下载">
 </p>
 
 - **自动识别 Codex**　自动检测本机安装的 Codex。应用壁纸后，仍可从任务栏或开始菜单启动。
 - **图片与动态壁纸**　支持照片、视频和动图，三款默认视频壁纸可按需下载。
 - **我的创作**　双击本机作品继续编辑。点心形图标，把常用的主题或壁纸放进「我的收藏」。
 - **全部主题**　按主题、视频或图片筛选，搜索名称、调整排序和卡片密度，右键打开更多操作。
-- **MineCodex 主题**　提供 [13 套主题](docs/images/library-4.1.png)，可自定义背景、启动动画、模块和发送按钮。部分示意封面与下载后的画面不同。
+- **MineCodex 主题**　提供 [13 套主题](docs/images/library-4.4.png)，可自定义背景、启动动画、模块和发送按钮。部分示意封面与下载后的画面不同。
 - **CodexPage 码**　把主题和素材一起发给朋友，对方导入后可直接使用或继续编辑。
 - **恢复原样**　点右上角「…」，选择「恢复原始外观」。此后用快捷方式打开 Codex 会保留原样。想重新连接时，点击左下角的 Codex 图标。
 
@@ -63,9 +63,14 @@
 
 ### 用 CodexPage 码分享和再创作
 
-- **分享**　在「我的创作」右键点击本地作品，选择「分享作品」→「上传并复制 CodexPage 码」。
-- **导入**　点「导入」→「导入 CodexPage 码」，粘贴收到的码，点「导入作品」。
+- **分享**　在「我的创作」选中本机作品，点大图右上角的「分享 CodexPage 码」，检查素材后点「上传并复制 CodexPage 码」。也可以右键作品打开分享窗口。
+- **导入**　点标题栏的「导入 CodexPage 码」，核对自动填入的码或手动粘贴，再点「导入 CodexPage 码」确认。作品会出现在「我的创作」。
 - **再创作**　双击导入的作品即可编辑副本，不会影响原作。改好后生成新码，就能发回给朋友。
+
+<p align="center">
+  <a href="docs/images/creations-4.4.png"><img src="docs/images/creations-4.4.png" width="49%" alt="在「我的创作」点大图右上角的「分享 CodexPage 码」"></a>
+  <a href="docs/images/import-4.4.png"><img src="docs/images/import-4.4.png" width="49%" alt="在「导入」菜单点第一行的「导入 CodexPage 码」"></a>
+</p>
 
 生成码时会上传主题和素材，**拿到码的人都能下载**。分享前请检查是否含有私人信息。待办内容只保存在本机。
 
@@ -75,6 +80,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-26 | [4.4.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.0) | 换壁纸时能唤出收起的窗口，未登录时提示进入主界面，预览隐藏或 Codex 空闲时减少处理器占用 |
 | 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | 支持 Codex 26.1218 的新界面，更多打开方式都能显示壁纸，编辑器自动保存，导入和分享可以取消 |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | 打开 Codex 更快，支持 26.1215 的新界面，浅色外观更清楚，图片和视频可以拖放导入 |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | 加载和壁纸下载显示图标与百分比，修复夜间应用壁纸时图库变白的问题 |
@@ -90,7 +96,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.3.0 发布说明](docs/releases/v4.3.0.md) · [完整更新记录](CHANGELOG.md)
+[4.4.0 发布说明](docs/releases/v4.4.0.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 
@@ -116,7 +122,7 @@
 
 - **如何卸载？**　在 Windows「已安装的应用」中卸载。程序会先恢复原始外观，取消或恢复失败会中止卸载。默认保留壁纸库。
 - **找不到 Codex？**　确认当前 Windows 账户已安装 Microsoft Store 版 Codex。然后点左下角的 Codex 图标 →「选择文件」，手动选择平时打开 Codex 的快捷方式，或 Codex 安装文件夹里的 `ChatGPT.exe`。
-- **壁纸没有显示？**　重新应用壁纸，保存工作后再打开 Codex。若仍未生效，请[提交问题](https://github.com/JiPaiFan1109/CodexPage/issues)，附上两个应用的版本号和遮去隐私的截图。
+- **壁纸没有显示？**　如果管理器显示「等待进入主界面」，请先登录 Codex 并完成欢迎步骤，无需重新应用壁纸。其他情况下，请重新应用壁纸，保存工作后再打开 Codex。若仍未生效，请[提交问题](https://github.com/JiPaiFan1109/CodexPage/issues)，附上两个应用的版本号和遮去隐私的截图。
 - **主题无法下载或分享？**　下载、导入和分享需要联网。安装版无需填写上传钥匙，分享的素材合计不超过 100 MiB。已下载的主题可离线编辑。
 - **怎样完全退出 Codex？**　新版 Codex 关闭窗口后仍在后台运行。右键点击任务栏右下角的 Codex 图标，选择菜单最后一项退出。
 - **编辑器打不开？**　检查 Microsoft Edge WebView2 运行时是否已安装。

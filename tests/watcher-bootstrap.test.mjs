@@ -4,6 +4,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { listenOnLoopback } from '../engine/scripts/video-server.mjs';
 
 async function runProbe({ delayedFirst = false, wrongIdentity = false }) {
   let requests = 0;
@@ -30,7 +31,7 @@ async function runProbe({ delayedFirst = false, wrongIdentity = false }) {
     socket.on('error', () => {});
     ready({ connected: true });
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenOnLoopback(server);
   const child = spawn(process.execPath, [fileURLToPath(new URL('../engine/scripts/injector.mjs', import.meta.url)),
     '--watch', '--port', String(server.address().port), '--browser-id', 'fixture-browser', '--timeout-ms', '5000'],
   { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });

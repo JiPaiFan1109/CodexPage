@@ -137,6 +137,45 @@ try {
   Assert ($gallery.Count -eq 2 -and @($gallery | Where-Object { -not $_.IsCloud -or $_.IsAvailable }).Count -eq 0) 'Undownloaded items must be cloud cards'
   Assert (@(Get-DynamicGalleryItems @() $null).Count -eq 0) 'No cloud entries must add nothing'
 
+  # A link in the place of a download is not followed, and nothing is asked for.
+  $foreign = Join-Path $root 'foreign'; [IO.Directory]::CreateDirectory($foreign) | Out-Null
+  foreach ($suffix in '', '.part') {
+    $link = Join-Path $state ('cloud-catalog/downloads/' + $videoSha + '.mp4' + $suffix)
+    $null = New-Item -ItemType Junction -Path $link -Target $foreign
+    Clear-Content (Join-Path $serve 'requests.log')
+    try { Save-DynamicCloudWallpaper -StateRoot $state -InstallRoot $install -Id $bundledId; throw 'unexpected' } catch { Assert ($_.Exception.Message -like '*junction or symbolic link*') "A download went through a link: $_" }
+    Assert (@(Requests).Count -eq 0 -and @(Get-ChildItem -LiteralPath $foreign).Count -eq 0) 'A download began behind a link'
+    [IO.Directory]::Delete($link)
+  }
+
+  # A deduplicated cache hit needs neither a write nor a request.
+  $originalFile = Join-Path $foreign 'original.bin'
+  $cachedVideo = Join-Path $state ('cloud-catalog/downloads/' + $videoSha + '.mp4')
+  $blob = @{ BaseUrl = "http://127.0.0.1:$port"; Sha256 = $videoSha; Size = $video.Length; Destination = $cachedVideo }
+  [IO.File]::WriteAllBytes($originalFile, $video)
+  $null = New-Item -ItemType HardLink -Path $cachedVideo -Target $originalFile
+  Clear-Content (Join-Path $serve 'requests.log')
+  Save-DynamicCloudBlob @blob
+  Assert (@(Requests).Count -eq 0 -and (Get-DynamicFileSha256 $cachedVideo) -eq $videoSha) 'A verified hard link should be used offline'
+  Assert ((Get-Item -LiteralPath $cachedVideo).LinkType -eq 'HardLink') 'A verified cache hit was replaced'
+  [IO.File]::Delete($cachedVideo)
+
+  # Even a valid first chunk must not be resumed through a hard link.
+  $prefix = [byte[]]::new(2MB)
+  [Array]::Copy($video, $prefix, $prefix.Length)
+  foreach ($suffix in '', '.part') {
+    # A scratch file equal to the first chunk would hide an accidental overwrite.
+    if ($suffix) { [IO.File]::WriteAllBytes($originalFile, [byte[]](1, 2, 3)) }
+    else { [IO.File]::WriteAllBytes($originalFile, $prefix) }
+    $before = Get-DynamicFileSha256 $originalFile
+    $null = New-Item -ItemType HardLink -Path ($cachedVideo + $suffix) -Target $originalFile
+    Clear-Content (Join-Path $serve 'requests.log')
+    Save-DynamicCloudBlob @blob
+    Assert (@(Requests | Where-Object { $_ -like "*/$videoSha/0" }).Count -eq 1 -and (Get-DynamicFileSha256 $cachedVideo) -eq $videoSha) "Did not restart the linked download: $suffix"
+    Assert ((Get-DynamicFileSha256 $originalFile) -eq $before) "Changed the other name of a hard link: $suffix"
+    [IO.File]::Delete($cachedVideo)
+  }
+
   # Corrupted parts never become library items.
   [IO.File]::WriteAllText((Join-Path $serve 'corrupt'), '1')
   try { Save-DynamicCloudWallpaper -StateRoot $state -InstallRoot $install -Id $bundledId; throw 'unexpected' } catch { Assert ($_.Exception.Message -ne 'unexpected') 'A corrupted download must fail' }

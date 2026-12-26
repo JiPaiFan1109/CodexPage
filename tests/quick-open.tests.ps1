@@ -25,9 +25,9 @@ try {
   # --- The same decision as the scripts, case by case ------------------------
   $program = 'C:\Program Files\WindowsApps\OpenAI.Codex_1_x64__test\app\ChatGPT.exe'
   $row = [CodexDynamicSkin.CodexProcess]
-  function New-Row([int]$Id, [string]$Line, [int]$Parent = 1) {
+  function New-Row([int]$Id, [string]$Line, [int]$Parent = 1, [datetime]$Created = [datetime]::Now) {
     $item = [Activator]::CreateInstance($row)
-    foreach ($pair in @(('ProcessId', $Id), ('ParentProcessId', $Parent), ('ExecutablePath', $program), ('CommandLine', $Line), ('CreationDate', [datetime]::Now))) {
+    foreach ($pair in @(('ProcessId', $Id), ('ParentProcessId', $Parent), ('ExecutablePath', $program), ('CommandLine', $Line), ('CreationDate', $Created))) {
       $row.GetProperty($pair[0]).SetValue($item, $pair[1], $null)
     }
     return $item
@@ -57,6 +57,8 @@ try {
     'connected with helpers'       = @((New-Row 10 (Connected 9345)), (New-Row 11 "$plain --type=gpu-process" 10))
     'connected, another profile'   = @(New-Row 10 (Connected 23456 'C:\other'))
     'connected, longer profile'    = @(New-Row 10 (Connected 23456 ($profile + '2')))
+    'profile suffix with a space'  = @(New-Row 10 (Connected 23456 ($profile + ' backup')))
+    'quoted value'                 = @(New-Row 10 ("$plain --remote-debugging-address=127.0.0.1 --remote-debugging-port=23456 "+'--user-data-dir="'+$profile+'"'))
     'port without a profile'       = @(New-Row 10 "$plain --remote-debugging-port=23456")
     'own profile without a port'   = @(New-Row 10 "$plain --user-data-dir=$profile")
     'unreadable command line'      = @(New-Row 10 '')
@@ -67,9 +69,20 @@ try {
       $rows = @($cases[$name]); $port = 0
       $native = "$([CodexDynamicSkin.QuickOpen]::Decide([CodexDynamicSkin.CodexProcess[]]$rows, $profile, $paused, [ref]$port))"
       $expected = Get-ScriptDecision $rows $paused
+      if ($name -eq 'profile suffix with a space') { Assert ($expected -eq 'AskScripts') 'The profile is only a prefix' }
+      if ($name -eq 'quoted value') { Assert ($expected -eq 'ShowConnected') 'A quoted profile value must work' }
       Assert ($native -ceq $expected) "The launcher decides differently for '$name', paused=${paused}: $native instead of $expected"
     }
   }
+  # A helper gets its type from a switch of its own, and only that makes it one.
+  function Test-Main($Item, $Others = @()) { return [CodexDynamicSkin.CodexProcesses]::IsMain($Item, [CodexDynamicSkin.CodexProcess[]](@($Item) + $Others)) }
+  foreach ($line in "$plain --type=renderer", "$plain `"--type=utility`" --x", "$plain `"--user-data-dir=C:\a b`" --type=gpu-process", 'ChatGPT.exe --type=relauncher') { Assert (!(Test-Main (New-Row 10 $line))) "A helper was taken for a Codex: $line" }
+  foreach ($line in $plain, '"C:\My --type=renderer\ChatGPT.exe"', "$plain `"--user-data-dir=C:\a --type=b`"", "$plain --no--type=renderer") { Assert (Test-Main (New-Row 10 $line)) "A Codex was taken for a helper: $line" }
+  # Windows does not tell what it is: it is a helper if its parent is there, and was there before it.
+  $now = [datetime]::Now; $silent = New-Row 11 '' 10 $now
+  Assert (Test-Main $silent) 'A process on its own is no helper'
+  Assert (!(Test-Main $silent (New-Row 10 $plain 1 $now.AddSeconds(-1)))) 'The helper of an open Codex was taken for another one'
+  Assert (Test-Main $silent (New-Row 10 $plain 1 $now.AddSeconds(1))) 'The number of a parent that has ended was given to another process'
   $port = 0
   $null = [CodexDynamicSkin.QuickOpen]::Decide([CodexDynamicSkin.CodexProcess[]]$cases['connected with helpers'], $profile, $false, [ref]$port)
   Assert ($port -eq 9345) 'The port must come from the running Codex'
@@ -155,22 +168,63 @@ try {
   # --- Process queries against the Windows provider ---------------------------
   $name = 'QuickOpenFixture' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.exe'
   $exe = Join-Path $root $name
-  Add-Type -TypeDefinition 'public static class QuickOpenFixture { public static void Main() { System.Threading.Thread.Sleep(40000); } }' -OutputType WindowsApplication -OutputAssembly $exe
+  # Like Codex, it has a hidden window of Chromium, unless it is asked to do without.
+  Add-Type -OutputType WindowsApplication -OutputAssembly $exe -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class QuickOpenFixture {
+  delegate IntPtr Handler(IntPtr window, uint message, IntPtr first, IntPtr second);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct WindowClass { public uint Style; public Handler Handler; public int ClassBytes, WindowBytes; public IntPtr Instance, Icon, Cursor, Background; public string Menu, Name; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClass(ref WindowClass value);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint more, string name, string title, uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr extra);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr DefWindowProc(IntPtr window, uint message, IntPtr first, IntPtr second);
+  static readonly Handler handler = DefWindowProc;
+  public static void Main(string[] args) {
+    var value = new WindowClass { Handler = handler, Name = "Chrome_MessageWindow" };
+    if (Array.IndexOf(args, "--without-window") < 0 && (RegisterClass(ref value) == 0 ||
+        CreateWindowEx(0, value.Name, null, 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) == IntPtr.Zero)) return;
+    Thread.Sleep(40000);
+  }
+}
+'@
+  $pause = [CodexDynamicSkin.LaunchWatch].GetMethod('Pause', [Reflection.BindingFlags]'NonPublic,Static')
+  foreach ($case in @($true, $false, $true, 0), @($true, $true, $false, 0), @($true, $false, $false, 900), @($false, $true, $true, 900), @($false, $true, $false, 3000)) {
+    Assert ($pause.Invoke($null, [object[]]$case[0..2]) -eq $case[3]) "Input, shell and urgent: $case is the wrong pause"
+  }
+  # When every process was looked at, in milliseconds of the clock of LaunchWatch.
+  $looked = [CodexDynamicSkin.LaunchWatch].GetField('looked', 'NonPublic,Static'); $clock = [CodexDynamicSkin.LaunchWatch].GetField('clock', 'NonPublic,Static').GetValue($null)
   $known = [Collections.Generic.HashSet[string]]::new()
-  Assert (![CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 200)) 'Nothing was started yet'
+  Assert (![CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 200, $false)) 'Nothing was started yet'
+  foreach ($field in 'lively', 'front', 'shell') { Set-Variable $field ([CodexDynamicSkin.LaunchWatch].GetField($field, 'NonPublic,Static')) }
+  $looked.SetValue($null, [long]1e15); $lively.SetValue($null, [long]0)
   $script:children += Start-Process $exe -ArgumentList '--single-argument "codex://threads/ä 中文"' -PassThru
-  $watch = [Diagnostics.Stopwatch]::StartNew()
-  Assert ([CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 5000)) 'A new program was not noticed'
-  Assert ($watch.ElapsedMilliseconds -lt 2000) "Noticing a new program took $($watch.ElapsedMilliseconds) ms"
+  Assert ([CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 15000, $false)) 'A new program was not noticed by its hidden window'
+  Assert ([CodexDynamicSkin.CodexProcesses]::Runs($script:children[0].Id, $script:children[0].StartTime)) 'A running program must count as running'
+  Assert (![CodexDynamicSkin.CodexProcesses]::Runs($script:children[0].Id, $script:children[0].StartTime.AddTicks(1))) 'Another program with the same number is another one'
   $native = @([CodexDynamicSkin.CodexProcesses]::Snapshot($name))
   $provider = Get-CimInstance Win32_Process -Filter "Name = '$name'"
   Assert ($native.Count -eq 1 -and $native[0].ProcessId -eq $provider.ProcessId -and $native[0].ParentProcessId -eq $PID -and
     $native[0].ExecutablePath -ieq $provider.ExecutablePath -and $native[0].CommandLine -ceq $provider.CommandLine -and
     [Math]::Abs(($native[0].CreationDate - $provider.CreationDate).TotalMilliseconds) -lt 1) 'The native query must agree with the provider it replaces'
+  Assert ([CodexDynamicSkin.CodexProcesses]::Runs($native[0].ProcessId, $native[0].CreationDate)) 'The native query must give the exact start of a process'
   Assert ((Get-DreamSkinProcessKey $native[0]) -ceq [CodexDynamicSkin.CodexProcesses]::Key($native[0])) 'Scripts and launcher must name a process the same way'
   $null = $known.Add([CodexDynamicSkin.CodexProcesses]::Key($native[0]))
   $script:children += Start-Process $exe -ArgumentList '--type=renderer' -PassThru
-  Assert (![CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 1500)) 'A helper process must not wake the monitor'
+  Assert (![CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 1500, $false)) 'A helper process must not wake the monitor'
+  $script:children += $silent = Start-Process $exe -ArgumentList '--without-window' -PassThru
+  $before = $clock.ElapsedMilliseconds; $looked.SetValue($null, $before - 3000)
+  Assert ([CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 1000, $false)) 'A program without that window must be found among all processes'
+  Assert ($looked.GetValue($null) -ge $before -and $looked.GetValue($null) -le $clock.ElapsedMilliseconds) 'The next look at all processes must count from this one'
+  $looked.SetValue($null, $clock.ElapsedMilliseconds); $lively.SetValue($null, [long]0)
+  Assert ([CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 1, $true)) 'An urgent wait must look at once'
+  # A folder or the taskbar was just left. The 3 s after that go on in the next call.
+  $all = [Collections.Generic.HashSet[string]]::new()
+  foreach ($process in [CodexDynamicSkin.CodexProcesses]::Snapshot($name)) { $null = $all.Add([CodexDynamicSkin.CodexProcesses]::Key($process)) }
+  $front.SetValue($null, [IntPtr](-1)); $shell.SetValue($null, $true)
+  Assert (![CodexDynamicSkin.LaunchWatch]::Wait($name, $all, 1, $false)) 'Nothing else was started'
+  Assert ([CodexDynamicSkin.LaunchWatch]::Wait($name, $known, 600, $false)) 'What was started from a folder must be noticed at once, also in the next call'
+  $silent.Kill(); $silent.WaitForExit()
+  Assert (![CodexDynamicSkin.CodexProcesses]::Runs($silent.Id, $silent.StartTime)) 'A program that has ended still counts as running'
   Assert (![CodexDynamicSkin.CodexProcesses]::HasWindow($script:children[0].Id)) 'A program without a window has none'
 
   # --- A blocked compiler is not started in every round ------------------------

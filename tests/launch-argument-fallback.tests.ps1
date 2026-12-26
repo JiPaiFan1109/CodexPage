@@ -8,6 +8,7 @@ function Start-DreamSkinCodex {
 }
 # Another Codex (111) can open meanwhile: instead of this one (100) in the mode 'other', beside it or after it.
 # Both have the helpers of a real one. The second crash handler is a child of the first, not of the main process.
+# In the mode 'successor', the first one has started the Codex that follows it.
 function Get-DreamSkinCodexProcessesExcept {
   param($Codex,$PreserveProcessIds)
   if($PreserveProcessIds -notcontains 77){throw 'Lost process exclusions'}
@@ -17,15 +18,18 @@ function Get-DreamSkinCodexProcessesExcept {
       if($PreserveProcessIds -notcontains $row[0]){[pscustomobject]@{ProcessId=$row[0];ParentProcessId=$row[1];CreationDate=$t;ExecutablePath=$Codex.Executable;CommandLine='fixture.exe '+$row[2]}}
     }
   }
+  if($script:mode -eq 'successor'){[pscustomobject]@{ProcessId=120;ParentProcessId=100;CreationDate=$t;ExecutablePath=$Codex.Executable;CommandLine='fixture.exe'}}
 }
 function Test-DreamSkinProcessHasVisibleWindow { return $script:mode -in @('visible','accept','blocked') }
 function Get-DreamSkinLastInputUtc {return $script:fixtureInput}
 function Wait-DreamSkinCodexDebugArgumentStatus {if($script:direct){return $script:directStatus};return $script:status}
 function Stop-DreamSkinUnconnectedCodex {
   param($Process,$Processes)
-  if($Process.ProcessId -ne 100 -or ($Processes.ProcessId -join ',') -notmatch '^100,101,(102,)?103$'){throw 'Wrong process'}
+  # It decides about every child of the process, so it has to know all of them.
+  $children=@($Processes|Where-Object ParentProcessId -eq 100)
+  if($Process.ProcessId -ne 100 -or ($children.ProcessId -join ',') -ne $(if($script:mode -eq 'successor'){'101,103,120'}else{'101,103'})){throw 'Wrong process'}
   $script:invisibleChecks++
-  if($script:mode -eq 'uncertain'){return $false}
+  if($script:mode -in 'uncertain','successor'){return $false}
   $script:stopped=$true
   return $true
 }
@@ -43,6 +47,7 @@ function Stop-DreamSkinCodex {
   if($script:mode -eq 'blocked'){throw 'Process still open'}
   $script:stopped=$true
 }
+$startDirect=${function:Start-DreamSkinCodexDirect}
 function Start-DreamSkinCodexDirect {$script:direct=$true;return 121}
 function Invoke-LaunchFixture($ModeName,$StatusName='not-forwarded',[bool]$Interactive=$true,$AfterDirect='forwarded'){
   $script:mode=$ModeName
@@ -64,9 +69,9 @@ foreach($statusName in @('protocol-redirected','not-forwarded','forwarded')){
   if($result -ne 'ok' -or ($statusName -eq 'forwarded') -eq $script:direct -or $prompts -or $forced -or $graceful){throw 'Wrong launch strategy'}
   if([bool]$invisibleChecks -ne $direct){throw 'No hidden-session check before retry'}
 }
-foreach($scenario in @('visible','input','uncertain')){
+foreach($scenario in @('visible','input','uncertain','successor')){
   $result=Invoke-LaunchFixture $scenario
-  if($result -ne 'cancelled' -or $direct -or $stopped -or $prompts -ne 1 -or ($scenario -ne 'uncertain' -and $invisibleChecks)){throw "$scenario ignored cancellation"}
+  if($result -ne 'cancelled' -or $direct -or $stopped -or $prompts -ne 1 -or ($scenario -notin 'uncertain','successor' -and $invisibleChecks)){throw "$scenario ignored cancellation"}
   $result=Invoke-LaunchFixture $scenario 'not-forwarded' $false
   if($result -ne 'restart-required' -or $direct -or $stopped -or $prompts){throw "$scenario prompted from the background"}
 }
@@ -82,4 +87,16 @@ if((Invoke-LaunchFixture 'blocked') -ne 'cdp-launch-failed' -or $direct -or $gra
 if((Invoke-LaunchFixture 'empty') -ne 'ok' -or !$direct -or $prompts -or $graceful){throw 'Expired activation did not retry cleanly'}
 $result=Invoke-LaunchFixture 'hidden' 'protocol-redirected' $true 'not-forwarded'
 if($result -ne 'cdp-endpoint-unavailable' -or !$direct -or $prompts -or $graceful -or $forced){throw 'Second failure tried to close a native window'}
-'PASS discarded activation arguments, identity, input, visibility, another Codex, direct launch, approval, cancellation and no background prompt'
+# Windows 10 does not let a program of the Store start from outside. The message has to say that it was Windows.
+${function:Start-DreamSkinCodexDirect}=$startDirect
+function Assert-DreamSkinCodexDirectLaunchTarget {}
+$target=[pscustomobject]@{Version='fixture';Executable=Join-Path $env:TEMP ('locked-'+[guid]::NewGuid().ToString('N')+'.exe')}
+[IO.File]::Copy((Join-Path $env:SystemRoot 'System32/where.exe'),$target.Executable)
+try{
+  $access=[IO.File]::GetAccessControl($target.Executable)
+  $access.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ExecuteFile','Deny'))
+  [IO.File]::SetAccessControl($target.Executable,$access)
+  $result=try{Invoke-LaunchFixture 'empty'}catch{Get-DreamSkinStartFailureCategory $_.Exception}
+  if($result -ne 'cdp-direct-access-denied'){throw "Nobody learns that Windows refused to open Codex: $result"}
+}finally{[IO.File]::Delete($target.Executable)}
+'PASS discarded activation arguments, identity, input, visibility, another Codex, direct launch, refused launch, approval, cancellation and no background prompt'

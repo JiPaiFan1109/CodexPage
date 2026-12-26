@@ -95,23 +95,210 @@ namespace DynamicSkin {
         }
     }
 
+    // The manager and its editor often stay open behind a maximized Codex. Nobody sees their
+    // videos there, yet they keep most of a processor core and hundreds of megabytes busy.
+    public sealed class WindowCover {
+        private const int StyleIndex = -16, MaximizeBox = 0x10000, Caption = 0xC00000;
+        private const int ExtendedIndex = -20, ClickThrough = 0x20, Layered = 0x80000, OwnSurface = 0x200000;
+        // A line of this many pixels is the least that counts as something to see.
+        private const int Least = 4;
+        private static readonly TimeSpan Delay = TimeSpan.FromSeconds(3), Pause = TimeSpan.FromMilliseconds(500);
+        private readonly System.Diagnostics.Stopwatch covered = new System.Diagnostics.Stopwatch(), looked = new System.Diagnostics.Stopwatch();
+        private bool hidden;
+        public void Reset() { covered.Reset(); looked.Reset(); hidden = false; }
+        // True once nobody could see any of these elements for a few seconds.
+        public bool Hides(Window window, params FrameworkElement[] elements) {
+            if (elements.Length == 0) { Reset(); return false; }
+            // A look goes through all windows above this one. Twice a second is soon enough.
+            if (looked.IsRunning && looked.Elapsed < Pause) return hidden;
+            looked.Restart();
+            if (Shows(window, elements)) covered.Reset(); else covered.Start();
+            return hidden = covered.Elapsed >= Delay;
+        }
+        // False only when all of these elements lie below other windows or outside the screens.
+        public static bool Shows(Window window, params FrameworkElement[] elements) {
+            if (window.WindowState == WindowState.Minimized || !DesktopShows()) return false;
+            IntPtr handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero) return true;
+            var above = new List<Edges>();
+            bool found = false;
+            Edges frame;
+            EnumWindows(delegate(IntPtr other, IntPtr unused) {
+                Edges edges;
+                found = other == handle;
+                if (!found && Covers(other, out edges)) above.Add(edges);
+                return !found;
+            }, IntPtr.Zero);
+            if (!found || !Find(handle, out frame)) return true;
+            if (Cloaked(handle)) return false;
+            // A window that is not on any screen at all counts as visible.
+            bool onScreen = MonitorFromWindow(handle, 0) != IntPtr.Zero;
+            foreach (FrameworkElement element in elements) {
+                if (PresentationSource.FromVisual(element) == null) return true;
+                Rect area = new Rect(element.PointToScreen(new Point(0, 0)), element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight)));
+                // An element without a size yet counts by its place. What is scrolled out of the window does not show.
+                if (Remains(Common(frame, new Edges { Left = (int)area.Left, Top = (int)area.Top,
+                    Right = (int)Math.Max(area.Right, area.Left + Least), Bottom = (int)Math.Max(area.Bottom, area.Top + Least) }), above, onScreen)) return true;
+            }
+            return false;
+        }
+        // What there is to see of another program: 2 when a window of it shows, 1 when none does, and
+        // 0 when it has none at all, not even a hidden one, because it has ended. Asking for the process
+        // takes ten times as long. What cannot be maximized, like a pet on the desktop, does not show.
+        public static int Look(int process) {
+            bool desktop = DesktopShows();
+            int seen = 0;
+            var above = new List<Edges>();
+            EnumWindows(delegate(IntPtr window, IntPtr unused) {
+                uint owner;
+                Edges edges;
+                if (GetWindowThreadProcessId(window, out owner) != 0 && owner == process) {
+                    seen = desktop && IsWindowVisible(window) && !IsIconic(window) && !Cloaked(window) &&
+                        (GetWindowLong(window, StyleIndex) & MaximizeBox) != 0 && Find(window, out edges) && Remains(edges, above, true) ? 2 : 1;
+                }
+                if (Covers(window, out edges)) above.Add(edges);
+                return seen != 2;
+            }, IntPtr.Zero);
+            return seen;
+        }
+        // Whether the windows above leave something of this area in sight.
+        private static bool Remains(Edges area, List<Edges> above, bool onScreen) {
+            // Subtract blocked positions of a square's top left. A visible square can straddle several thin pieces.
+            const int margin = Least - 1;
+            area.Right -= margin;
+            area.Bottom -= margin;
+            var parts = new List<Edges> { area };
+            foreach (Edges window in above) {
+                if (window.Left >= window.Right || window.Top >= window.Bottom) continue;
+                Edges cover = window;
+                cover.Left -= margin;
+                cover.Top -= margin;
+                for (int i = parts.Count - 1; i >= 0; i--) {
+                    Edges part = parts[i], below = Common(part, cover);
+                    if (below.Left >= below.Right || below.Top >= below.Bottom) continue;
+                    parts[i] = new Edges { Left = part.Left, Top = part.Top, Right = part.Right, Bottom = below.Top };
+                    parts.Add(new Edges { Left = part.Left, Top = below.Bottom, Right = part.Right, Bottom = part.Bottom });
+                    parts.Add(new Edges { Left = part.Left, Top = below.Top, Right = below.Left, Bottom = below.Bottom });
+                    parts.Add(new Edges { Left = below.Right, Top = below.Top, Right = part.Right, Bottom = below.Bottom });
+                }
+                parts.RemoveAll(delegate(Edges part) { return part.Left >= part.Right || part.Top >= part.Bottom; });
+                if (parts.Count == 0) return false;
+            }
+            return parts.Exists(delegate(Edges part) {
+                if (part.Left >= part.Right || part.Top >= part.Bottom) return false;
+                part.Right += margin;
+                part.Bottom += margin;
+                return !onScreen || MonitorFromRect(ref part, 0) != IntPtr.Zero;
+            });
+        }
+        // Whether a window hides what lies below it, and where. When Windows does not tell for certain, it does not:
+        // many programs lay windows over the screen that are empty for the most part.
+        private static bool Covers(IntPtr window, out Edges edges) {
+            edges = new Edges();
+            if (!IsWindowVisible(window) || Cloaked(window) || !Find(window, out edges)) return false;
+            int style = GetWindowLong(window, StyleIndex), extended = GetWindowLong(window, ExtendedIndex);
+            uint key, flags;
+            byte alpha;
+            Edges shape, whole;
+            if ((extended & ClickThrough) != 0 || (extended & OwnSurface) != 0 && (style & Caption) != Caption) return false;
+            // Without attributes every pixel has an opacity of its own. 1 is a colour nobody sees, 2 an opacity for all.
+            if ((extended & Layered) != 0 && (!GetLayeredWindowAttributes(window, out key, out alpha, out flags) ||
+                (flags & 1) != 0 || (flags & 2) != 0 && alpha < 255)) return false;
+            // Invisible resize borders of framed windows do not hide the picture below.
+            const int thickFrame = 0x40000, frameBounds = 9;
+            if ((style & (Caption | thickFrame)) == (Caption | thickFrame) && !IsZoomed(window) &&
+                DwmGetWindowAttribute(window, frameBounds, out whole, 16) == 0) edges = Common(edges, whole);
+            // Most windows have no shape of their own (0). Some browsers set one that is a rectangle (2).
+            int kind = GetWindowRgnBox(window, out shape);
+            if (kind == 2 && GetWindowRect(window, out whole)) edges = Common(edges, new Edges {
+                Left = whole.Left + shape.Left, Top = whole.Top + shape.Top, Right = whole.Left + shape.Right, Bottom = whole.Top + shape.Bottom });
+            return kind == 0 || kind == 2;
+        }
+        // A maximized window reaches over the edges of its screen, but nothing shows there.
+        private static bool Find(IntPtr window, out Edges edges) {
+            if (!GetWindowRect(window, out edges)) return false;
+            var screen = new Screen { Size = 40 };
+            if (IsZoomed(window) && GetMonitorInfo(MonitorFromWindow(window, 2), ref screen)) edges = Common(edges, screen.All);
+            return true;
+        }
+        private static Edges Common(Edges one, Edges other) {
+            return new Edges { Left = Math.Max(one.Left, other.Left), Top = Math.Max(one.Top, other.Top),
+                Right = Math.Min(one.Right, other.Right), Bottom = Math.Min(one.Bottom, other.Bottom) };
+        }
+        // On another virtual desktop, or an app that Windows has put to sleep.
+        private static bool Cloaked(IntPtr window) {
+            int cloaked;
+            return DwmGetWindowAttribute(window, 14, out cloaked, 4) == 0 && cloaked != 0;
+        }
+        // The lock screen has a desktop of its own that no program of the user can open.
+        // Where the desktop could never be opened, that says nothing.
+        private static bool DesktopShows() {
+            IntPtr desktop = OpenInputDesktop(0, false, 1);
+            if (desktop == IntPtr.Zero) return !desktopKnown;
+            CloseDesktop(desktop);
+            return desktopKnown = true;
+        }
+        private static bool desktopKnown;
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct Edges { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct Screen { public int Size; public Edges All, Work; public uint Flags; }
+        private delegate bool WindowVisitor(IntPtr window, IntPtr unused);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool EnumWindows(WindowVisitor visitor, IntPtr unused);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr window);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr window, int index);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out Edges edges);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern int GetWindowRgnBox(IntPtr window, out Edges edges);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint key, out byte alpha, out uint flags);
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Edges bounds, int size);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromRect(ref Edges edges, uint otherwise);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr window, uint otherwise);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetMonitorInfo(IntPtr monitor, ref Screen screen);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool CloseDesktop(IntPtr desktop);
+    }
+
     // The focused preview reuses one element. A video that is still opening opens
     // first, then the element closes or shows the next file. See ThumbnailPlayback.Close.
     public sealed class PreviewPlayback {
         private static readonly DependencyProperty ControllerProperty = DependencyProperty.RegisterAttached(
             "PreviewController", typeof(PreviewPlayback), typeof(PreviewPlayback));
         private readonly MediaElement media;
-        private readonly DispatcherTimer giveUp;
+        private readonly DispatcherTimer giveUp, watch;
+        private readonly WindowCover cover = new WindowCover();
         private Uri wanted;
-        private bool opening;
+        private bool opening, hidden;
         private PreviewPlayback(MediaElement element) {
             media = element;
             media.LoadedBehavior = MediaState.Manual;
             media.UnloadedBehavior = MediaState.Manual;
-            media.Unloaded += delegate { wanted = null; Update(); };
+            media.Unloaded += delegate { Want(null); };
             giveUp = new DispatcherTimer(DispatcherPriority.Background, media.Dispatcher);
             giveUp.Interval = TimeSpan.FromSeconds(20);
             giveUp.Tick += delegate { Settled(null); };
+            watch = new DispatcherTimer(DispatcherPriority.Background, media.Dispatcher);
+            watch.Interval = TimeSpan.FromMilliseconds(250);
+            watch.Tick += delegate { Look(); };
             media.MediaOpened += delegate(object sender, RoutedEventArgs args) { Settled(args); };
             media.MediaFailed += delegate(object sender, ExceptionRoutedEventArgs args) { Settled(args); };
         }
@@ -123,27 +310,46 @@ namespace DynamicSkin {
         public static void Stop(MediaElement media) { Request(media, null); }
         private static void Request(MediaElement media, Uri source) {
             Attach(media);
+            ((PreviewPlayback)media.GetValue(ControllerProperty)).Want(source);
+        }
+        // Also true while the video is closed because nobody can see it.
+        public static bool Wants(MediaElement media, string path) {
             PreviewPlayback player = (PreviewPlayback)media.GetValue(ControllerProperty);
-            player.wanted = source;
-            player.Update();
+            return player != null && player.wanted != null && String.Equals(player.wanted.LocalPath, path, StringComparison.OrdinalIgnoreCase);
+        }
+        private Uri Shown { get { return hidden ? null : wanted; } }
+        private void Want(Uri source) {
+            wanted = source;
+            hidden = false;
+            cover.Reset();
+            watch.IsEnabled = source != null;
+            Update();
+        }
+        private void Look() {
+            Window window = Window.GetWindow(media);
+            bool now = window != null && (window.WindowState == WindowState.Minimized ||
+                cover.Hides(window, media.Parent as FrameworkElement ?? media));
+            if (now == hidden) return;
+            hidden = now;
+            Update();
         }
         private void Settled(RoutedEventArgs args) {
             opening = false;
             giveUp.Stop();
-            if (wanted != null && wanted.Equals(media.Source)) return;
+            if (Shown != null && Shown.Equals(media.Source)) return;
             if (args != null) args.Handled = true;
             Update();
         }
         private void Update() {
-            if (opening || (wanted != null && wanted.Equals(media.Source))) return;
+            if (opening || (Shown != null && Shown.Equals(media.Source))) return;
             if (media.Source != null) {
                 media.Close();
                 media.Source = null;
             }
-            if (wanted == null) return;
+            if (Shown == null) return;
             opening = true;
             giveUp.Start();
-            media.Source = wanted;
+            media.Source = Shown;
             media.Play();
         }
     }
@@ -292,6 +498,7 @@ namespace DynamicSkin {
             private ThumbnailPlayback hoverCandidate;
             private ThumbnailPlayback stableHover;
             private DateTime hoverSince;
+            private readonly WindowCover cover = new WindowCover();
 
             public PlaybackGroup(Window owner) {
                 window = owner;
@@ -333,6 +540,7 @@ namespace DynamicSkin {
                         if (card.IsSelected) selected = player;
                     }
                 }
+                if (cover.Hides(window, eligible.ConvertAll(player => (FrameworkElement)player.Card() ?? player.media).ToArray())) eligible.Clear();
                 if (hoverCandidate != hovered) { hoverCandidate = hovered; hoverSince = DateTime.UtcNow; }
                 if ((DateTime.UtcNow - hoverSince).TotalMilliseconds >= 150) stableHover = hoverCandidate;
                 if (stableHover != null && eligible.Remove(stableHover)) eligible.Insert(0, stableHover);

@@ -30,6 +30,13 @@ try{
   $script:attempts=0
   try{Invoke-DynamicBackgroundTransaction $prepared $state {$script:attempts++;throw 'fixture apply failure'};throw 'Expected failure'}catch{Assert ($_.Exception.Message -match 'fixture apply failure') 'Unexpected failure'}
   Assert ($script:attempts -eq 2) 'Failure must attempt restoration'
+  # Codex did not close although the user agreed, or Windows does not let anybody else open it.
+  # Applying the old one would ask for the same restart again.
+  foreach($reason in 'fixture: codex-close-failed','fixture: cdp-direct-access-denied'){
+    $script:attempts=0;$failure=$null
+    try{Invoke-DynamicBackgroundTransaction $prepared $state {$script:attempts++;throw $reason}}catch{$failure=$_}
+    Assert ($script:attempts -eq 1 -and $failure.Exception.Message -eq $reason) "Asked for a restart $($script:attempts) times: $failure"
+  }
   Assert (([IO.File]::ReadAllText((Join-Path $state 'active-theme/theme.json'))) -eq $old) 'Failure lost previous configuration'
   $failedBackups=@(Get-ChildItem -LiteralPath $state -Directory -Filter 'media-rollback-*')
   Assert ($failedBackups.Count -eq 0) 'A failed apply whose previous background was restored must not leave a duplicate snapshot'

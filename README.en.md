@@ -24,14 +24,14 @@ CodexPage is an **independent community project unaffiliated with OpenAI**. Inst
 ## Interface and features
 
 <p align="center">
-  <img src="docs/images/library-4.1.png" width="1100" alt="CodexPage 4.1 showing the MineCodex library with favorites, search, previews and downloads">
+  <img src="docs/images/library-4.4.png" width="1100" alt="CodexPage 4.4 showing the MineCodex library with favorites, search, previews and downloads">
 </p>
 
 - **Automatic Codex detection** — CodexPage finds Codex on your PC. After applying a wallpaper, open Codex as usual from the taskbar or Start menu.
 - **Images and animated backgrounds** — Use a photo, video or animation. Three video wallpapers are available on demand.
 - **My projects** — Double-click a local project to keep editing. Click the heart on a wallpaper or theme to save it to your favorites.
 - **All themes** — Filter by theme, video or image. Search by name, change the sort order or grid density, or right-click for more actions.
-- **MineCodex themes** — Explore [13 themes](docs/images/library-4.1.png) with custom backgrounds, openings, modules and Send buttons. Some covers are illustrations and differ from the downloaded themes.
+- **MineCodex themes** — Explore [13 themes](docs/images/library-4.4.png) with custom backgrounds, openings, modules and Send buttons. Some covers are illustrations and differ from the downloaded themes.
 - **CodexPage codes** — Send a theme and its media together. Friends can use it as is or edit their own copies.
 - **Restore anytime** — Open the top-right **…** menu and select 恢复原始外观 (Restore original appearance). The shortcut will respect this choice. To reconnect, click the Codex icon at the lower left.
 
@@ -63,9 +63,14 @@ Requires **Windows x64** and **Codex from the Microsoft Store**. The app takes a
 
 ### Share and remix with a CodexPage code
 
-- **Share** — Right-click a local project under 我的创作 (My projects), choose 分享作品 (Share project), then 上传并复制 CodexPage 码 (Upload and copy code).
-- **Import** — Choose 导入 (Import) → 导入 CodexPage 码 (Import code), paste the code and click 导入作品 (Import project).
+- **Share** — Select a local project in 我的创作 (My projects). Click 分享 CodexPage 码 (Share CodexPage code) at the top right of the preview or choose it from the right-click menu. Review the media and select 上传并复制 CodexPage 码 (Upload and copy code).
+- **Import** — Click 导入 CodexPage 码 (Import CodexPage code) in the title bar. Check the prefilled code or paste one, then click 导入 CodexPage 码 to save a copy in 我的创作 (My projects).
 - **Edit your copy** — Double-click the imported theme to edit it. Your changes leave the original intact. Generate a new code to send your version back.
+
+<p align="center">
+  <a href="docs/images/creations-4.4.png"><img src="docs/images/creations-4.4.png" width="49%" alt="Share a CodexPage code from the preview in My projects"></a>
+  <a href="docs/images/import-4.4.png"><img src="docs/images/import-4.4.png" width="49%" alt="Import a CodexPage code from the first row of the Import menu"></a>
+</p>
 
 Generating a code uploads the theme and its media. **Anyone with the code can download them.** Check for private details before sharing. Your to-do items stay on your PC.
 
@@ -75,6 +80,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
+| 2026-12-26 | [4.4.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.0) | Changing the wallpaper can bring back a hidden window. If you’re signed out, the manager prompts you to continue to the main screen. Hidden previews and idle background tasks use less CPU. |
 | 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | Support for Codex 26.1218, wallpapers from more ways of opening Codex, automatic saving in the editor, and imports and shares you can cancel |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | Codex opens faster, support for Codex 26.1215, clearer wallpapers in light mode, and drag-and-drop import |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | New icon and percentage for loading and downloads, plus a fix for the white flash in the gallery in dark mode |
@@ -90,7 +96,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | Clearer messages, retry actions and copyable error details |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | Animated thumbnails and three video wallpapers |
 
-[4.3.0 release notes](docs/releases/v4.3.0.en.md) · [Full changelog](CHANGELOG.md)
+[4.4.0 release notes](docs/releases/v4.4.0.en.md) · [Full changelog](CHANGELOG.md)
 
 ## Media and troubleshooting
 
@@ -116,7 +122,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 - **Uninstalling** — Use Installed apps in Windows. The uninstaller restores the original appearance first and stops if you cancel or restoration fails. It keeps your wallpaper library by default.
 - **Codex missing** — Check that Codex from the Microsoft Store is installed for your Windows account. Then click the Codex icon at the bottom left, choose 选择文件 (Choose file) and pick the shortcut you normally open Codex with, or `ChatGPT.exe` in the Codex installation folder.
-- **Wallpaper missing** — Reapply it, save your work and reopen Codex. If the issue persists, [report it](https://github.com/JiPaiFan1109/CodexPage/issues) with both versions and a screenshot with private details removed.
+- **Wallpaper missing** — If the manager shows 等待进入主界面 (Waiting for the main screen), sign in to Codex and finish the welcome steps. You don’t need to reapply the wallpaper. Otherwise, reapply it, save your work and reopen Codex. If the issue persists, [report it](https://github.com/JiPaiFan1109/CodexPage/issues) with both versions and a screenshot with private details removed.
 - **Theme download or sharing failed** — Downloads, imports and sharing require internet access. The installer includes upload access. Shared media can total up to 100 MiB. Downloaded themes can be edited offline.
 - **Quitting Codex completely** — Recent Codex versions keep running after you close the window. Right-click the Codex icon in the notification area and choose the last menu item.
 - **Editor won't open** — Check that the Microsoft Edge WebView2 Runtime is installed.

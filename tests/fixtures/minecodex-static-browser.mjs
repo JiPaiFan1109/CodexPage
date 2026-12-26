@@ -47,6 +47,10 @@ const entries = new Map([
   ['/selectors', ['engine/assets/selectors.json', 'application/json']],
 ]);
 const videoFixture = (await readFile(path.join(base, 'docs/media/earth-demo.mp4'))).toString('base64');
+// Two seconds of half transparent red.
+const webmFixture = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAANNEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEXTbuMU6uEHFO7a1OsggM37AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8yuAQAAAAAAAEPXgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhA7msoDglLCBILqBIJqBAlPAgQFVsIRVuYEBElTDZ9Rzc9FjwItjxYgAAAAAAAAAAWfInEWjh0VOQ09ERVJEh49MYXZjIGxpYnZweC12cDlnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAyLjAwMDAwMDAwMAAfQ7Z1QcHngQCg0KGsgQAAAIJJg0IAAfAB9gA4JBwYQgAAMGAAABDf//mmV/////plr/////2KYAB1oZ+mne6BAaWYgkmDQgAB8AH2ADgkHBhCAAAwYAAAQzAAoLKhk4EA+gCGAECSnABJQAADIAAAQ0B1oZamlO6BAaWPhgBAkpwASUAAAyAAAENA+4L/BqCyoZOBAfQAhgBAkpwATeAAAyAAAENAdaGWppTugQGlj4YAQJKcAE3gAAMgAABDQPuC/wagsqGTgQLuAIYAQJKcAE3gAAMgAABDQHWhlqaU7oEBpY+GAECSnABN4AADIAAAQ0D7gv8GoLKhk4ED6ACGAECSnABN4AADIAAAQ0B1oZamlO6BAaWPhgBAkpwATeAAAyAAAENA+4L/BqCyoZOBBOIAhgBAkpwATeAAAyAAAENAdaGWppTugQGlj4YAQJKcAE3gAAMgAABDQPuC/wagsqGTgQXcAIYAQJKcAE3gAAMgAABDQHWhlqaU7oEBpY+GAECSnABN4AADIAAAQ0D7gv8GoLKhk4EG1gCGAECSnABN4AADIAAAQ0B1oZamlO6BAaWPhgBAkpwATeAAAyAAAENA+4L/BhxTu2uRu4+zgQC3iveBAfGCAXDwgQM=';
+// Two seconds of silence without a picture.
+const soundFixture = 'AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAA1Ntb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAH0AABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACfXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAH0AAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAB9AAAAQAAAEAAAAAAfVtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAB9AAABCgFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAAGgbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAFkc3RibAAAAH5zdHNkAAAAAAAAAAEAAABubXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAB9AAAAAAAA2ZXNkcwAAAAADgICAJQABAASAgIAXQBUAAAAAAB9AAAABPwWAgIAFFYhW5QAGgICAAQIAAAAUYnRydAAAAAAAAB9AAAABPwAAACBzdHRzAAAAAAAAAAIAAAAQAAAEAAAAAAEAAAKAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAARAAAAAQAAAFhzdHN6AAAAAAAAAAAAAAARAAAAFQAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAUc3RjbwAAAAAAAAABAAADfwAAABpzZ3BkAQAAAHJvbGwAAAACAAAAAf//AAAAHHNiZ3AAAAAAcm9sbAAAAAEAAAARAAAAAQAAAGJ1ZHRhAAAAWm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALWlsc3QAAAAlqXRvbwAAAB1kYXRhAAAAAQAAAABMYXZmNjIuMTIuMTAzAAAACGZyZWUAAABdbWRhdN4CAExhdmM2Mi4yOC4xMDMAAjBADgEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAc=';
 async function savedMediaFixture(directory) {
   const assets = createAssetStore(directory);
   const store = createWorkStore(directory);
@@ -681,7 +685,8 @@ fixture: try {
   });
   await page.waitForFunction(() => window.fixture.videoRun.videos[0].currentTime > window.fixture.videoRun.continuedFrom + .08);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForFunction(() => window.fixture.videoRun.videos.every(video => video.paused && !video.hasAttribute('src')));
+  await page.waitForFunction(() => window.fixture.videoRun.videos.every(video =>
+    video.paused && !video.hasAttribute('src') && !video.hasAttribute('data-minecodex-wall')));
   const videos = await page.evaluate(() => {
     const { live, videos } = window.fixture.videoRun;
     live.unmount();
@@ -1173,7 +1178,7 @@ fixture: try {
     const wallpaperCss = await readFile(path.join(wallpaperRoot, 'earth-background.css'), 'utf8');
     const wallpaperTemplate = await readFile(path.join(wallpaperRoot, 'renderer-inject.js'), 'utf8');
     const png = `data:image/png;base64,${(await readFile(path.join(base, 'engine/assets/demo-background.png'))).toString('base64')}`;
-    bundleEntry = await page.evaluate(async ({ png, wallpaperCss, wallpaperTemplate, videoFixture }) => {
+    bundleEntry = await page.evaluate(async ({ png, wallpaperCss, wallpaperTemplate, videoFixture, webmFixture, soundFixture }) => {
       const contract = await (await fetch('/selectors')).json();
       const shell = document.createElement('main');
       shell.className = 'main-surface';
@@ -1374,6 +1379,60 @@ fixture: try {
         if (video.paused || document.getElementById(video.id) !== video || video.src !== url || overlays().length) {
           throw new Error('Switching or unloading the work disturbed the video wallpaper');
         }
+        // A work whose own video fills the window keeps the wallpaper behind it still. Whatever
+        // lets the wallpaper through leaves it playing, and so does a video without a picture.
+        const scene = (id, { props, ...layer } = {}, data = `mp4;base64,${videoFixture}`) => ({ ...work(id),
+          launch: { when: 'always', duration: 6 },
+          assets: [{ id: 'amovie', kind: 'video', data: `data:video/${data}` }],
+          layers: [{ id, type: 'media', scenes: ['home'], motion: { enter: 'none' }, ...layer, props: { asset: 'amovie', ...props } }] });
+        const settle = async (condition, message) => {
+          const deadline = performance.now() + 5000;
+          while (!condition()) {
+            if (performance.now() >= deadline) throw new Error(message);
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+        };
+        const show = async (id, layer, data) => {
+          await entry.apply(scene(id, layer, data));
+          const wall = shell.querySelector(`[data-minecodex-layer="${id}"] video`);
+          let pictures = 0;
+          wall.addEventListener('timeupdate', () => { pictures += wall.readyState > 1; });
+          await settle(() => pictures > 1, `The video of ${id} did not play`);
+        };
+        await show('covering');
+        await settle(() => video.paused, 'A hidden wallpaper went on playing');
+        entry.dispose();
+        if (video.paused) throw new Error('The wallpaper stayed still without the work');
+        for (const [id, layer] of Object.entries({ seeThrough: { opacity: .9 }, narrow: { w: 90 }, cutOff: { region: 'main', scale: 2 }, framed: { props: { fit: 'contain' } },
+          softEdges: { props: { blur: 4 } }, breathing: { motion: { enter: 'none', loop: 'breathe' } }, leaning: { motion: { enter: 'none', parallax: 1 } },
+          entering: { motion: { enter: 'fade', ed: 2 } },
+          opening: { region: 'launch', scenes: ['launch'], start: 2, end: 6, motion: { enter: 'fade', ed: 2 } } })) {
+          await show(id, layer);
+          if (video.paused) throw new Error(`The wallpaper stands still behind ${id}`);
+          if (layer.motion?.ed) await settle(() => video.paused, `The wallpaper went on after the entrance of ${id}`);
+        }
+        for (const [id, data] of [['holes', `webm;base64,${webmFixture}`], ['soundOnly', `mp4;base64,${soundFixture}`]]) {
+          await show(id, {}, data);
+          if (video.paused) throw new Error(`The wallpaper stands still behind ${id}`);
+        }
+        // The main part is the whole window while the side one is closed.
+        await show('mainPart', { region: 'main' });
+        if (video.paused) throw new Error('The wallpaper stands still beside the main part');
+        const { cssText } = shell.style;
+        Object.assign(shell.style, { position: 'fixed', inset: 0, margin: 0 });
+        await settle(() => video.paused, 'The wallpaper went on behind a main part that fills the window');
+        // The video of the work can stand still while the side part opens. It tells nothing then.
+        const movie = shell.querySelector('[data-minecodex-layer="mainPart"] video');
+        movie.pause();
+        await new Promise(done => setTimeout(done, 400));
+        if (!video.paused || !movie.paused) throw new Error('A pause of the work changed what is visible');
+        shell.style.cssText = cssText;
+        await settle(() => !video.paused, 'The wallpaper stayed still beside the main part');
+        if (!movie.paused) throw new Error('The video of the work was meant to stand still');
+        await entry.apply(scene('broken', {}, `mp4;base64,${videoFixture.slice(0, 400)}`));
+        await settle(() => shell.querySelector('[data-minecodex-layer="broken"] video').error, 'The broken video was accepted');
+        if (video.paused) throw new Error('A video that cannot be shown keeps the wallpaper still');
+        entry.dispose();
         await entry.apply(work('videoCleanup'));
         wallpaperState().cleanup();
         if (video.isConnected || !video.paused || video.hasAttribute('src') || overlays().length !== 1) {
@@ -1520,7 +1579,7 @@ fixture: try {
           handoffFailure: true, delayedShellRespectsRoute: true, hiddenShellRefreshWithoutFrames: true, desktopChatSignals: true,
           desktopChatCancelledTurn: cancelledTurn, desktopChatBackgroundCompletion: backgroundCompletion };
       } finally { entry.dispose(); wallpaperState()?.cleanup(); shell.remove(); }
-    }, { png, wallpaperCss, wallpaperTemplate, videoFixture });
+    }, { png, wallpaperCss, wallpaperTemplate, videoFixture, webmFixture, soundFixture });
     bundleEntry.qualityCadence = qualityCadence;
     await page.emulateMedia({ reducedMotion: 'reduce' });
     if (process.env.MINECODEX_BUNDLE_ONLY === '1') {

@@ -50,10 +50,13 @@ foreach($mode in 'cancel','error','empty'){
   $timer=[pscustomobject]@{}
   $timer|Add-Member ScriptMethod Stop {}
   $controls=@{WorkOverlay=@{Visibility='Visible'};WorkProgress=@{Value=48};StatusText=@{Text=''}}
-  $script:SkinManager=@{Busy=$true;PendingOperation='Apply';Controls=$controls;Timer=$timer;Async=@{IsCompleted=$true};
+  $script:SkinManager=@{Busy=$true;PendingOperation='Apply';ProbePause=120;Controls=$controls;Timer=$timer;Async=@{IsCompleted=$true};
     Queue=[Collections.Concurrent.ConcurrentQueue[string]]::new();Worker=$worker;Runspace=$worker}
   Complete-DynamicManagerWork
   if($script:SkinManager.Busy -or $controls.WorkOverlay.Visibility -ne 'Collapsed' -or $controls.WorkProgress.Value -eq 100){throw 'Unsuccessful apply did not release its overlay'}
+  # The checks of the connection have become rare while Codex showed no window. After an operation they start over.
+  $next=($script:SkinManager.ConnectionProbeAfter-[datetime]::UtcNow).TotalSeconds
+  if($script:SkinManager.ProbePause -ne 15 -or $next -gt 15 -or $next -lt 5){throw "The next check after an operation comes in $next s, then every $($script:SkinManager.ProbePause) s"}
   if($mode -eq 'cancel' -and $script:notice -ne 'Info'){throw 'A cancelled apply became a false failure'}
   if($mode -eq 'error' -and $script:notice -ne 'real failure'){throw 'Cancellation hid an actual worker error'}
   if($mode -eq 'empty' -and (!$script:notice -or $script:notice -eq 'Info')){throw 'Unexplained worker errors must still fail'}

@@ -78,6 +78,12 @@ public static class GuardFixture {
   if ([CodexPage.LaunchGuardProbe]::WaitForNewProcess('GuardFixture', [int[]]@($before + $script:fixture.Id), 320, 100)) {
     throw 'Existing process caused a busy loop'
   }
+  # Every sign-in session has a csrss of its own. The ones of other people are no news.
+  $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $all = @(Get-Process csrss); $mine = @($all | Where-Object SessionId -eq $session | ForEach-Object Id)
+  if (!$mine.Count -or $mine.Count -eq $all.Count) { throw 'This check needs two sessions' }
+  if ((@([CodexPage.LaunchGuardProbe]::CurrentIds('csrss') | Sort-Object) -join ',') -ne (@($mine | Sort-Object) -join ',')) { throw 'Programs of other people were listed' }
+  if ([CodexPage.LaunchGuardProbe]::WaitForNewProcess('csrss', [int[]]$mine, 320, 100)) { throw 'The wait ended at once for a program of somebody else' }
   $stale = [pscustomobject]@{ProcessId=$record.ProcessId;CreationDate=$record.CreationDate.AddSeconds(-1);ExecutablePath=$exe}
   if ((Stop-DreamSkinUnconnectedCodex -Process $stale -Processes @()) -or $script:fixture.HasExited -or $script:stops) {
     throw 'Stale fixture identity accepted'

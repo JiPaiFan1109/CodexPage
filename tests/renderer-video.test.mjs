@@ -39,6 +39,40 @@ test('local video attaches without a navigated iframe, pauses when hidden, and f
   assert.ok(f.revoked.includes('blob:app://-/fixture'));
 });
 
+test('a video behind a work that fills the window stands still, however it came to be there', async () => {
+  const f = makeFixture();
+  const seek = f.document.querySelector;
+  let wall = true;
+  f.document.querySelector = selector => selector === 'video[data-minecodex-wall]' ? wall && {} : seek(selector);
+  vm.runInNewContext(f.payloadFor({video:{url:'http://127.0.0.1:4567/'+'a'.repeat(64)+'/video.mp4'}}),f.context);
+  const state = f.window.__CODEX_DREAM_SKIN_STATE__, video = state.videoFrame;
+  const changed = f.listeners.get('document:minecodex-wall'), tick = [...f.intervals.values()][0].callback;
+  state.videoBlobUrl = 'blob:fixture-video'; state.attachVideoBlob(state.videoBlobUrl);
+  assert.equal(video.playCalls, 0, 'a covered video was started');
+  wall = false; changed();
+  assert.equal(video.paused, false, 'the video stayed still without the work');
+  // The work came back, but the page never heard of it.
+  wall = true; tick();
+  assert.equal(video.paused, true, 'the video plays on behind the work');
+  f.document.hidden = true; f.listeners.get('document:visibilitychange')();
+  f.document.hidden = false; f.listeners.get('document:visibilitychange')();
+  assert.equal(video.playCalls, 1, 'the returning window started a covered video');
+  // Covered again before its first picture: the browser rejects that play() with an AbortError.
+  const states = [], mark = f.root.setAttribute;
+  f.root.setAttribute = (name, value) => { if (name === 'data-dream-video-state') states.push(value); mark(name, value); };
+  for (const [name, expected] of [['AbortError', []], ['NotSupportedError', ['error']]]) {
+    video.play = () => Promise.reject(Object.assign(new Error(name), { name }));
+    wall = false; changed();
+    await new Promise(setImmediate);
+    assert.deepEqual(states.splice(0), expected, name);
+  }
+  // Another copy of the file takes the place of the one that failed, still behind the work.
+  wall = true; state.attachVideoBlob('blob:another-copy');
+  assert.deepEqual([states, video.paused], [['loading'], true], 'the failure of the first file outlived it');
+  state.cleanup();
+  assert.equal(f.listeners.has('document:minecodex-wall'), false);
+});
+
 import { createHash } from 'node:crypto';
 import { applyToSession } from '../engine/scripts/injector.mjs';
 

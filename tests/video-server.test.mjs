@@ -51,6 +51,25 @@ test('loopback server serves exact bytes, HEAD, ranges and rejects invalid reque
   }
 });
 
+test('a port that browsers refuse is given back', async t => {
+  const { address } = http.Server.prototype;
+  const { mock: listens } = t.mock.method(http.Server.prototype, 'listen');
+  t.mock.method(http.Server.prototype, 'address', function () {
+    const refused = [6000, 10080][listens.callCount() - 1];
+    return { ...address.call(this), ...(refused && { port: refused }) };
+  });
+  const { server, bytes } = await fixture(t);
+  assert.equal(listens.callCount(), 3);
+  assert.deepEqual(Buffer.from(await (await fetch(server.url)).arrayBuffer()), bytes);
+});
+
+test('a video server that gets no other port says so instead of playing to nobody', async t => {
+  const { address } = http.Server.prototype, { mock: closes } = t.mock.method(http.Server.prototype, 'close');
+  t.mock.method(http.Server.prototype, 'address', function () { return { ...address.call(this), port: 6000 }; });
+  await assert.rejects(fixture(t), /ports that browsers refuse/);
+  assert.equal(closes.callCount(), 10);
+});
+
 test('malformed URL returns 400 and the server remains usable', async t => {
   const { server } = await fixture(t);
   const status = await new Promise((resolve, reject) => {

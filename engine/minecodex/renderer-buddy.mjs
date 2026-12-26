@@ -7,12 +7,6 @@ import '../../prototypes/minecodex-host/live-buddy.js';
 export function mountCompanion(body, layer, bitmap, scene, budget, positions = new Map()) {
   const doc = body.ownerDocument;
   const view = doc.defaultView;
-  const pixels = bitmap?.width * bitmap?.height;
-  // Large sheets still get the regular sprite renderer. Bound both the alpha
-  // masks and per-frame work for imported themes with many duplicate layers.
-  if (!pixels || pixels > 2048 * 2048 || pixels > budget.pixels || !budget.buddies) return null;
-  budget.pixels -= pixels;
-  budget.buddies--;
   const button = doc.createElement('button');
   button.type = 'button';
   button.setAttribute('data-minecodex-buddy', '');
@@ -30,8 +24,6 @@ export function mountCompanion(body, layer, bitmap, scene, budget, positions = n
   if (!actor.ready) {
     actor.dispose();
     button.remove();
-    budget.pixels += pixels;
-    budget.buddies++;
     return null;
   }
   if (!positions.has(layer.id)) positions.set(layer.id, {});

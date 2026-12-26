@@ -35,8 +35,12 @@ function Get-DynamicUserFailure {
   $catalog=Get-DynamicMessageCatalog;$entry=$null
   if($explicit){$entry=$catalog|Where-Object Code -eq $explicit|Select-Object -First 1}
   if(-not $entry){
-    # A failed rollback must not be hidden behind its initial connection error.
-    if(($messages -join ' ') -match '旧配置已恢复，但重新应用失败'){$entry=$catalog|Where-Object Code -eq 'B08'|Select-Object -First 1}
+    # A failed rollback must not be hidden behind its initial connection error. When
+    # Codex did not close, that comes first: nothing else helps before it is closed.
+    if(($messages -join ' ') -match '旧配置已恢复，但重新应用失败(.*codex-close-failed)?'){
+      $code=if($Matches[1]){'B10'}else{'B08'}
+      $entry=$catalog|Where-Object Code -eq $code|Select-Object -First 1
+    }
   }
   if(-not $entry -and $http){
     $key=if($http -eq 404){'G11-404'}elseif($http -ge 500){'G11-500'}else{'G11'}

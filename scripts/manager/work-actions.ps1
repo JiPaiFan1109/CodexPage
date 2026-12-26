@@ -20,21 +20,14 @@ function Import-DynamicWorkCatalog {
 
 function New-DynamicWorkDialog {
   param([string]$Action,$Item,[string]$Prefill)
-  $ui=$script:SkinManager
-  $name=if($Action -eq 'Rename'){$Item.Name}else{$Prefill}
-  $dialog=New-DynamicRenameWindow -Owner $ui.Window -Name $name
-  $dialog.Title=if($Action -eq 'Rename'){'重命名作品'}else{'导入 CodexPage 码'}
-  $dialog.Content.Children[0].Text=$dialog.Title
-  $dialog.Content.Children[1].Content=if($Action -eq 'Rename'){'作品名称'}else{'CodexPage 码'}
-  if($Action -eq 'Adopt'){$dialog.Content.Children[3].Children[1].Content='导入作品';$dialog.Tag.MaxLength=65536}
-  else{$dialog.Tag.MaxLength=60}
-  return $dialog
+  if($Action -eq 'Rename'){return New-DynamicTextDialog $script:SkinManager.Window $Item.Name Work}
+  New-DynamicTextDialog $script:SkinManager.Window $Prefill Code
 }
 
 function Get-DynamicWorkDialogInput {
   param([string]$Action,$Item,[string]$Prefill)
   $dialog=New-DynamicWorkDialog $Action $Item $Prefill
-  if($dialog.ShowDialog() -eq $true){return $dialog.Tag.Text.Trim()}
+  if(Show-DynamicManagerDialog $dialog){return $dialog.Tag.Text.Trim()}
 }
 
 function Invoke-DynamicWorkAction {
@@ -56,7 +49,7 @@ function Invoke-DynamicWorkAction {
   Close-DynamicStudioMenus
   if($Action -in 'Adopt','Rename' -and !$InputText){
     $InputText=Get-DynamicWorkDialogInput $Action $Item $Prefill
-    if(!$InputText){return}
+    if(!$InputText -or !(Test-DynamicDialogReady)){return}
   }
   $c=$ui.Controls
   $card=$c.WallpaperList.SelectedItem
@@ -129,7 +122,7 @@ function Invoke-DynamicWorkAction {
         $choice=Show-MineCodexShareDialog -Owner $ui.Window -Name $Item.Name -Info $info
         # Leave the switch so cancellation also drains queued notices and handoff.
         if(!$choice){$cancelled=$true;break}
-        Show-DynamicManagerProgress '正在生成分享码…'
+        Show-DynamicManagerProgress '正在生成 CodexPage 码…'
         $refresh=$true
         Show-DynamicWorkTransfer '取消上传'
         $result=& $hostView.ShareWork $Item.Work $choice $progress $shouldStop
@@ -137,7 +130,7 @@ function Invoke-DynamicWorkAction {
         if($ui.WorkTransfer.Cancel){throw [OperationCanceledException]::new('已取消。')}
         Complete-DynamicWorkTransfer
         Set-MineCodexClipboardText ([string]$result.code)
-        $message='CodexPage 码已复制。对方可从「导入」菜单导入作品。'
+        $message='CodexPage 码已复制。朋友点「导入 CodexPage 码」，粘贴并确认，就能得到这件作品。'
       }
       'Rename'{
         $null=& $hostView.RenameWork $Item.Work $InputText

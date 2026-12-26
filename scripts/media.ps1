@@ -316,9 +316,10 @@ function Invoke-DynamicBackgroundTransaction {
       if ($hadVideo) { Copy-Item -LiteralPath (Join-Path $backup 'video-theme.json') -Destination $video -Force } else { Remove-Item -LiteralPath $video -Force -ErrorAction SilentlyContinue }
       Remove-DynamicRollbackSnapshot -Backup $backup -Root $root
     } finally { Exit-DreamSkinOperationLock -Mutex $lock }
-    # Consent was refused before the engine changed the running session.
+    # Consent was refused, or Codex did not close, before the engine changed the running session.
+    # Or Windows does not let it open Codex, and would not for the previous wallpaper either.
     # Restoring its files is sufficient; applying again would ask to restart twice.
-    if(Test-DynamicOperationCancelled $failure.Exception){throw $failure}
+    if((Test-DynamicOperationCancelled $failure.Exception) -or $failure.Exception.Message -match 'codex-close-failed|cdp-direct-access-denied'){throw $failure}
     try { & $Apply } catch { throw "新背景应用失败：$failure；旧配置已恢复，但重新应用失败：$_。请使用打开 Codex 重试。" }
     throw $failure
   }
@@ -416,7 +417,9 @@ function Invoke-DynamicEngine {
   if (-not $Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled') {
     throw [OperationCanceledException]::new('已取消操作，原有外观未改变。')
   }
-  if ($result.outcome -eq 'pending' -and $ConnectionOnly -and $process.ExitCode -eq 0) { return }
+  # Nobody is signed in to Codex: what was chosen stays, and appears after that.
+  $signIn = $result.category -eq 'sign-in-required' -and -not $Restore
+  if ($result.outcome -eq 'pending' -and ($ConnectionOnly -or $signIn) -and $process.ExitCode -eq 0) { return }
   if ($result.outcome -ne 'success') {
     if ($Restore) { throw ('恢复未完成：' + $result.category) }
     throw ('应用失败：' + $result.category)

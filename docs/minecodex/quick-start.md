@@ -2,27 +2,29 @@
 
 [返回首页](../../README.md) · [English](quick-start.en.md)
 
-[下载 Windows 安装版](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe)，打开 MineCodex。安装版可以直接生成分享码，无需另行申请或填写上传钥匙。
+[下载 Windows 安装版](https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe)，打开 MineCodex。安装版可以直接分享 CodexPage 码，无需另行申请或填写上传钥匙。
 
 ## 先玩一次《海上来信》
 
-点右上角 **导入 → 导入 CodexPage 码**，粘贴下面这枚码，再点「导入作品」。
+先复制下面的码，再点标题栏的 **「导入 CodexPage 码」**。核对自动填入的码，输入框为空时手动粘贴。点「导入 CodexPage 码」确认，作品会保存在「我的创作」。
 
-![图片、视频和 CodexPage 码的导入入口](../images/import-4.1.png)
+也可以打开「导入」菜单，点第一行的「导入 CodexPage 码」。
 
 ```text
 CP-B9HJX2999QGZDG
 ```
 
+![标题栏的按钮和「导入」菜单第一行都可以导入 CodexPage 码](../images/import-4.4.png)
+
 双击导入的作品进入编辑器。试试在左边拖动时钟，在「模块 → 问候」里换一句欢迎语，再点右上角的「预览」。想把改好的作品用在自己的界面上，点「应用到 Codex」。如果提示重启，请先保存当前工作。
 
-![在我的创作中选择本机作品，继续编辑或应用到 Codex](../images/creations-4.1.png)
+![在我的创作中选择本机作品，继续编辑或应用到 Codex](../images/creations-4.4.png)
 
 ## 从一个主题开始
 
 在「全部主题」点「主题」即可查看 13 套预设。选中卡片后点「下载主题」，下载并校验完成后双击打开。安装包只带目录和封面，标有「示意封面」的图片与实际效果不同。删除本地副本后还能重新下载原作，旧副本里的编辑不会恢复。
 
-![在全部主题中筛选主题并下载](../images/library-4.1.png)
+![在全部主题中筛选主题并下载](../images/library-4.4.png)
 
 不想套用主题时，点「新建作品」。先选背景，再按需要调高右侧的复杂度。
 
@@ -59,7 +61,7 @@ CP-B9HJX2999QGZDG
 
 ## 把作品发给朋友
 
-1. 回到「我的创作」，右键点击本地作品，选择「分享作品」。
+1. 回到「我的创作」，选中本机作品，点大图右上角的「分享 CodexPage 码」。也可以右键作品，选择同名菜单项。
 2. 检查作品、图片和视频，作者署名可以留空。点击「上传并复制 CodexPage 码」。
 3. 把码发给朋友。对方用「导入 CodexPage 码」打开的是独立副本。之后的新改动需要重新生成码才能分享。
 

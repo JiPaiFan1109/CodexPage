@@ -15,14 +15,15 @@ try{
   Complete-DynamicManagerConfirmation $true
   if($CaptureDirectory){[void][IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($CaptureDirectory))}
   foreach($size in @(@(1440,840),@(900,525))){
-    foreach($state in @('missing','locate','disconnected','loading','failure','connected','waiting-visible','rendering-unverified')){
+    foreach($state in @('missing','locate','disconnected','loading','failure','connected','waiting-visible','waiting-sign-in','rendering-unverified')){
       $controls.ConfirmationOverlay.Visibility='Collapsed'
       $script:SkinManager.Connection.Available=$state -notin @('missing','locate')
-      $script:SkinManager.Connection.Connected=$state -in @('connected','waiting-visible','rendering-unverified')
+      $script:SkinManager.Connection.Connected=$state -in @('connected','waiting-visible','waiting-sign-in','rendering-unverified')
       $script:SkinManager.Connection.Reason=$state
       Set-DynamicConnectionChecking $false
-      if($state -eq 'waiting-visible'){
-        Assert ($controls.ConnectionLabel.Text -eq '已连接 Codex' -and $controls.ConnectionDetail.Text -eq '等待窗口显示') 'Pending connection needs distinct copy'
+      if($state -in 'waiting-visible','waiting-sign-in'){
+        $detail=if($state -eq 'waiting-visible'){'等待窗口显示'}else{'等待进入主界面'}
+        Assert ($controls.ConnectionLabel.Text -eq '已连接 Codex' -and $controls.ConnectionDetail.Text -eq $detail) 'Pending connection needs distinct copy'
         Assert ($controls.ConnectionBadgeText.Text -ne [string][char]0x2713) 'Pending must not show success tick'
       }
       if($state -eq 'locate'){Show-DynamicCodexLocateDialog}

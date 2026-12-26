@@ -145,7 +145,75 @@ try{
     foreach($text in '送你一件作品：cp-7k2qx9m4abcdef。',' MC1.abc_-1 '){Assert (Invoke-DynamicManagerPaste ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,$text))) ('Code ignored: '+$text)}
     Assert (($prompted -join ' ') -ceq 'Adopt||CP-7K2QX9M4ABCDEF Adopt||MC1.abc_-1') ('Wrong prompts: '+($prompted -join ' '))
     Assert (!(Invoke-DynamicManagerPaste ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,'words'))) -and $prompted.Count -eq 2) 'Any text opened the prompt'
-    Assert ((New-DynamicWorkDialog Adopt $null 'CP-7K2QX9M4ABCDEF').Tag.Text -ceq 'CP-7K2QX9M4ABCDEF') 'The code was not filled in'
+    foreach($text in 'private text','CP-7K2QX9M4ABCDEF CP-7K2QX9M4ABCDEG',('MC1.'+('x'*65533))){
+      Assert (!(Get-DynamicClipboardCode ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,$text)))) 'Unrelated, ambiguous or oversize clipboard contents were prefilled'
+    }
+    $legacy='MC1.abc-CP-7K2QX9M4ABCDEF-xyz'
+    Assert ((Get-DynamicClipboardCode ([Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,$legacy))) -ceq $legacy) 'Extracted a nested cloud code from a legacy code'
+    # This fits on the clipboard. Comparing every pair used to take several seconds.
+    $many=(1..3600|ForEach-Object {'CP-{0:D14}' -f $_}) -join ' '
+    $elapsed=Measure-Command {$result=Get-MineCodexCloudCode $many}
+    Assert (!$result -and $elapsed.TotalSeconds -lt 2) "Slow or ambiguous recognition: $elapsed"
+    $dialog=New-DynamicWorkDialog Adopt $null 'CP-7K2QX9M4ABCDEF'
+    try{
+      $field=$dialog.Tag;$ok=$dialog.Content.Children[3].Children[1]
+      Assert ($field.Text -ceq 'CP-7K2QX9M4ABCDEF' -and $field.Name -eq 'CodeInput') 'The code was not filled in'
+      Assert (!$field.AcceptsReturn -and $ok.IsDefault) 'Enter must confirm the import'
+      $first='CP-7K2QX9M4ABCDEF';$second='CP-7K2QX9M4ABCDEG'
+      foreach($sample in @(
+        @("送你一件作品`r`ncp7k2qx9m4abcdef。",$first),@(" `n$legacy`r`n",$legacy),
+        @("$first`ncp7k2qx9m4abcdef",$first),@("a`rb`nc`r`nd",'a b c d'),
+        @("$first`r`n$second","$first $second"),@("$legacy`n$second","$legacy $second"),@("MC1.abc`nMC1.def",'MC1.abc MC1.def')
+      )){
+        $data=[Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,$sample[0])
+        $paste=[Windows.DataObjectPastingEventArgs]::new($data,$false,[Windows.DataFormats]::UnicodeText)
+        $field.RaiseEvent($paste)
+        # WPF inserts this text after Pasting, with its usual selection, length limit and undo.
+        $value=$paste.DataObject.GetData($paste.FormatToApply)
+        Assert (!$paste.CommandCancelled -and $value -ceq $sample[1]) "Wrong paste: $value"
+        $field.Text=$value
+        if($value -in "$first $second","$legacy $second",'MC1.abc MC1.def'){
+          $ok.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+          Assert ($null -eq $dialog.DialogResult -and $field.Text -ceq $value -and $dialog.Content.Children[1].Content -match '好几个码.*只留下一个') 'Multiple codes must stay editable with a clear explanation'
+          $field.Text=$first
+          Assert ($dialog.Content.Children[1].Content -notmatch '好几个码') 'Warning remained after editing'
+        }
+      }
+      $field.Text=' ';Assert (!$ok.IsEnabled) 'Empty ticket can be accepted'
+      $field.Text='MC1.'+('a'*65532)
+      $field.Measure([Windows.Size]::new(420,500));$field.Arrange([Windows.Rect]::new(0,0,420,136));$field.UpdateLayout()
+      Assert ($field.MaxLength -eq 65536 -and $field.Text.Length -eq 65536 -and $field.TextWrapping -eq 'Wrap' -and
+        $field.VerticalScrollBarVisibility -eq 'Auto' -and $field.ActualHeight -eq 112 -and $ok.IsEnabled -and $ok.IsDefault) 'Long code field or default action'
+    }finally{$dialog.Close()}
+
+    # Exercise both entry points through routed keys, without accessing the system clipboard.
+    $readCode=${function:Get-DynamicClipboardCode}
+    function Get-DynamicClipboardCode {return 'CP-7K2QX9M4ABCDEF'}
+    try{
+      $ui.Selected=@{Kind='Theme';Work=@{Id='ticket'};IsAvailable=$true}
+      Update-DynamicManagerButtons
+      Switch-DynamicStudioMenu Import
+      $window.UpdateLayout()
+      foreach($button in $c.HeaderImportCodeButton,$c.ImportCodeButton,$c.HeroShareButton){
+        Assert ($button.IsTabStop -and $button.Focusable -and $button.IsEnabled -and $button.IsVisible -and $button.ToolTip) ('Inaccessible ticket '+$button.Name)
+        $expect=if($button -eq $c.HeroShareButton){'Share||'}else{'Adopt||CP-7K2QX9M4ABCDEF'}
+        foreach($key in 'Return','Space'){
+          $prompted.Clear()
+          foreach($eventType in [Windows.Input.Keyboard]::KeyDownEvent,[Windows.Input.Keyboard]::KeyUpEvent){
+            $eventArgs=[Windows.Input.KeyEventArgs]::new([Windows.Input.Keyboard]::PrimaryDevice,[Windows.PresentationSource]::FromVisual($button),0,[Windows.Input.Key]$key)
+            $eventArgs.RoutedEvent=$eventType;$button.RaiseEvent($eventArgs)
+          }
+          Assert ($prompted.Count -eq 1 -and $prompted[0] -ceq $expect) ($button.Name+' '+$key+' action: '+($prompted -join ','))
+        }
+      }
+      $prompted.Clear()
+      $c.ContextShareButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+      Assert ($prompted.Count -eq 1 -and $prompted[0] -ceq 'Share||') 'Cover and menu actions diverge'
+    }finally{
+      ${function:Get-DynamicClipboardCode}=$readCode
+      Close-DynamicStudioMenus
+      $ui.Selected=$c.WallpaperList.SelectedItem.Item
+    }
   }finally{${function:Invoke-DynamicWorkAction}=$prompt;$ui.Workspace=$previous}
 
   # A choice made while something else runs is explained instead of disappearing.

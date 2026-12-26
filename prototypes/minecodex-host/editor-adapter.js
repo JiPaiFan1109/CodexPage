@@ -91,6 +91,7 @@
     }
     if (data.type === 'host.theme') applyAppearance(data.payload);
     if (data.type === 'host.reducedMotion') applyMotion(data.payload.reducedMotion);
+    if (data.type === 'host.visibility') setUnseen(!data.payload.visible);
     if (data.type === 'host.requestClose') void saveForWindowClose(data.payload.token);
     if (data.type === 'host.closeCancelled') {
       windowClosing = false;

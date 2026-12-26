@@ -64,6 +64,7 @@ export async function openAdapter(answer = () => ({ ok: true }), { probe = async
       for (const _ of names) await settle();
     },
     async askToClose() { tell('host.requestClose', { token: 't' }); await settle(); },
+    async see(visible) { tell('host.visibility', { visible }); await settle(); },
     // The user answered the question of the window with “no”.
     async stay() { tell('host.closeCancelled', {}); await settle(); } };
 }

@@ -311,17 +311,20 @@ test('a renderer that cannot be read once is tried again', async t => {
     log: message => { logs.push(message); }, now: () => clock,
   });
   const sessions = new Map([['a', { closed: false }]]);
-  const sync = async () => {
+  // Reading the files can take longer on a busy computer.
+  const sync = async (done = () => true) => {
     await controller.sync(sessions, false);
-    await new Promise(resolve => setTimeout(resolve, 30));
+    const deadline = Date.now() + 3000;
+    do await new Promise(resolve => setTimeout(resolve, 30));
+    while (!done() && Date.now() < deadline);
   };
-  await sync();
+  await sync(() => logs.length);
   assert.equal(logs.length, 1);
   await writeFile(bundlePath, '/* late */');
   await sync();
   assert.equal(mounts, 0);
   clock = 30000;
-  await sync();
+  await sync(() => mounts);
   assert.equal(mounts, 1);
   await sync();
   assert.equal(mounts, 1);

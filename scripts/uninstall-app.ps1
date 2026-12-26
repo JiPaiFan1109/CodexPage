@@ -8,7 +8,21 @@ function Invoke-DynamicUninstallRestore {
   $hasTheme=(Test-Path -LiteralPath (Join-Path $InstallRoot 'video-theme.json')) -or (Test-Path -LiteralPath (Join-Path $InstallRoot 'active-theme'))
   $hasSkin=(Test-Path -LiteralPath (Join-Path $InstallRoot 'state.json')) -or (Test-Path -LiteralPath (Join-Path $InstallRoot 'recovery-intent.json')) -or
     ($hasTheme -and -not (Test-Path -LiteralPath (Join-Path $InstallRoot 'paused')))
-  if(-not $hasSkin){return $true}
+  # A failed start can leave a profile open without a record. Silent uninstall skips the engine's check.
+  if(-not $hasSkin -or $Silent){
+    $ready=$false
+    try{
+      Initialize-DynamicMedia -InstallRoot $InstallRoot
+      $ready=$true
+      $open=Test-DreamSkinWallpaperCodexOpen -StateRoot $InstallRoot
+    }catch{
+      # A confirmed owner in another login always wins. Keep the old rules for an inconclusive check.
+      if($_.Exception.Data['DreamSkinStartCategory'] -eq 'restore-inspection-failed'){throw}
+      if($ready -and -not $hasSkin -and (Test-Path -LiteralPath (Join-Path $InstallRoot 'cdp-profile'))){throw}
+      $open=$false
+    }
+    if(-not $hasSkin -and -not $open){return $true}
+  }
   if($Silent){throw '请先在 CodexPage 恢复原始外观，再执行静默卸载。'}
   Initialize-DynamicMedia -InstallRoot $InstallRoot
   if((Invoke-DynamicEngine -StateRoot $InstallRoot -Restore) -ne $true){throw [OperationCanceledException]::new('已取消恢复，卸载已停止。')}

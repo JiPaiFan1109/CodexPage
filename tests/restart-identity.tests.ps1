@@ -8,6 +8,7 @@ $recycled=[pscustomobject]@{ProcessId=$a.ProcessId;ParentProcessId=5;ExecutableP
 function Get-CimInstance {
   param($ClassName,$Filter)
   if ($Filter -like 'ProcessId*'){return $script:b}
+  if ($script:unlisted){return}
   return $script:running
 }
 function Get-Process {
@@ -15,12 +16,13 @@ function Get-Process {
   $proc=@($script:running|Where-Object ProcessId -eq $Id)[0]
   if(!$proc){return}
   $t=if($script:reuseAtPin){$script:recycled.CreationDate}else{$proc.CreationDate}
-  $live=[pscustomobject]@{Id=$Id;Handle=999;Path=$proc.ExecutablePath;StartTime=$t;HasExited=$false;MainWindowHandle=[IntPtr]::Zero}
+  $live=[pscustomobject]@{Id=$Id;Handle=999;Path=$proc.ExecutablePath;StartTime=$t;Row=$proc;MainWindowHandle=[IntPtr]::Zero}
+  Add-Member -InputObject $live -MemberType ScriptProperty -Name HasExited -Value {$script:running -notcontains $this.Row}
   Add-Member -InputObject $live -MemberType ScriptMethod -Name Refresh -Value {$this.MainWindowHandle=[IntPtr]$(if($script:windows.Count){$script:windows[0]}else{0})}
   Add-Member -InputObject $live -MemberType ScriptMethod -Name CloseMainWindow -Value {
     $script:closed+=@($this.Id)
     $script:asked+=@($this.MainWindowHandle)
-    if($script:changeOnClose){$script:running=@($script:changeOnClose);$this.HasExited=$true}
+    if($script:changeOnClose){$script:running=@($script:changeOnClose)}
     return $true
   }
   Add-Member -InputObject $live -MemberType ScriptMethod -Name Dispose -Value {$script:disposed++}
@@ -38,7 +40,7 @@ function Start-Sleep {
 }
 function Stop-Process {
   param($Id,$InputObject,[switch]$Force)
-  if($InputObject){$script:pinnedStop=$true; $Id=$InputObject.Id; $InputObject.HasExited=$true}
+  if($InputObject){$script:pinnedStop=$true; $Id=$InputObject.Id}
   $script:killed+=@($Id);$script:running=@($script:running|Where-Object ProcessId -ne $Id)
 }
 function Initialize-Fixture {
@@ -55,6 +57,9 @@ function Initialize-Fixture {
   $script:tick=$false
   $script:slept=0
   $script:onSleep=$null
+  $script:unlisted=$false
+  $script:looks=0
+  $script:seenFrom=[int]::MaxValue
 }
 # Another window opens during the graceful wait. The old approval must not
 # transfer to it, even if the executable belongs to the same Store package.
@@ -88,7 +93,18 @@ if(!$blocked -or !$closed.Count -or $killed.Count -or $disposed -ne 1){throw 'A 
 
 # Codex 26.1215 only hides its last window when it is closed. $visible and $owned
 # answer for the main process, $tick runs the clock on the time spent waiting.
-function Test-DreamSkinProcessHasVisibleWindow {param($ProcessId);if($script:probeFails){throw 'No probe'};return $script:visible}
+function Test-DreamSkinProcessHasVisibleWindow {
+  param($ProcessId)
+  if($script:probeFails){throw 'No probe'}
+  if($script:onceAtDeadline -and $script:slept -ge 15){
+    $script:onceAtDeadline=$false
+    if($script:seenAs -eq 'unknown'){throw 'No probe'}
+    return $true
+  }
+  # $visible can be a number: only that process has a window on screen. From one look on, there is one in any case.
+  if(++$script:looks -ge $script:seenFrom){if($script:seenAs -eq 'unknown'){throw 'No probe'};return $true}
+  return $script:visible -eq $true -or ($script:visible -is [int] -and $script:visible -eq $ProcessId)
+}
 function Test-DreamSkinProcessOwnsWindow {param($ProcessId,$Unknown=$true);if($null -eq $script:owned){return $Unknown};return $script:owned}
 $renderer=[pscustomobject]@{ProcessId=211114;ParentProcessId=$a.ProcessId;ExecutablePath=$codex.Executable;CreationDate=$then.AddSeconds(1);CommandLine='fixture.exe --type=renderer'}
 $late=[pscustomobject]@{ProcessId=211115;ParentProcessId=$a.ProcessId;ExecutablePath=$codex.Executable;CreationDate=$then.AddSeconds(9);CommandLine='fixture.exe --type=utility --lang=en'}
@@ -127,6 +143,40 @@ Invoke-CloseCase 'A window that stays' $true $true $whenHidden $null {param($fai
 $probeFails=$true
 Invoke-CloseCase 'Unknown window state' $false $true $whenHidden $null $waited
 $probeFails=$false
+# The window can come back at any moment. Whichever look is the last one before a process is stopped, it saw no window.
+foreach($seenAs in 'window','unknown'){
+  $script:onceAtDeadline=$true
+  Invoke-CloseCase "One $seenAs at the deadline" $false $false $whenHidden $null $waited
+  foreach($from in 1..16){
+    Initialize-Fixture
+    $script:onSleep={if($script:slept -gt 2 -and $script:slept -lt 14){$script:slept=14}}
+    $script:tick=$true;$script:running=@($script:a,$script:renderer);$script:visible=$false;$script:owned=$true
+    $script:seenFrom=$from;$stoppedAfter=$null
+    try{Stop-DreamSkinCodex -Codex $codex -ExpectedProcesses @($script:a,$script:renderer) -AllowForceWhenHidden;$stoppedAfter=$looks}catch{}
+    if($stoppedAfter -ge $from -or ($null -eq $stoppedAfter -and $killed.Count)){throw "The window was back at look $from ($seenAs), but Codex was stopped after look $stoppedAfter"}
+    if($null -eq $stoppedAfter -and $slept -lt 15){throw "Look $from ($seenAs) gave up after $slept s"}
+  }
+  if($null -eq $stoppedAfter){throw 'Nothing was ever stopped'}
+}
+Invoke-CloseCase 'On screen all the time but for one wrong answer' $true $false $whenHidden {$script:visible=($script:slept -ne 15)} {param($failure) $failure -match 'did not close within 15 seconds' -and $slept -ge 15 -and $slept -lt 16 -and !$killed.Count}
+Invoke-CloseCase 'Its last window went away late' $true $false $whenHidden {if($script:slept -ge 14.5){$script:visible=$false}} {param($failure) !$failure -and $slept -ge 16 -and $slept -lt 17 -and ($killed -join ',') -eq '211112,211114'}
+# A second main process that one of them has started, or whose parent had that number earlier.
+foreach($since in 1,-30){
+  $second=[pscustomobject]@{ProcessId=211117;ParentProcessId=$a.ProcessId;ExecutablePath=$codex.Executable;CreationDate=$then.AddSeconds($since);CommandLine='fixture.exe'}
+  Initialize-Fixture
+  $tick=$true;$visible=211117;$owned=$true;$running=@($a,$renderer,$second);$failure=$null
+  try{Stop-DreamSkinCodex -Codex $codex -ExpectedProcesses $running -AllowForceWhenHidden}catch{$failure="$_"}
+  if($failure -notmatch 'did not close within 15 seconds' -or $killed.Count){throw "A window of the second one was closed by force, stopped [$killed], $failure"}
+}
+# An empty type is not proof that this process has no window of its own.
+$typed=[pscustomobject]@{ProcessId=211118;ParentProcessId=5;ExecutablePath=$codex.Executable;CreationDate=$then;CommandLine='fixture.exe --type='}
+Initialize-Fixture
+$tick=$true;$visible=211118;$owned=$true;$running=@($typed);$failure=$null
+try{Stop-DreamSkinCodex -Codex $codex -ExpectedProcesses $running -AllowForceWhenHidden}catch{$failure="$_"}
+if(!(& $waited $failure)){throw 'An unknown process type hid a visible window from the last check'}
+# Windows does not always list every process. The handle tells whether it has ended.
+Invoke-CloseCase 'Not listed for a moment' $false $true $whenHidden {$script:unlisted=$script:slept -lt 1} $approved
+Invoke-CloseCase 'Not listed any more' $true $true $whenHidden {$script:unlisted=$true} $waited
 Invoke-CloseCase 'Slow but normal exit' $false $false $force {if($script:slept -ge 6){$script:running=@()}} {param($failure) !$failure -and $slept -ge 6 -and !$killed.Count}
 Invoke-CloseCase 'Second Codex' $false $true $force {if(!$script:killed.Count){$script:running=@($script:a,$script:renderer,$script:b)}} {param($failure) (& $approved $failure) -and ($running.ProcessId -join ',') -eq '211113'}
 # Skydive, a component of Codex, opens an ordinary one a second or two after its own was ended.
@@ -139,13 +189,12 @@ Invoke-CloseCase 'Only a helper is left without permission' $false $false $none 
 # after the window was hidden. It ends together with the approved main process.
 function Stop-Process {
   param($Id,$InputObject,[switch]$Force)
-  $InputObject.HasExited=$true
   $script:killed+=@($InputObject.Id)
   $script:running=@($script:running|Where-Object ProcessId -ne $InputObject.Id)
   if($script:killed -contains $script:a.ProcessId -and !$script:lingering){$script:running=@($script:running|Where-Object ParentProcessId -ne $script:a.ProcessId)}
 }
 $lingering=$false
-Invoke-CloseCase 'New helper after closing' $false $true $whenHidden {if(!$script:killed.Count){$script:running=@($script:a,$script:renderer,$script:late)}} $approved
+Invoke-CloseCase 'New helper after closing' $false $true $whenHidden {if(!$script:killed.Count){$script:running=@($script:a,$script:renderer,$script:late)}} {param($failure) !$failure -and $slept -lt 5 -and ($killed -join ',') -eq '211112' -and !$running.Count}
 Initialize-Fixture
 $tick=$true;$visible=$false;$owned=$true
 $running=@($a,$renderer,$late)

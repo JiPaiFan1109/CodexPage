@@ -46,9 +46,9 @@ test('does not re-expand replacement text and omits invalid and hidden layers', 
   assert.equal(plan.layers[0].props.text, '{作品名} 示例 08:20');
 });
 
-// Draws the pictures of a scene on a page that only counts canvases. Live companions are offered their whole sheet.
+// Draws the pictures of a scene on a page that only counts canvases. Live companions get their whole sheet.
 class Picture { constructor(width, height) { Object.assign(this, { width, height }); } }
-function drawScene(layers, sizes) {
+function drawScene(layers, sizes, usable = () => true) {
   const canvases = [], live = [];
   const doc = { addEventListener() {}, removeEventListener() {}, createElement(tag) {
     const node = { ownerDocument: doc, nodeType: 1, dataset: {}, style: { setProperty() {}, removeProperty() {} },
@@ -66,11 +66,9 @@ function drawScene(layers, sizes) {
   const work = { v: 1, meta: {}, theme: {}, launch: { when: 'never' }, assets: Object.keys(sizes).map(id => ({ id, kind: 'image' })), layers };
   const plan = planAnimatedLayers(work, { scene: 'home', time: 'day', hostState: 'idle', now: new Date(0) });
   const mounted = mount(plan, doc.createElement('div'), { resolveBitmap: id => pictures.get(id),
-    mountCompanion(body, layer, bitmap, scene, budget) {
-      const pixels = bitmap.width * bitmap.height;
-      if (pixels > budget.pixels) return null;
-      budget.pixels -= pixels;
-      live.push(pixels);
+    mountCompanion(body, layer, bitmap) {
+      if (!usable(layer)) return null;
+      live.push(bitmap.width * bitmap.height);
       return () => {};
     } });
   const drawn = canvases.map(canvas => [canvas.width, canvas.height]);
@@ -94,15 +92,40 @@ test('a picture that many layers show makes all of them smaller instead of break
   assert.equal(drawScene([...shown(4, 'ap1'), ...shown(1, 'ap2')], { ap1: [2048, 2048], ap2: [1, 1] }).drawn.length, 5);
 });
 
-test('a live companion never takes the room of a picture that is drawn after it', () => {
-  const companion = { id: 'pet', type: 'sprite', props: { asset: 'ac1', cols: 1, rows: 1, frames: 1, live: true } };
-  const sizes = { ac1: [2048, 2048], ap1: [2048, 1152] };
+const companion = (id, asset, more) => ({ id, type: 'sprite', props: { asset, cols: 8, rows: 9, frames: 6, live: true, ...more } });
+const single = { cols: 1, rows: 1, frames: 1 };
+test('a live companion can be played with, however many pictures are beside it', () => {
+  const budget = 16 * 1024 * 1024, sheet = [1536, 1872];
   for (const order of [layers => layers, layers => layers.reverse()]) {
-    const few = drawScene(order([companion, ...shown(5, 'ap1')]), sizes);
+    const few = drawScene(order([companion('pet', 'ac1', single), ...shown(5, 'ap1')]), { ac1: [2048, 2048], ap1: [2048, 1152] });
     assert.deepEqual([few.live, few.drawn], [[2048 * 2048], Array(5).fill([2048, 1152])]);
-    // Without room for the whole sheet it is a still picture, and everything is there.
-    const many = drawScene(order([companion, ...shown(6, 'ap1')]), sizes);
-    assert.deepEqual([many.live, many.drawn.length], [[], 7]);
-    assert.ok(many.pixels <= 16 * 1024 * 1024, String(many.pixels));
+    // This fits to the last pixel: the lower half of the sprite sheet is drawn 644 pixels high, not 644.5.
+    const exact = drawScene(order([companion('pet', 'ac1'), ...shown(3, 'ap1'), companion('still', 'ap2', { cols: 1, rows: 2, frames: 1, live: false })]),
+      { ac1: sheet, ap1: [2048, 2048], ap2: [2048, 1289] });
+    assert.deepEqual([exact.live, exact.pixels], [[1536 * 1872], budget], exact.drawn.join(' '));
+    // Pictures that need more than what is left all become a little smaller.
+    for (const count of [5, 6, 40]) {
+      const many = drawScene(order([companion('pet', 'ac1'), ...shown(count, 'ap1')]), { ac1: sheet, ap1: [2048, 2048] });
+      assert.deepEqual([many.live, many.drawn.length, new Set(many.drawn.map(String)).size], [[1536 * 1872], count, 1]);
+      assert.ok(many.pixels <= budget && many.pixels > budget * .98, String(many.pixels));
+    }
   }
+});
+
+test('only so many companions are live that a quarter of the room stays for the pictures', () => {
+  const budget = 16 * 1024 * 1024, large = { ac1: [2048, 2048], ap1: [2048, 1152] };
+  const pets = (count, more) => Array.from({ length: count }, (_, i) => companion('pet' + i, 'ac1', more));
+  assert.equal(drawScene(pets(4), large).live.length, 4, 'Nothing else needs the room');
+  const beside = drawScene([...shown(2, 'ap1'), ...pets(4)], large);
+  assert.deepEqual([beside.live.length, beside.drawn.length], [3, 3]);
+  assert.ok(beside.pixels <= budget && beside.drawn[0][0] > 1900, beside.drawn.join(' '));
+  // A smaller one still fits after one that does not.
+  const mixed = drawScene([...pets(4), companion('small', 'ac2'), ...shown(4, 'ap1')], { ...large, ac1: [2048, 1800], ac2: [768, 936] });
+  assert.deepEqual([mixed.live, mixed.drawn.length], [[2048 * 1800, 2048 * 1800, 2048 * 1800, 768 * 936], 5]);
+  assert.ok(mixed.pixels <= budget && mixed.pixels > budget * .98, String(mixed.pixels));
+  // The fifth, one that is too large, and one that turns out to be empty are drawn like any other picture.
+  assert.deepEqual(['live', 'drawn'].map(key => drawScene(pets(5), { ac1: [768, 936] })[key].length), [4, 1]);
+  assert.deepEqual(['live', 'drawn'].map(key => drawScene(pets(1), { ac1: [4096, 1872] })[key].length), [0, 1]);
+  const empty = drawScene([...pets(2), ...shown(1, 'ap1')], large, layer => layer.id !== 'pet0');
+  assert.deepEqual([empty.live.length, empty.drawn], [1, [[256, 227], [2048, 1152]]]);
 });

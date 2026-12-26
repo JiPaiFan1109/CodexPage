@@ -295,27 +295,37 @@ const mediaMasks = {
   none: 'none', fadeb: 'linear-gradient(#000 55%, transparent)', fadel: 'linear-gradient(to left, #000 55%, transparent)',
   fadee: 'radial-gradient(#000 50%, transparent)', circle: 'radial-gradient(circle closest-side, #000 99%, transparent)',
 };
-// The part of a picture that a layer shows, and how much smaller than that it is drawn.
+// The part of a picture that a layer shows, and the size it is drawn at when there is room.
 function drawnSize(type, p, bitmap) {
   const sw = bitmap.width / (type === 'sprite' ? p.cols : 1);
   const sh = bitmap.height / (type === 'sprite' ? p.rows : 1);
-  return { sw, sh, ratio: Math.min(1, 2048 / Math.max(sw, sh)) };
+  const ratio = Math.min(1, 2048 / Math.max(sw, sh));
+  return { sw, sh, width: Math.max(1, Math.floor(sw * ratio)), height: Math.max(1, Math.floor(sh * ratio)) };
 }
-// Every picture layer has a canvas of its own, also when several show the same picture. When those of a scene need
-// more than the budget, all become smaller alike. What is left is for companions, which need their whole sheet.
+// Every picture layer has a canvas of its own, also when several show the same picture. Up to four live companions
+// get their whole sheet instead, which their gestures need, as long as a quarter of the budget stays for the others,
+// or all that they need. When these need more than what is left, all of them become smaller alike.
 function shareCanvases(layers, resolveBitmap, budget) {
   const areas = new Map();
-  let total = 0;
+  let room = 16 * 1024 * 1024, total = 0;
+  const quarter = room / 4;
   for (const layer of layers) {
     const bitmap = (layer.type === 'media' || layer.type === 'sprite') && layer.asset?.kind === 'image' ? resolveBitmap(layer.asset.id) : null;
     if (!bitmap) continue;
-    const { sw, sh, ratio } = drawnSize(layer.type, layer.props, bitmap);
-    areas.set(layer, sw * sh * ratio ** 2);
-    total += areas.get(layer);
+    const { width, height } = drawnSize(layer.type, layer.props, bitmap);
+    areas.set(layer, width * height);
+    total += width * height;
   }
-  budget.scale = Math.min(1, Math.sqrt(budget.pixels / total));
-  budget.pixels -= total * budget.scale ** 2;
-  budget.reserved = layer => (areas.get(layer) ?? 0) * budget.scale ** 2;
+  for (const [layer, area] of areas) {
+    if (!budget.mountCompanion || layer.type !== 'sprite' || !layer.props.live || budget.companions.size === 4) continue;
+    const { width, height } = resolveBitmap(layer.asset.id);
+    // Larger ones are refused by the companion itself (live-buddy.js).
+    if (width * height > Math.min(2048 * 2048, room - Math.min(quarter, total - area))) continue;
+    budget.companions.add(layer);
+    room -= width * height;
+    total -= area;
+  }
+  budget.scale = total > room ? Math.sqrt(room / total) : 1;
 }
 function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
   const doc = layer.ownerDocument;
@@ -328,9 +338,9 @@ function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
   const Bitmap = doc.defaultView.ImageBitmap;
   if (!Bitmap || !(bitmap instanceof Bitmap) || !bitmap.width || !bitmap.height) throw new TypeError('Expected an open ImageBitmap');
   const sprite = type === 'sprite';
-  const { sw, sh, ratio } = drawnSize(type, p, bitmap);
-  const width = Math.max(1, Math.floor(sw * ratio * budget.scale));
-  const height = Math.max(1, Math.floor(sh * ratio * budget.scale));
+  const { sw, sh, ...full } = drawnSize(type, p, bitmap);
+  const width = Math.max(1, Math.floor(full.width * budget.scale));
+  const height = Math.max(1, Math.floor(full.height * budget.scale));
   const canvas = doc.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -443,6 +453,17 @@ function prepareVideoPlayback(doc, videos) {
   }
 }
 
+// From which second of the scene nothing shows through a video or beside it: when its entrance
+// is over. Never while it moves, is see-through or has soft edges.
+function solidFrom({ opacity, rotate, kblur, blend, props }, track, reaction) {
+  const { frames, motion } = track ?? {};
+  if (opacity < 1 || rotate || kblur || blend !== 'normal' ||
+      props.fit === 'contain' || props.mask !== 'none' || props.radius || props.blur ||
+      ['pulse', 'bounce', 'shake', 'blur'].includes(reaction) ||
+      frames || (motion && (motion.parallax || !['none', 'flow'].includes(motion.loop)))) return Infinity;
+  return !motion || motion.enter === 'none' ? 0 : motion.delay + motion.ed;
+}
+
 function reactionFilter(reaction, accent) {
   return {
     dim: 'brightness(.5) saturate(.7)', glow: `brightness(1.3) drop-shadow(0 0 14px ${accent})`,
@@ -501,14 +522,7 @@ function buildLayer(doc, layer, resolveBitmap, budget, painters, animated, scene
     if (scene && type === 'media' && layer.asset?.kind === 'video') {
       prepareVideo(node, body, layer.asset, p, budget.videos, resolveVideo);
     }
-    let companion = null;
-    if (type === 'sprite' && p.live && layer.asset && budget.mountCompanion) {
-      // It takes its whole sheet in place of the canvas that was set aside for this layer.
-      const reserved = budget.reserved(layer);
-      budget.pixels += reserved;
-      companion = budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget);
-      if (!companion) budget.pixels -= reserved;
-    }
+    const companion = budget.companions.has(layer) ? budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget) : null;
     const paint = companion || (body.firstElementChild ? null : drawMedia(body, type, layer.asset, p, resolveBitmap, budget, scene?.state));
     if (animated && paint) painters.set(layer.id, paint);
   }
@@ -540,18 +554,41 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
   let playback;
   let stopClock = () => {};
   let currentVideos = [];
+  let wallpaperHidden = false;
   let disposed = false;
   let updating = false;
   // Cards survive re-renders (day and night, scene changes) so a half-typed task is kept.
   let todoCards = new Map();
   hosts.add(root);
 
+  // Behind a video that fills the window the wallpaper keeps its own one still (renderer-inject.js).
+  // Only a picture on screen counts, not sound alone. One that jumps back to its beginning still shows the last.
+  function markWalls() {
+    const { time } = readAnimationClock();
+    for (const { video, layer, solid } of currentVideos) {
+      const marked = video.hasAttribute('data-minecodex-wall');
+      // Its part of the window cuts it off. The main part is the whole window while the side one is closed.
+      const fills = [video, layer.parentElement].every(node => {
+        const { left, top, right, bottom } = node.getBoundingClientRect();
+        return left < 1 && top < 1 && right > view.innerWidth - 1 && bottom > view.innerHeight - 1;
+      });
+      video.toggleAttribute('data-minecodex-wall', fills && time >= solid && !video.error && video.videoWidth > 0 &&
+        video.readyState > (marked ? 0 : 1));
+    }
+    const hidden = currentVideos.some(({ video }) => video.hasAttribute('data-minecodex-wall'));
+    if (hidden === wallpaperHidden) return;
+    wallpaperHidden = hidden;
+    doc.dispatchEvent(new view.Event('minecodex-wall'));
+  }
+  // The sidebar can open while a video stands still, which has nothing to tell then.
+  const parts = view.ResizeObserver && new view.ResizeObserver(markWalls);
+
   function update(next, { carry = false, restartReaction = false } = {}) {
     if (disposed || updating) throw new Error('Static layer mount is unavailable');
     if (!plans.has(next)) throw new TypeError('Expected a plan from planLayers');
     updating = true;
-    const budget = { pixels: 16 * 1024 * 1024, canvases: [], particles: 300, particleLayers: 4, videos: [],
-      events: new AbortController(), buddies: 4, mountCompanion: renderer && next.scene !== 'launch' ? mountCompanion : null };
+    const budget = { canvases: [], particles: 300, particleLayers: 4, videos: [], companions: new Set(),
+      events: new AbortController(), mountCompanion: renderer && next.scene !== 'launch' ? mountCompanion : null };
     shareCanvases(next.layers, resolveBitmap, budget);
     let nextStop = () => {};
     const clock = carry ? readAnimationClock() : { time: 0, reactionStart: 0 };
@@ -666,8 +703,13 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
           item.assetId === entry.assetId && item.blob === entry.blob);
         // A clip that is already playing has made its entrance. Other layers of a new scene replay theirs.
         entry.entered = Boolean(entry.previous && (!carry || entry.previous.entered));
-        const actor = entry.entered && actors.find(({ node }) => node === entry.layer);
-        if (actor) actor.track.motion = { ...actor.track.motion, enter: 'none' };
+        const actor = actors.find(({ node }) => node === entry.layer);
+        if (actor && entry.entered) actor.track.motion = { ...actor.track.motion, enter: 'none' };
+        const layer = next.layers.find(({ id }) => id === entry.layer.dataset.minecodexLayer);
+        // A WebM video can have holes of its own. During the opening a layer comes in at its own time.
+        entry.solid = entry.blob.type === 'video/mp4' ? (animation?.launch ? actor.track.start : 0) +
+          solidFrom(layer, actor?.track, animation?.reactions.get(layer.id)) : Infinity;
+        for (const type of ['timeupdate', 'emptied', 'error']) entry.video.addEventListener(type, markWalls);
       }
       if (actors.length) {
         const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock, quality);
@@ -715,7 +757,10 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
       playback?.stop();
       playback = nextVideos;
       currentVideos = budget.videos;
+      parts?.disconnect();
+      for (const { layer } of currentVideos) parts?.observe(layer.parentElement);
       nextVideos.sync();
+      markWalls();
       releaseCanvases(currentCanvases);
       currentCanvases = budget.canvases;
       for (const [key, entry] of todoCards) if (!nextCards.has(key)) entry.dispose();
@@ -740,6 +785,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
     currentEvents?.abort();
     playback?.stop();
     stopClock();
+    parts?.disconnect();
     currentVideos = [];
     if (renderer && root.hasAttribute('popover')) {
       if (root.matches(':popover-open')) root.hidePopover();
@@ -747,6 +793,7 @@ export function mount(plan, root, { resolveBitmap = () => null, resolveVideo, on
     }
     for (const container of current) container.remove();
     current = [];
+    markWalls();
     releaseCanvases(currentCanvases);
     currentCanvases = [];
     for (const entry of todoCards.values()) entry.dispose();

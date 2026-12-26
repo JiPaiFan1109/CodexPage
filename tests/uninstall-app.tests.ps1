@@ -41,6 +41,21 @@ try{
   Assert (Test-Path (Join-Path $root 'paused')) 'Successful uninstall restore must persist inactive state for retained themes'
   function Invoke-DynamicEngine { throw 'Already restored appearance must not run the engine again' }
   Assert (Invoke-DynamicUninstallRestore -InstallRoot $root -Silent) 'Restored appearance with retained theme files should allow silent uninstall'
+  # A start that failed afterwards can have left its Codex open. Only the process tells.
+  function Test-DreamSkinWallpaperCodexOpen {param($StateRoot) return $StateRoot -eq $root}
+  $rejected=$false
+  try{Invoke-DynamicUninstallRestore -InstallRoot $root -Silent}catch{$rejected=$_.Exception.Message -match '恢复原始外观'}
+  Assert $rejected 'Silent uninstall removed the files of a Codex that is still open'
+  function Test-DreamSkinWallpaperCodexOpen {throw 'Cannot look'}
+  Assert (Invoke-DynamicUninstallRestore -InstallRoot $root -Silent) 'A restored installation could not be removed because Windows gave no answer'
+  $null=New-Item (Join-Path $root 'cdp-profile') -ItemType Directory
+  $rejected=$false
+  try{Invoke-DynamicUninstallRestore -InstallRoot $root -Silent}catch{$rejected=$_.Exception.Message -eq 'Cannot look'}
+  Assert $rejected 'An unverified wallpaper profile must not be removed'
+  & {
+    function Initialize-DynamicMedia {throw 'Missing media scripts'}
+    Assert (Invoke-DynamicUninstallRestore -InstallRoot $root -Silent) 'A leftover profile blocked uninstall of a damaged installation without active state'
+  }
   Set-Content (Join-Path $root 'recovery-intent.json') '{}'
   $rejected=$false
   try{Invoke-DynamicUninstallRestore -InstallRoot $root -Silent}catch{$rejected=$true}
@@ -82,13 +97,25 @@ try{
   foreach($path in "$unknown\runtime.zip","$unknown\keep.txt","$otherCache\memo.txt","$tools\download-manual.zip"){
     Assert ([IO.File]::ReadAllText($path) -ceq 'preserve') 'Unrelated media download content was removed'
   }
-  # The real helper process, the way the installer runs it. Only the scheduled task is replaced.
+  # Run the installer helper with a fake task and process list.
   $repo=Split-Path $PSScriptRoot -Parent
   $app=Join-Path $root 'app';$links=Join-Path $root 'links';$records=Join-Path $app 'backups/launch-entries'
   foreach($dir in "$app/engine",$links,$records){$null=[IO.Directory]::CreateDirectory($dir)}
   Copy-Item -LiteralPath (Join-Path $repo 'scripts') -Destination "$app/scripts" -Recurse
   Copy-Item -LiteralPath (Join-Path $repo 'engine/scripts') -Destination "$app/engine/scripts" -Recurse
   [IO.File]::WriteAllText("$app/engine/scripts/background-task.ps1","function Disable-DreamSkinBackgroundTask {throw 'fixture task failure'}")
+  # The CIM fallback must let a restored installation go while standalone ChatGPT runs.
+  $null=[IO.Directory]::CreateDirectory("$app/cdp-profile")
+  [IO.File]::AppendAllText("$app/scripts/media.ps1",@'
+
+function Get-CimInstance {throw 'Fixture offline'}
+function Get-Process {
+  param($Name)
+  if($Name -eq 'ChatGPT'){
+    [pscustomobject]@{SessionId=[Diagnostics.Process]::GetCurrentProcess().SessionId;Path='C:\ChatGPT\ChatGPT.exe'}
+  }
+}
+'@)
   function Write-FixtureLinks {
     $entries=foreach($name in 'first','second'){
       $file=Join-Path $links "$name.lnk";$backup=[guid]::NewGuid().ToString('N')+'.lnk'

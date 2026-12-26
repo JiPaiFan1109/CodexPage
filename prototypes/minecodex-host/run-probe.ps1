@@ -21,6 +21,7 @@
   [switch]$FixtureBlockedDownload,
   [switch]$FixtureManagerApply,
   [switch]$FixtureFileDrop,
+  [switch]$FixtureUnseen,
   [switch]$StartPresetGallery,
   [ValidateSet('gallery-giyu','gallery-shinobu','gallery-rengoku','gallery-mitsuri','gallery-muichiro',
     'gallery-obanai','gallery-sanemi','gallery-tengen','gallery-gyomei','bit','term','fortune','gallery-paddock',
@@ -57,6 +58,7 @@ if($FixtureManagerApply){
 }
 if($FixtureFileDrop -and (!$Smoke -or !$NodeRuntime -or $WorkRoot -or $ReuseEditorFiles)){throw 'Use a fresh editor smoke run for dropped files.'}
 if($FixtureBlockedDownload -and ($FixtureWindowClose -ne 'saved' -or $WorkRoot -or $ReuseEditorFiles)){throw 'Use the saved window-close fixture with a fresh profile.'}
+if($FixtureUnseen -and ($FixtureWindowClose -ne 'saved' -or $FixtureBlockedDownload -or $InManager -or $ManagerWindow)){throw 'Use the saved window-close fixture of a standalone editor.'}
 if($FixtureRuntime -and (!$Smoke -or $FixtureRuntime -cnotin 'missing','old')){throw 'Use missing or old runtime fixtures in a smoke run.'}
 if($FixtureSaveConflict -and (!$Smoke -or !$NodeRuntime -or $WorkId)){throw 'Conflict injection requires a fresh fixture work.'}
 $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -69,6 +71,11 @@ $dll=if($SdkDirectory){(Resolve-Path -LiteralPath $SdkDirectory).Path}else{Join-
 foreach($path in $app,$store){$null=New-Item -ItemType Directory -Path $path -Force}
 if(!$SdkDirectory){$null=New-Item -ItemType Directory -Path $dll -Force}
 Add-Type -AssemblyName System.IO.Compression.FileSystem,System.Drawing,System.Windows.Forms,PresentationFramework,PresentationCore,WindowsBase
+if(-not ('DynamicSkin.WindowCover' -as [type])){
+  # The manager has this type already. Only a standalone editor compiles it.
+  Add-Type -Path (Join-Path $repo 'scripts/manager-thumbnails.cs') -ReferencedAssemblies @([Windows.Controls.MediaElement].Assembly.Location,
+    [Windows.Media.ImageSource].Assembly.Location,[Windows.DependencyObject].Assembly.Location,[Windows.Markup.IQueryAmbient].Assembly.Location)
+}
 $palette=Get-Content -LiteralPath (Join-Path $repo 'scripts/manager-theme-palette.json') -Raw -Encoding UTF8|ConvertFrom-Json
 $tokens=@{bg='ThemeBrush37';card='ThemeSurface';line='ThemeFieldBorder';line2='ThemeField';ink='ThemeText';mute='MutedBrush';blue='ThemeBrush1';'blue-soft'='ThemeField'}
 $readAppearance={
@@ -631,8 +638,11 @@ chrome.webview.addEventListener('message', event => {
       $replies.queue.Clear()
       foreach($line in $waiting){
         $request=ConvertFrom-Json -InputObject (ConvertFrom-Json -InputObject $line).message
-        if($request.type -cin 'work.save','work.saveAsCopy'){& $refuseRequest $core $request.id}
-        else{$replies.queue.Enqueue($line)}
+        if($request.type -cin 'work.save','work.saveAsCopy'){
+          & $refuseRequest $core $request.id
+          # Nobody answers it any more, so the next attempt to close does not wait for it.
+          if($replies.saveId -ceq $request.id){$replies.saveId=$null}
+        }else{$replies.queue.Enqueue($line)}
       }
       $showFailure={
         try{
@@ -812,6 +822,22 @@ chrome.webview.addEventListener('message', event => {
       & $sendRequest $sender $source $message $null
     }.GetNewClosure()
     $core.add_WebMessageReceived($onWebMessage)
+    # WebView2 does not notice that its window is minimized or lies below others, and the page
+    # would go on drawing 60 times a second there. Tell it when nobody can see it.
+    $cover=[DynamicSkin.WindowCover]::new()
+    $pageSeen=@{now=$true}
+    $followWindow={
+      if(!$report.adapterReady -or $report.processFailed -or $report.editorClosed){return}
+      $visible=!$cover.Hides($layout,$mount)
+      if($pageSeen.now -eq $visible){return}
+      $pageSeen.now=$visible
+      $core.PostWebMessageAsJson((@{v=1;type='host.visibility';payload=@{visible=$visible}}|ConvertTo-Json -Compress))
+    }.GetNewClosure()
+    $appearanceTimer.Add_Tick($followWindow)
+    # Somebody comes back. Do not wait for the next look.
+    $lookAgain={$cover.Reset();& $followWindow}.GetNewClosure()
+    $layout.Add_Activated($lookAgain)
+    $layout.Add_StateChanged($lookAgain)
     if(!$Smoke -or $testingWindowClose){
       $layout.Add_Closing({
         param($sender,$eventArgs)
@@ -1229,6 +1255,62 @@ chrome.webview.postMessage(message('fake-none'));return true})()
         Wait-UI {$editText.IsCompleted}
         if($editText.GetAwaiter().GetResult() -cne 'true'){throw 'No active inline editor during the stalled download.'}
       }
+      if($FixtureUnseen){
+        $ask={param([string]$Script) $call=$core.ExecuteScriptAsync($Script);Wait-UI {$call.IsCompleted};$call.GetAwaiter().GetResult()}
+        $motion=$core.CallDevToolsProtocolMethodAsync('Emulation.setEmulatedMedia','{"features":[{"name":"prefers-reduced-motion","value":"no-preference"}]}')
+        Wait-UI {$motion.IsCompleted}
+        $core.PostWebMessageAsJson('{"v":1,"type":"host.reducedMotion","payload":{"reducedMotion":false}}')
+        # Count what the page draws, next to a playing video.
+        $null=& $ask @'
+(() => {
+  const next = window.requestAnimationFrame;
+  window.drawn = 0;
+  window.requestAnimationFrame = step => { window.drawn += 1; return next(step); };
+  window.clip = Object.assign(document.createElement('video'), { src: '/probe-video.mp4', muted: true, loop: true, autoplay: true });
+  const spinner = Object.assign(document.createElement('i'), { style: 'animation:probeSpin 1s linear infinite' });
+  document.querySelector('#stage').append(window.clip, spinner,
+    Object.assign(document.createElement('style'), { textContent: '@keyframes probeSpin{to{rotate:1turn}}' }));
+})()
+'@
+        $sample={@(& $ask '[drawn, clip.currentTime, document.getAnimations().filter(a=>a.playState==="running").length]'|ConvertFrom-Json|ForEach-Object {$_})}
+        $expectMotion={param([bool]$Expected,[string]$Message)
+          $clock=[Diagnostics.Stopwatch]::StartNew()
+          do{
+            $before=& $sample
+            $rest=[Diagnostics.Stopwatch]::StartNew();Wait-UI {$rest.ElapsedMilliseconds -ge 400}
+            $after=& $sample
+            $drawn=$after[0]-$before[0];$played=$after[1] -ne $before[1]
+            $reached=if($Expected){$drawn -gt 5 -and $played -and $after[2]}else{!$drawn -and !$played -and !$after[2]}
+          }while(!$reached -and $clock.ElapsedMilliseconds -lt 7000)
+          if(!$reached){throw "$Message Frames: $drawn. Video moved: $played. Animations: $($after[2])."}
+          [int]$clock.ElapsedMilliseconds
+        }
+        # Neither command activates the window, so the fixture leaves the keyboard to whoever uses this computer.
+        $native=Add-Type -PassThru -Namespace MineCodexFixture -Name Placement -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);'
+        $editorHandle=[Windows.Interop.WindowInteropHelper]::new($layout).Handle
+        $minimize={$null=$native::ShowWindow($editorHandle,7);if($layout.WindowState -ne 'Minimized'){throw 'The fixture could not minimize the editor.'}}
+        $restore={$null=$native::ShowWindow($editorHandle,4);if($layout.WindowState -ne 'Normal'){throw 'The fixture could not restore the editor.'}}
+        $null=& $expectMotion $true 'The visible editor does not move.'
+        & $minimize
+        $report.restedAfterMs=& $expectMotion $false 'The minimized editor keeps drawing.'
+        # What starts by itself meanwhile, such as a redrawn stage, waits as well.
+        $null=& $ask 'clip.play().catch(()=>{});null'
+        $null=& $expectMotion $false 'A video started in the minimized editor.'
+        if($report.restedAfterMs -lt 2500){throw 'The editor must not stop during a short look elsewhere.'}
+        & $restore
+        $report.wokeAfterMs=& $expectMotion $true 'The restored editor stands still.'
+        if($report.wokeAfterMs -gt 1500){throw "The restored editor stood still for $($report.wokeAfterMs) ms."}
+        $above=[Windows.Window]::new()
+        $above.WindowStyle='None';$above.ShowInTaskbar=$false;$above.ShowActivated=$false;$above.Topmost=$true;$above.WindowStartupLocation='Manual'
+        $above.Left=$layout.Left-20;$above.Top=$layout.Top-20;$above.Width=$layout.ActualWidth+40;$above.Height=$layout.ActualHeight+40
+        $above.Show()
+        try{$null=& $expectMotion $false 'The covered editor keeps drawing.'}finally{$above.Close()}
+        $null=& $expectMotion $true 'The uncovered editor stands still.'
+        # Closed from the taskbar while it is minimized: the work and its cover are saved all the same.
+        $null=& $ask "addLayer('text',{name:'Fixture',region:'main',x:10,y:40,w:80,h:16,props:{text:'Saved while minimized'}});null"
+        & $minimize
+        $null=& $expectMotion $false 'The minimized editor keeps drawing before it closes.'
+      }
       $layout.Close()
       if($FixtureWindowClose -eq 'duplicate'){$layout.Close()}
       if($FixtureWindowClose -eq 'crash'){
@@ -1247,6 +1329,11 @@ chrome.webview.postMessage(message('fake-none'));return true})()
         if($FixtureBlockedDownload){
           $record=[IO.File]::ReadAllText((Join-Path $StateRoot ('minecodex/works/'+$WorkId+'.json')))|ConvertFrom-Json
           if($record.work.layers[-1].props.text -cne 'Saved during download'){throw 'Window closed before the inline edit reached disk.'}
+        }
+        if($FixtureUnseen){
+          $record=[IO.File]::ReadAllText((Join-Path $StateRoot ('minecodex/works/'+$WorkId+'.json')))|ConvertFrom-Json
+          if($record.work.layers[-1].props.text -cne 'Saved while minimized'){throw 'The minimized editor lost the last edit.'}
+          if(!$report.thumbnailSaved){throw "The minimized editor closed without a cover: $($report.thumbnailError)"}
         }
       }else{
         Wait-UI {$windowClose.failures -ge 1} 4500

@@ -436,6 +436,9 @@
     }
   };
 
+  // Behind a work whose own video fills the window (static-layers.mjs) nobody sees this one.
+  const covered = () => Boolean(document.querySelector("video[data-minecodex-wall]"));
+
   const ensureVideoLayer = () => {
     const config = validVideoConfig();
     if (!config || !document.body || videoFrame) return;
@@ -470,9 +473,11 @@
     document.body.appendChild(videoOverlay);
     videoVisibilityHandler = () => {
       if (!videoFrame?.src || window[DISABLED_KEY]) return;
-      if (document.hidden) videoFrame.pause();
-      else videoFrame.play().catch(() => setVideoState("error"));
+      if (document.hidden || covered()) videoFrame.pause();
+      // A pause that comes before the first picture is no failure.
+      else videoFrame.play().catch((error) => { if (error?.name !== "AbortError") setVideoState("error"); });
     };
+    document.addEventListener?.("minecodex-wall", videoVisibilityHandler);
     const state = window[STATE_KEY];
     if (state?.installToken === installToken) {
       state.videoFrame = videoFrame;
@@ -482,6 +487,8 @@
       state.attachVideoBlob = (url) => {
         if (window[STATE_KEY]?.installToken !== installToken || window[DISABLED_KEY]) return false;
         if (typeof url !== "string" || !url.startsWith("blob:")) throw new Error("Expected local media Blob");
+        // An earlier file that failed says nothing about this one, which may stay still for now.
+        setVideoState("loading");
         videoFrame.src = url;
         videoVisibilityHandler();
         return true;
@@ -527,7 +534,8 @@
   const recoverPlayback = () => {
     if (!videoFrame?.src || window[DISABLED_KEY]) return;
     const timestamp = now();
-    if (document.hidden) {
+    if (document.hidden || covered()) {
+      videoFrame.pause();
       lastVideoProgressAt = timestamp;
       lastVideoTime = null;
       return;
@@ -575,6 +583,7 @@
     if (rootTimeout !== null) clearTimeout(rootTimeout);
     cancelPartScan();
     document.removeEventListener?.("visibilitychange", onVisible);
+    document.removeEventListener?.("minecodex-wall", videoVisibilityHandler);
     if (state?.mediaHandler && state?.mediaQuery) {
       try { state.mediaQuery.removeEventListener("change", state.mediaHandler); } catch {}
     }

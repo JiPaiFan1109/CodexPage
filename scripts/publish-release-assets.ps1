@@ -4,8 +4,15 @@ $ErrorActionPreference='Stop'
 
 function Invoke-DynamicReleaseCli {
   param([string[]]$Arguments)
-  $output=& gh @Arguments 2>&1
-  if($LASTEXITCODE -ne 0){throw ($output -join "`n")}
+  # gh writes UTF-8, but Windows PowerShell reads a program in the code page of the console.
+  # On Chinese Windows that breaks the release notes and with them the JSON around them.
+  $encoding=[Console]::OutputEncoding
+  try{
+    [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+    $output=& gh @Arguments 2>&1
+    $code=$LASTEXITCODE
+  }finally{[Console]::OutputEncoding=$encoding}
+  if($code -ne 0){throw ($output -join "`n")}
   return ($output -join "`n")
 }
 

@@ -294,6 +294,7 @@ function Complete-DynamicUpdateHandoff {
     if(!$ui.UpdateClosing){throw '管理器尚有未保存的调整，请保存后重试。'}
   }catch{
     $ui.UpdateClosing=$false
+    Update-DynamicManagerButtons
     Stop-DynamicUpdateHandoff -Failure $_.Exception
     return
   }

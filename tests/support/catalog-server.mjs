@@ -8,6 +8,7 @@
 import { createServer } from 'node:http';
 import { readFile, appendFile, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
+import { listenOnLoopback } from '../../engine/scripts/video-server.mjs';
 
 const [dir, ready] = process.argv.slice(2);
 const CHUNK = 2 * 1024 * 1024;
@@ -40,6 +41,5 @@ const server = createServer(async (request, response) => {
     if (!response.headersSent) response.writeHead(404).end();
   }
 });
-server.listen(0, '127.0.0.1', async () => {
-  await writeFile(ready, String(server.address().port));
-});
+await listenOnLoopback(server);
+await writeFile(ready, String(server.address().port));

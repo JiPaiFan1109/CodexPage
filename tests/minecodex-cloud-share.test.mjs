@@ -9,15 +9,15 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import worker, { CHUNK } from '../cloud/minecodex-share/src/worker.mjs';
+import { clientLimits } from './support/cloud-share-limits.mjs';
+import worker, { CHUNK, MAX_WORK_BYTES, MAX_WORK_JSON } from '../cloud/minecodex-share/src/worker.mjs';
 import { createAssetStore } from '../engine/minecodex/asset-store.mjs';
 import { cloudShareSize, createCloudClient, downloadWork, normalizeCloudCode, readCloudConfig, rememberCloudShare, saveCloudKey, uploadWork }
   from '../engine/minecodex/cloud-share.mjs';
-import { importCompanion } from '../engine/minecodex/companion-library.mjs';
 import { validateWork } from '../engine/minecodex/schema.mjs';
+import { encodeWork } from '../engine/minecodex/share-code.mjs';
 import { createWorkStore } from '../engine/minecodex/work-store.mjs';
 import { createMemoryBucket, startCloudServer, uploadKey } from './support/cloud-share-server.mjs';
-import { png as companionSheet } from './support/minecodex-companion-sheet.mjs';
 
 const { key } = uploadKey();
 const png = size => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(size - 8)]);
@@ -240,11 +240,10 @@ test('the manager worker shares to the cloud and adopts a cloud code with progre
   assert.deepEqual({ ...info.data.cloud, hasKey: undefined }, { available: true, hasKey: undefined, bytes: bytes.length, files: 1 });
   assert.equal(refused.ok, false);
   assert.equal(refused.error, '上传钥匙无效，请向维护者确认。');
-  // An older work has a layer named after a sprite sheet that is no longer in it. Only the list of companions knows.
-  await writeFile(join(from, '某某的玩偶.png'), companionSheet());
-  await importCompanion(from, createAssetStore(from), join(from, '某某的玩偶.png'));
-  const older = structuredClone(created.work);
-  older.layers[0].name = '某某的玩偶 副本';
+  // An older work has a layer named after a sprite sheet that is no longer in it. Another one got its name from the user.
+  const older = structuredClone(created.work), typed = 'my-custom-title-my-custom-title-12345678';
+  Object.assign(older.layers[0], { part: 'mine', name: '某某的玩偶 副本' });
+  older.layers.push({ ...older.layers[0], id: 'typed', name: typed, named: 'user' });
   const sharing = createWorkStore(from), current = await sharing.load(created.id);
   await sharing.save(created.id, current.revision, older);
   // Progress lines come before the reply.
@@ -267,15 +266,78 @@ test('the manager worker shares to the cloud and adopts a cloud code with progre
   assert.equal(done.ok, true, JSON.stringify(done));
   assert.equal(done.data.files, 1);
   assert.deepEqual(done.data.work.assets.map(asset => asset.name), ['图片 1']);
-  assert.equal(done.data.work.layers[0].name, '图片 副本');
+  const pictureLayers = ({ data }) => data.work.layers.filter(layer => layer.type === 'media').map(layer => layer.name);
+  assert.deepEqual(pictureLayers(done), ['图片 副本', typed]);
   assert.equal(done.data.work.meta.license, 'remix');
   assert.ok(done.data.work.layers.every(layer => !layer.locked));
   assert.equal(done.data.work.meta.remixOf.author, '小王');
   assert.ok(adopted.slice(0, -1).some(line => line.progress?.stage === 'download'));
   const pictures = await readdir(join(to, 'minecodex', 'assets'));
   assert.deepEqual(pictures, [`${sha(bytes)}.png`]);
+  // These names are public now. Whoever got the work can pass it on as it is.
+  const again = (await runWorker(to, [{ kind: 'share-cloud', id: done.data.id, author: '小李', key }])).at(-1);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const passedOn = (await runWorker(to, [{ kind: 'adopt', code: again.data.code }])).at(-1);
+  assert.deepEqual(pictureLayers(passedOn), ['图片 副本', typed]);
+  // A long code was made without looking at the names in it.
+  const long = (await runWorker(to, [{ kind: 'adopt', code: encodeWork({ ...older, assets: [], layers: [older.layers[0]] }) }])).at(-1);
+  assert.deepEqual(long.data.work.layers.map(layer => [layer.name, layer.named]), [['某某的玩偶 副本', undefined]]);
   const missing = await runWorker(to, [{ kind: 'adopt', code: 'CP-0000000000000Z' }]);
   assert.equal(missing.at(-1).error, '这个 CodexPage 码不存在或已经失效。');
+});
+
+test('an imported work is passed on without the names of files, and its pictures are counted anew', async t => {
+  const server = await startCloudServer();
+  t.after(() => server.close());
+  const root = await tempRoot(t, 'again'), store = createAssetStore(root);
+  const pictures = [];
+  for (const name of ['某某合同.png', '某某的照片.png', '某某.png']) {
+    await writeFile(join(root, name), png(100 + pictures.length));
+    const { url, ...asset } = await store.importFile(join(root, name), ['image']);
+    pictures.push(asset);
+  }
+  await writeFile(join(root, 'minecodex', 'cloud.json'), JSON.stringify({ v: 1, urls: [server.url], key }));
+  const typed = 'my-custom-title-my-custom-title-12345678';
+  const layer = (id, asset, name, named) => ({ id, type: 'media', part: 'mine', name, ...named && { named }, props: { asset: asset.id } });
+  const work = { v: 1, meta: { name: '作品' }, theme: {}, assets: pictures.slice(0, 2), layers: [
+    layer('one', pictures[0], pictures[0].name, 'file'), layer('two', pictures[1], pictures[1].name, 'file'),
+    layer('copy', pictures[1], pictures[1].name + ' 副本', 'file'), layer('typed', pictures[1], typed, 'user')] };
+  const published = code => JSON.parse(server.bucket.objects.get('works/' + code + '.json'));
+  const names = ({ layers }) => layers.map(layer => layer.name);
+  const adopt = async code => (await runWorker(root, [{ kind: 'adopt', code }])).at(-1).data;
+  const share = async id => (await runWorker(root, [{ kind: 'share-cloud', id, author: '小李' }])).at(-1).data.code;
+  const { code } = await uploadWork({ client: createCloudClient({ urls: [server.url], key }), work: validateWork(work).work, store });
+  const adopted = await adopt(code);
+  assert.deepEqual(names(adopted.work), ['图片 1', '图片 2', '图片 2 副本', typed]);
+  assert.deepEqual(names(published(await share(adopted.id)).work), names(adopted.work));
+  // The first picture goes and another one comes. A number still tells which picture a layer shows.
+  const { revision } = await createWorkStore(root).load(adopted.id);
+  await createWorkStore(root).save(adopted.id, revision, { ...adopted.work, assets: [adopted.work.assets[1], pictures[2]],
+    layers: [...adopted.work.layers.slice(1), layer('own', pictures[2], pictures[2].name, 'file')] });
+  const counted = published(await share(adopted.id)).work;
+  assert.deepEqual(counted.assets.map(asset => asset.name), ['图片 1', '图片 2']);
+  assert.deepEqual(names(counted), ['图片 1', '图片 1 副本', typed, '图片 2']);
+  // A layer that shows another picture by now is counted with that one, whether the first one is still in the work or not.
+  // One that shows none any more has no number.
+  const kept = adopted.work.assets.slice(0, 1);
+  for (const [asset, first, name] of [[pictures[2].id, kept, '图片 2'], [pictures[2].id, [], '图片 2'], [null, kept, '图片']]) {
+    const { id, work } = await adopt(code), { revision } = await createWorkStore(root).load(id);
+    const layers = structuredClone(work.layers); layers[0].props.asset = asset;
+    await createWorkStore(root).save(id, revision, { ...work, assets: [...first, work.assets[1], pictures[2]], layers });
+    const exchanged = published(await share(id)).work;
+    assert.deepEqual(names(exchanged), [name, '图片 1', '图片 1 副本', typed]);
+    assert.deepEqual(exchanged.layers.map(layer => layer.named), [undefined, undefined, undefined, 'user']);
+  }
+  // Versions before 4.3.0 published a work as it was. The names of files in such a code go no further.
+  const record = published(code), old = structuredClone(work);
+  old.layers.push(layer('left', pictures[0], '某某的旧照片'), layer('cut', pictures[0], '某'.repeat(40)));
+  for (const layer of old.layers) delete layer.named;
+  server.bucket.objects.set('works/' + code + '.json', Buffer.from(JSON.stringify({ ...record, work: old })));
+  const older = await adopt(code);
+  assert.deepEqual(names(older.work), names(old));
+  const passedOn = published(await share(older.id)).work;
+  assert.doesNotMatch(JSON.stringify(passedOn), /某|\.png/);
+  assert.deepEqual(names(passedOn), ['图片 1', '图片 2', '图片 2 副本', '图片', '图片', '图片']);
 });
 
 test('delete tokens survive 200 long shares and an unreadable list is kept aside', async t => {
@@ -752,9 +814,18 @@ test('a damaged local file is named before anything is sent, and one that change
   assert.match((await upload()).code, /^CP-/);
 });
 
+function memoryCloud() {
+  const env = { SHARE: createMemoryBucket(), UPLOAD_KEYS: uploadKey().hash };
+  const requests = [];
+  const client = createCloudClient({ urls: ['https://share.test'], key, fetch(url, init) {
+    requests.push(init.body);
+    return worker.fetch(new Request(url, init), env);
+  } });
+  return { client, bucket: env.SHARE, requests };
+}
+
 test('the file names of this computer stay out of a shared work, while the names of theme pictures are kept', async t => {
-  const cloud = await startCloudServer();
-  t.after(() => cloud.close());
+  const { client, bucket } = memoryCloud();
   const root = await tempRoot(t, 'names');
   const store = createAssetStore(root);
   const add = async (name, bytes, kind = 'image') => {
@@ -769,23 +840,40 @@ test('the file names of this computer stay out of a shared work, while the names
   const replaced = await add('某某的旧照片.png', png(92));
   const theme = await add('校徽.png', png(93));
   theme.name = '北京理工大学校徽（官方 VI）';
+  // Another file of the same name, from another folder.
+  const twin = { ...await add('某某体检报告 2.png', png(94)), name: photo.name };
   const layer = (id, name, asset) => ({ id, type: 'media', name, props: { asset: asset.id } });
-  const { work } = validateWork({ v: 1, meta: { name: '周末' }, theme: {}, assets: [replaced, theme, photo, clip, report],
+  const { work } = validateWork({ v: 1, meta: { name: '周末' }, theme: {}, assets: [replaced, theme, photo, clip, report, twin],
     layers: [layer('l1', photo.name, photo), layer('l2', report.name, report), layer('l3', clip.name, clip), layer('l4', theme.name, theme),
       layer('l5', '我起的名字', photo),
       // Named after files that were exchanged for another one, or removed from the work.
-      layer('l6', replaced.name, photo), layer('l7', '某某的合影.jpg', photo)] });
+      layer('l6', replaced.name, photo), layer('l7', '某某的合影.jpg', photo),
+      // The number is the one of the picture that a layer shows by now, whichever one it was named after.
+      layer('l8', twin.name, twin), layer('l9', photo.name + ' 副本', clip), layer('l10', clip.name, report),
+      layer('l11', photo.name, theme), layer('l12', '图片 7', theme), layer('l13', replaced.name + ' 副本', clip),
+      layer('l14', clip.name, {}), layer('l15', '视频 3', {}),
+      // An earlier share gave these names. The kind follows the picture as well.
+      layer('l16', '图片', clip), layer('l17', '视频 副本', photo),
+      // Somebody typed these. No layer without a picture is named after one.
+      { id: 'l18', type: 'text', name: '图片 3', props: {} }, { id: 'l19', type: 'clock', name: '视频 1 副本', props: {} }] });
   const original = structuredClone(work);
-  const { code } = await uploadWork({ client: createCloudClient({ urls: [cloud.url], key }), work, store,
+  const { code } = await uploadWork({ client, work, store,
     publicNames: new Set([theme.id + ' ' + theme.name]) });
   assert.deepEqual(work, original);
-  for (const [name, content] of cloud.bucket.objects) {
+  for (const [name, content] of bucket.objects) {
     if (name.endsWith('.json')) assert.doesNotMatch(content.toString('utf8'), /某某|\.png|\.mp4|\.jpg/, name);
   }
-  const received = await downloadWork({ client: createCloudClient({ urls: [cloud.url] }), code, store: createAssetStore(await tempRoot(t, 'names-to')) });
+  const recipient = createAssetStore(await tempRoot(t, 'names-to'));
+  const received = await downloadWork({ client, code, store: recipient });
   const { work: opened } = validateWork(received.work);
-  assert.deepEqual(opened.assets.map(asset => asset.name), [theme.name, '图片 1', '视频 1', '图片 2']);
-  assert.deepEqual(opened.layers.map(entry => entry.name), ['图片 1', '图片 2', '视频 1', theme.name, '我起的名字', '图片', '图片']);
+  assert.deepEqual(opened.assets.map(asset => asset.name), [theme.name, '图片 1', '视频 1', '图片 2', '图片 3']);
+  assert.deepEqual(opened.layers.map(entry => entry.name), ['图片 1', '图片 2', '视频 1', theme.name, '我起的名字', '图片', '图片',
+    '图片 3', '视频 1 副本', '图片 2', '图片', '图片', '视频 副本', '视频', '视频', '视频', '图片 副本', '图片 3', '视频 1 副本']);
+  // Only the layer named after the public asset would be renamed without the original theme installed.
+  assert.deepEqual(opened.layers.filter(entry => entry.named).map(entry => entry.id), ['l4']);
+  const again = await uploadWork({ client, work: opened, store: recipient });
+  const passed = await client.request('/v1/shares/' + again.code);
+  for (const i of [3, 4, 17, 18]) assert.equal(passed.work.layers[i].name, opened.layers[i].name);
   assert.deepEqual(opened.layers.map(entry => entry.props.asset), original.layers.map(entry => entry.props.asset));
 });
 
@@ -823,8 +911,255 @@ test('looking at the name of a layer does not turn a file name that was cut off 
   assert.equal(name, 'client-2026-12-private-record-project-A ');
   rename(name);
   assert.deepEqual([page.selL().name, page.selL().named, S.undo.length], [name, 'file', 1]);
+  // What is typed after the 40th character is not saved, so this still is the name of the file.
+  rename(name + '合同');
+  assert.deepEqual([page.selL().name, page.selL().named, S.undo.length], [name, 'file', 1]);
   rename('夏天');
   assert.deepEqual([page.selL().name, page.selL().named], ['夏天', 'user']);
+  // Before it is saved, the whole name of the file is there.
+  S.sel = null;
+  page.useAsset(S.work.assets[0]);
+  rename(page.selL().name);
+  assert.deepEqual([page.selL().name, page.selL().named, S.undo.length], [S.work.assets[0].name, 'file', 3]);
+  rename(page.selL().name.replace('.png', ''));
+  assert.deepEqual([page.selL().name, page.selL().named], [name.trim(), 'file']);
+});
+
+test('characters removed on save cannot turn an unchanged file name into a typed one', async () => {
+  const { S, page, rename } = await editorPage();
+  S.work.assets.push({ id: 'a1', kind: 'image', name: '项目委托人.png' });
+  page.useAsset(S.work.assets[0]);
+  rename('\u202a项目委托人.png\u202c');
+  const [saved] = validateWork(JSON.parse(JSON.stringify(S.work))).work.layers;
+  assert.deepEqual([saved.name, saved.named], ['项目委托人.png', 'file']);
+});
+
+async function sharedManifest(work, publicNames) {
+  const code = 'CP-7K2QX9M4ABCDEF';
+  let shared;
+  const client = { hasKey: true, async request(route, options) {
+    if (route === '/v1/shares') shared = JSON.parse(options.body).work;
+    return { code, chunk: CHUNK, need: [], deleteToken: key };
+  } };
+  await uploadWork({ client, work, store: { describe: async () => new Map() }, publicNames });
+  return shared;
+}
+
+const video = Buffer.from('000000186674797069736f6d0000000069736f6d6d703432', 'hex');
+const inline = (type, bytes) => 'data:' + type + ';base64,' + bytes.toString('base64');
+
+test('an MC1 with a stale picture record shares the actual video once, without editing the original', async t => {
+  const root = await tempRoot(t, 'mc1'), store = createAssetStore(root);
+  await writeFile(join(root, '地球.mp4'), video);
+  const { id } = await store.importFile(join(root, '地球.mp4'), ['video']);
+  const code = encodeWork({ v: 1, meta: {}, theme: {}, assets: [{ id, name: '地球.mp4' }],
+    layers: ['front', 'back'].map(name => ({ id: name, type: 'media', part: 'mine', name: '地球.mp4',
+      visible: name === 'front', props: { asset: id } })) });
+  const [{ data }] = await runWorker(root, [{ kind: 'adopt', code }]);
+  assert.equal(data.work.assets[0].kind, 'image');
+  const { client } = memoryCloud();
+  const original = structuredClone(data.work);
+  const share = await uploadWork({ client, work: data.work, store });
+  assert.deepEqual(data.work, original);
+  const manifest = await client.request('/v1/shares/' + share.code);
+  assert.deepEqual(manifest.assets.map(a => a.type), ['video/mp4']);
+  assert.deepEqual(manifest.work.assets.map(a => [a.kind, a.name]), [['video', '视频 1']]);
+  assert.deepEqual(manifest.work.layers.map(l => l.name), ['视频 1', '视频 1']);
+  const to = createAssetStore(await tempRoot(t, 'video-to'));
+  const received = await downloadWork({ client, code: share.code, store: to });
+  assert.deepEqual(validateWork(received.work).work.layers.map(l => l.props.asset), [id, id]);
+  assert.equal(received.work.assets[0].kind, 'video');
+});
+
+test('any incompatible use or unlisted asset stops sharing before the first request', async t => {
+  const { client, requests } = memoryCloud(), store = createAssetStore(await tempRoot(t, 'incompatible'));
+  const clip = { id: 'av', name: '地球.mp4', kind: 'image', data: inline('video/mp4', video) };
+  const first = { id: 'ai', name: '照片', kind: 'image', data: inline('image/png', png(50)) };
+  const original = { v: 1, meta: {}, theme: {}, assets: [first, clip], layers: [
+    { id: 'picture', type: 'media', props: { asset: 'ai' } }, { id: 'front', type: 'media', props: { asset: 'av' } }] };
+  for (const type of ['sprite', 'sendButton']) {
+    const work = { ...original, layers: [...original.layers, { id: 'still', type, visible: false, props: { asset: 'av', icon: 'image' } }] };
+    await assert.rejects(uploadWork({ client, work, store }), { code: 'adoption-error', message: /地球\.mp4.*视频.*编辑器.*重新添加/ });
+  }
+  const unlisted = { ...original, assets: [first] };
+  await assert.rejects(uploadWork({ client, work: unlisted, store }), /front.*编辑器.*重新添加/);
+  const moving = { ...original, assets: [{ ...first, anim: true }],
+    layers: [{ id: 'btn', type: 'sendButton', props: { asset: 'ai', icon: 'image' } }] };
+  await assert.rejects(uploadWork({ client, work: moving, store }), /照片.*动图.*静态图片.*重新添加/);
+  assert.equal(requests.length, 0);
+});
+
+test('the first part must actually be importable, even when its hash matches the stored name', async t => {
+  const root = await tempRoot(t, 'header'), store = createAssetStore(root);
+  const bytes = Buffer.alloc(40), id = 'a' + sha(bytes).slice(0, 16);
+  const folder = join(root, 'minecodex', 'assets');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, sha(bytes) + '.png'), bytes);
+  let calls = 0;
+  const work = { v: 1, meta: {}, theme: {}, assets: [{ id, kind: 'image', name: '海浪' }],
+    layers: [{ id: 'photo', type: 'media', props: { asset: id } }] };
+  await assert.rejects(uploadWork({ client: { hasKey: true, request() { calls++; } }, work, store }),
+    { code: 'adoption-error', message: /海浪.*编辑器.*重新添加/ });
+  assert.equal(calls, 0);
+  const empty = { ...work, assets: [{ id: 'aempty', data: inline('image/png', Buffer.alloc(0)) }],
+    layers: [{ id: 'empty', type: 'media', props: { asset: 'aempty' } }] };
+  await assert.rejects(uploadWork({ client: { hasKey: true, request() { calls++; } }, work: empty, store }), /aempty.*重新添加/);
+  assert.equal(calls, 0);
+  const mislabeled = { ...work, assets: [{ ...work.assets[0], data: inline('image/png', video) }] };
+  const { client, requests } = memoryCloud();
+  await uploadWork({ client, work: mislabeled, store });
+  const manifest = JSON.parse(requests[0]);
+  assert.deepEqual([manifest.assets[0].type, manifest.work.assets[0].kind], ['video/mp4', 'video']);
+  const avif = { id, kind: 'video', data: inline('image/avif', Buffer.from('0000ftypavif')) };
+  assert.equal((await sharedManifest({ ...work, assets: [avif] })).assets[0].kind, 'image');
+  const picture = { id, name: '海浪', kind: 'video', data: inline('image/png', png(32)) };
+  const shared = await sharedManifest({ ...work, assets: [picture] });
+  assert.deepEqual(shared.assets, [{ id, name: '图片 1', kind: 'image' }]);
+});
+
+test('legacy downloads recover missing and wrong kinds for every reference, including inline-only art', async t => {
+  const store = createAssetStore(await tempRoot(t, 'legacy-kinds'));
+  const picture = png(40), spare = png(50);
+  const { manifest, client, code } = downloadFixture([video, picture, spare]);
+  manifest.assets[0].type = 'video/mp4';
+  const media = (id, asset, type = 'media') => ({ id, type, props: { asset, icon: 'image' } });
+  manifest.work.layers = [media('front', 'a0'), media('back', 'a0'), media('pet', 'a1', 'sprite'),
+    media('button', 'a1', 'sendButton'), media('builtin', 'aslime', 'sprite'), media('clip', 'aclip')];
+  manifest.work.assets[1].kind = 'video';
+  manifest.work.assets.push({ id: 'aslime', builtin: 'slime' }, { id: 'aclip', data: inline('video/mp4', video) },
+    { id: 'aunused', kind: 'video' });
+  for (const kind of [undefined, 'image']) {
+    if (kind) manifest.work.assets[0].kind = kind;
+    const result = await downloadWork({ client: client(bytes => { assert.notDeepEqual(bytes, spare); return bytes; }), code, store });
+    const checked = validateWork(result.work).work;
+    assert.equal(result.files, 2);
+    const [clip, still] = [video, picture].map(bytes => 'a' + sha(bytes).slice(0, 16));
+    assert.deepEqual(checked.layers.map(l => l.props.asset), [clip, clip, still, still, 'aslime', 'aclip']);
+    assert.deepEqual(checked.assets.slice(0, 4).map(a => a.kind), ['video', 'image', 'image', 'video']);
+    assert.equal(checked.assets[3].data, inline('video/mp4', video));
+  }
+  const run = () => downloadWork({ client: client(() => assert.fail('unexpected part')), code, store });
+  for (const type of ['sprite', 'sendButton']) {
+    manifest.work.layers.push({ ...media('extra', 'a0', type), visible: false });
+    await assert.rejects(run(), { code: 'adoption-error', message: /视频.*图片.*重新生成/ });
+    manifest.work.layers.pop();
+  }
+  // The schema drops inline data when a sprite is its only user. It is still a video, not a missing file.
+  manifest.work.layers.at(-1).type = 'sprite';
+  await assert.rejects(run(), /视频.*小玩偶.*图片.*重新生成/);
+  manifest.work.layers.at(-1).type = 'media';
+  // A second source of a different kind is ambiguous even on a media layer.
+  manifest.work.assets[0].data = inline('image/png', picture);
+  await assert.rejects(run(), /图片.*视频.*重新生成/);
+});
+
+test('legacy parts addressed by file hash also restore a video without kind', async t => {
+  const store = createAssetStore(await tempRoot(t, 'file-parts'));
+  const { code, manifest } = downloadFixture([video]);
+  manifest.work.layers = [{ id: 'bg', type: 'media', props: { asset: 'a0' } }];
+  delete manifest.assets[0].parts;
+  manifest.assets[0].type = 'video/mp4';
+  const client = { request(route) {
+    if (route === '/v1/shares/' + code) return manifest;
+    assert.equal(route, '/v1/parts/' + sha(video) + '/0');
+    return video;
+  } };
+  const { work } = await downloadWork({ client, store, code });
+  assert.equal(work.assets[0].kind, 'video');
+  assert.equal(work.layers[0].props.asset, 'a' + sha(video).slice(0, 16));
+});
+
+test('only names a recipient would change on the next share need named', async () => {
+  const layer = (type, name) => ({ type, name, named: 'user', part: 'mine', props: {} });
+  const { work } = validateWork({ v: 1, meta: {}, theme: {}, assets: [], layers: [
+    layer('shape', '月亮'), layer('media', '我的背景'), layer('media', '左侧月光'), layer('text', '旅行.png'),
+    layer('clock', '图片 1 副本'), layer('media', '图片'), layer('text', '姓名'),
+    { ...layer('media', '星盘归位'), named: undefined, region: 'launch', part: 'theme' },
+  ].map((l, i) => ({ ...l, id: 'l' + i })) });
+  work.layers.push({ id: 'plain', type: 'shape', name: '图片 1', named: 'user' });
+  const first = await sharedManifest(work, new Set(['layer 星盘归位']));
+  const names = work => work.layers.map(l => l.name);
+  assert.deepEqual(names(first), names(work));
+  assert.deepEqual(names(await sharedManifest(first)), names(first));
+  for (const layer of first.layers) {
+    const unmarked = structuredClone(first);
+    delete unmarked.layers.find(l => l.id === layer.id).named;
+    const next = await sharedManifest(unmarked);
+    const changed = next.layers.find(l => l.id === layer.id).name !== layer.name;
+    assert.equal(Object.hasOwn(layer, 'named'), changed, layer.name);
+  }
+});
+
+test('the standalone client ships the limits generated from the Worker', async () => {
+  const source = await readFile(new URL('../engine/minecodex/cloud-share.mjs', import.meta.url), 'utf8');
+  assert.ok(source.replaceAll('\r\n', '\n').includes(clientLimits), 'Run node tests/support/cloud-share-limits.mjs');
+});
+
+test('a 230-layer work fits exactly at the Worker limit and one more UTF-8 byte sends nothing', async () => {
+  const frames = Array.from({ length: 100 }, (_, i) => ({ t: i / 2, v: i }));
+  const layers = Array.from({ length: 230 }, (_, i) => ({ id: 'l' + i, type: 'shape',
+    kf: { x: frames, y: frames, w: frames.slice(0, 25) } }));
+  const { work } = validateWork({ v: 1, meta: { name: '海边' }, theme: {}, layers });
+  const size = () => Buffer.byteLength(JSON.stringify({ work, assets: [] }));
+  // Fill the remaining space with ordinary keyframes and a short title.
+  let room = MAX_WORK_JSON - size();
+  for (const { kf } of work.layers) {
+    while (kf.w.length < frames.length) {
+      const frame = frames[kf.w.length], bytes = 1 + JSON.stringify(frame).length;
+      if (bytes > room) break;
+      kf.w.push(frame);
+      room -= bytes;
+    }
+  }
+  assert.ok(room >= 0 && room < 40);
+  work.meta.name += 'a'.repeat(room);
+  assert.equal(size(), MAX_WORK_JSON);
+  const { client, requests } = memoryCloud();
+  const upload = () => uploadWork({ client, work, store: { describe: async () => new Map() } });
+  const { code } = await upload();
+  assert.equal(Buffer.byteLength(requests[0]), MAX_WORK_JSON);
+  assert.equal((await downloadWork({ client, code })).work.layers.length, 230);
+  requests.length = 0;
+  work.meta.name += 'b';
+  await assert.rejects(upload(), { code: 'adoption-error', reason: 'manifest-too-large', message: /图层.*动画.*减少/ });
+  assert.equal(requests.length, 0);
+});
+
+test('413 distinguishes the share manifest from a media upload, even without JSON', async () => {
+  const { client, requests } = memoryCloud();
+  const work = { v: 1, meta: {}, theme: {}, assets: [{ id: 'a1', name: '电影', kind: 'video' }],
+    layers: [{ id: 'bg', type: 'media', props: { asset: 'a1' } }] };
+  const store = { describe: async () => new Map([['a1', { type: 'video/mp4', size: MAX_WORK_BYTES + 1 }]]) };
+  await assert.rejects(uploadWork({ client, work, store }), { reason: 'too-large', message: /图片和视频.*压缩视频/ });
+  assert.equal(requests.length, 0);
+  for (const body of ['{"error":"too-large"}', 'Payload Too Large']) {
+    const client = createCloudClient({ urls: ['https://share.test'], key, fetch: async () => new Response(body, { status: 413 }) });
+    await assert.rejects(client.request('/v1/shares', { method: 'POST', body: '{}' }), error =>
+      error.reason === 'manifest-too-large' && /图层.*动画.*减少/.test(error.message) && !/视频/.test(error.message));
+    await assert.rejects(client.request('/v1/shares/CP-7K2QX9M4ABCDEF/parts/' + sha(video) + '/0', { method: 'PUT', body: video }),
+      { reason: 'too-large', message: /图片和视频/ });
+  }
+});
+
+test('putting a public picture in an old local opening does not publish its previous file name', async () => {
+  const { work } = validateWork({ v: 1, meta: {}, theme: { look: 'bit' },
+    assets: [{ id: 'astar', kind: 'image', name: '星盘刻度', data: 'data:image/png;base64,' + png(70).toString('base64') }],
+    layers: ['某某的玩偶', '某某的玩偶 副本', '星盘归位', '自己起的名字'].map((name, i) => ({
+      id: 'l' + i, name, region: 'launch', scenes: ['launch'], type: 'media', part: i === 1 ? 'mine' : 'theme',
+      ...i === 3 && { named: 'user' }, props: { asset: 'astar' },
+    })) });
+  const shared = await sharedManifest(work, new Set(['astar 星盘刻度', 'layer 星盘归位']));
+  assert.deepEqual(shared.layers.map(layer => layer.name), ['图片', '图片 副本', '星盘归位', '自己起的名字']);
+});
+
+test('a private file matching a theme character does not break the character name', async () => {
+  const { work } = validateWork({ v: 1, meta: {}, theme: { look: 'gallery-giyu' },
+    assets: [{ id: 'apet', name: '九柱伙伴', kind: 'image', data: 'data:image/png;base64,' + png(70).toString('base64') }],
+    layers: [{ id: 'hero', name: '九柱伙伴', type: 'sprite', part: 'theme', props: { asset: 'apet' } },
+      { id: 'own', name: '九柱伙伴', named: 'file', type: 'media', part: 'mine', props: { asset: 'apet' } }] });
+  const shared = await sharedManifest(work, new Set(['layer 九柱伙伴']));
+  assert.deepEqual(shared.layers.map(layer => layer.name), ['九柱伙伴', '图片 1']);
+  assert.equal(shared.assets[0].name, '图片 1');
 });
 
 test('copies of a layer and layers whose picture was exchanged do not reveal a file name either', async t => {
@@ -877,20 +1212,37 @@ test('copies of a layer and layers whose picture was exchanged do not reveal a f
   const { work } = validateWork(JSON.parse(JSON.stringify(S.work)));
   const typed = work.layers.slice(expected.length).map(layer => layer.name);
   assert.deepEqual([typed.length, typed[0], typed[1], typed.at(-3).length], [30, '我起的名字', '我起的名字 副本', 40]);
-  const layerNames = async (work, fileNames) => {
+  const layerNames = async (work, publicNames) => {
     cloud.bucket.objects.clear();
-    const { code } = await uploadWork({ client: createCloudClient({ urls: [cloud.url], key }), work, store, fileNames });
+    const { code } = await uploadWork({ client: createCloudClient({ urls: [cloud.url], key }), work, store, publicNames });
     for (const [name, content] of cloud.bucket.objects) {
-      if (name.endsWith('.json')) assert.doesNotMatch(content.toString('utf8'), /某|\.png|"named"/, name);
+      if (name.endsWith('.json')) assert.doesNotMatch(content.toString('utf8'), /某|\.png|"named":"file"/, name);
     }
     const { work: opened } = await downloadWork({ client: createCloudClient({ urls: [cloud.url] }), code, store: createAssetStore(await tempRoot(t, 'copies-to')) });
     return opened.layers.map(layer => layer.name);
   };
   assert.deepEqual(await layerNames(work), [...expected, ...typed]);
-  // Works of older versions do not tell whose words a name is. Nothing may get out then, not even a name that was
-  // cut off, and the names of sprite sheets are known from their own list. A typed name of the full length is lost.
+  // Works of older versions do not tell whose words a name is. Nothing may get out then, so typed names are lost too.
   const older = { ...work, layers: work.layers.map(({ named, ...layer }) => layer) };
-  assert.deepEqual(await layerNames(older, [companion]), [...expected, ...typed.slice(0, -2), '图片', '图片']);
+  const shared = await layerNames(older);
+  assert.deepEqual(shared.slice(0, expected.length), expected);
+  for (const name of shared.slice(expected.length)) assert.match(name, /^图片(?: 副本)*$/);
+  // Names that the app or a theme gave are kept, and so are those of their copies.
+  const editor = await readFile(new URL('../prototypes/minecodex-host/editor.html', import.meta.url), 'utf8');
+  const names = [...editor.matchAll(/'media',(?:LAUNCH\()?\{name:(?:a\.kind==='video'\?)?'([^']+)'(?::'([^']+)')?/g)].flatMap(match => match.slice(1).filter(Boolean));
+  const own = [...new Set(names)];
+  assert.deepEqual(own.toSorted(), ['启动图片', '启动视频', '我的背景', '视频贴图', '贴图'].toSorted());
+  const asset = work.assets[0].id, given = ['夜空', '夜空 副本', ...own, '视频贴图 副本', '图片或视频', '伙伴', '图片 1', '背景', '背景 副本'];
+  const theme = { ...work, layers: given.map((name, i) => ({ id: 'l' + i, type: 'media', name, part: i ? 'mine' : 'theme', props: { asset } })) };
+  assert.deepEqual(await layerNames(validateWork(theme).work), given);
+  // Somebody's own theme can have got its names from files.
+  assert.deepEqual(await layerNames(validateWork({ ...theme, theme: { look: 'local-0123456789ab' } }).work), ['图片', '图片 副本', ...given.slice(2)]);
+  // An opening that was changed stays when another theme follows, also that of such a theme. What counts there is a
+  // name beside a picture that came with a theme, or one that the theme uses elsewhere as well.
+  const badge = { ...work.assets[1], name: '校徽' };
+  const left = { ...work, assets: [work.assets[0], badge], layers: [['夜空', asset, 'full'], ['夜空', asset, 'launch'], ['星盘归位', badge.id, 'launch'], ['某某的玩偶', asset, 'launch']]
+    .map(([name, asset, region], i) => ({ id: 'l' + i, type: 'media', name, part: 'theme', region, props: { asset } })) };
+  assert.deepEqual(await layerNames(validateWork(left).work, new Set([badge.id + ' ' + badge.name, 'layer 星盘归位'])), ['夜空', '夜空', '星盘归位', '图片']);
 });
 
 test('concurrent duplicate writes and interrupted storage use one reservation, even at the limit', async () => {
@@ -964,7 +1316,7 @@ test('an invalid work is refused before its media, and media no layer uses is ne
 
 test('a share without the file of a picture that its work uses is refused before any media is fetched', async t => {
   const store = createAssetStore(await tempRoot(t, 'incomplete'));
-  const fixture = downloadFixture([png(70), png(71)]);
+  const fixture = downloadFixture([png(70), Buffer.concat([Buffer.from('0000ftypisom'), randomBytes(59)])]);
   const { manifest } = fixture;
   const [first, second] = manifest.work.assets;
   let requests = 0;
@@ -984,6 +1336,11 @@ test('a share without the file of a picture that its work uses is refused before
   // The file is there, but the work itself does not list the picture. The layer would become empty without a word.
   manifest.assets.push(spare);
   await assert.rejects(run([first], using(second.id)), incomplete);
+  // It is there and listed, but as a video. A companion cannot show that.
+  spare.type = 'video/mp4';
+  await assert.rejects(run([first, second], using(second.id)), /视频.*图片.*重新生成/);
+  // An embedded image does not make a conflicting download safe: the latter replaces its id and kind.
+  await assert.rejects(run([first, { ...second, data: 'data:image/png;base64,' + png(72).toString('base64') }], using(second.id)), /图片.*视频.*重新生成/);
   manifest.assets.pop();
   assert.equal(requests, 0);
   // Nothing has to be fetched for these, nor for a picture that no layer shows.

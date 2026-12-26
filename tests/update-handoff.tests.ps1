@@ -6,7 +6,10 @@ Add-Type -AssemblyName PresentationFramework
 function Save-DynamicManagerOpacity {}
 function Stop-DynamicManagerPreview {}
 function Test-DynamicManagerDraftSaved {return ($script:mode -ne 'close-veto')}
-function Show-DynamicManagerConfirmation {}
+function Show-DynamicManagerConfirmation {
+  # Simulate a stale action left by the confirmation, before the helper shutdown path runs.
+  $script:SkinManager.Controls.HeaderImportCodeButton.IsEnabled=$true
+}
 function Show-DynamicManagerFailure {param($ErrorObject,$Operation);$script:failure=Get-DynamicUserFailure $ErrorObject $Operation}
 function Assert($value,$message){if(-not $value){throw ($script:mode+': '+$message)}}
 $stage=Join-Path ([IO.Path]::GetTempPath()) ('handoff-'+[guid]::NewGuid().ToString('N'))
@@ -23,6 +26,7 @@ function Start-Process {
   $p|Add-Member ScriptMethod Dispose {$script:disposed++}
   $p|Add-Member ScriptMethod Kill {
     $script:stops++
+    $script:disabledAtStop=!$script:SkinManager.Controls.HeaderImportCodeButton.IsEnabled
     if($script:mode -eq 'stop-failure' -and $script:stops -eq 1){throw 'expected refusal'}
     if($script:mode -ne 'stop-pending'){$this.HasExited=$true}
   }
@@ -36,7 +40,8 @@ try{
     $window.Add_Closed({$script:closed=$true})
     $controls=@{}
     [regex]::Matches([IO.File]::ReadAllText((Join-Path $repo 'scripts/skin-manager.xaml')),'x:Name="([^"]+)"')|ForEach-Object{$controls[$_.Groups[1].Value]=$window.FindName($_.Groups[1].Value)}
-    $script:SkinManager=@{Window=$window;Busy=$false;UpdateClosing=$false;UpdateOperation='Download';UpdateManual=$true;InstallRoot=$stage;StateRoot=$stage;Controls=$controls;PrepareOnly=$true;Selected=$null;Status=@{};Connection=@{Available=$false}}
+    $script:SkinManager=@{Window=$window;Busy=$false;UpdateClosing=$false;UpdateOperation='Download';UpdateManual=$true;InstallRoot=$stage;StateRoot=$stage;Controls=$controls;PrepareOnly=$true;Workspace=@{State=@{}}
+      Selected=@{Kind='Theme';Work=@{Id='local'};IsAvailable=$true};Status=@{};Connection=@{Available=$false}}
     $ui=$script:SkinManager
     Initialize-DynamicUpdateUI
     Register-DynamicManagerClosingGuard $window
@@ -77,6 +82,7 @@ try{
           # A marker that races with cancellation must never close the manager.
           [IO.File]::WriteAllText($ready,'ready')
           Complete-DynamicUpdateWork
+          Assert (!$controls.HeaderImportCodeButton.IsEnabled -and !$controls.HeroShareButton.IsEnabled) 'Actions enabled before helper exit'
           Assert ($ui.Busy -and !$script:closed -and !$script:disposed) 'Guard released before child exit'
           if($script:mode -eq 'stop-pending'){
             Assert (!$controls.InstallUpdateButton.IsEnabled) 'Repeated cancellation allowed during exit'
@@ -97,10 +103,13 @@ try{
       Assert ($script:starts -eq 1) 'Accepted helper launched a second time'
     }else{
       Assert (!$script:closed -and !$ui.Busy -and !$ui.UpdateClosing -and !$ui.ReadyUpdateStage) 'Failure must permit a fresh signed retry'
+      Assert ($controls.ImportButton.IsEnabled -and $controls.HeaderImportCodeButton.IsEnabled -and
+        $controls.HeroShareButton.IsEnabled -and $controls.ContextShareButton.IsEnabled) 'Actions stayed disabled after helper exit'
       if($script:mode -in 'cancel','stop-pending','stop-failure'){
         Assert (!$script:failure -and $ui.UpdateDialogMode -eq 'Message' -and $ui.Controls.UpdateDialogHeading.Text -eq '已取消更新') 'Cancellation was shown as failure'
         Assert ($script:stops -eq (1+[int]($script:mode -eq 'stop-failure'))) 'Cancellation count is wrong'
       }elseif($script:mode -eq 'close-veto'){
+        Assert $script:disabledAtStop 'Veto did not refresh busy actions before stopping helper'
         Assert ($script:stops -eq 1 -and $script:failure.Code -eq 'G21') 'Unsaved draft not protected'
       }else{
         $expected=if($script:mode -eq 'launch-error'){'G18'}else{'G20'}

@@ -408,6 +408,15 @@ class BrowserIdentityAnchor {
   constructor(url) {
     this.ws = new WebSocket(url);
     this.closed = false;
+    // Codex reports the pages it has, and from then on every change.
+    this.reportsPages = false;
+    this.pagesChanged = true;
+    this.ws.addEventListener("message", ({ data }) => {
+      const { method, params } = parseCdpMessage(data) ?? {};
+      const page = params?.targetInfo?.type === "page";
+      if (page) this.reportsPages = true;
+      if (page || method === "Target.targetDestroyed" || method === "Target.targetCrashed") this.pagesChanged = true;
+    });
     this.ws.addEventListener("close", () => { this.closed = true; });
     this.ws.addEventListener("error", () => {
       this.closed = true;
@@ -432,6 +441,7 @@ class BrowserIdentityAnchor {
       }, { once: true });
     });
     if (this.closed) throw new Error("CDP browser identity WebSocket is already closed");
+    this.ws.send(JSON.stringify({ id: 1, method: "Target.setDiscoverTargets", params: { discover: true } }));
     return this;
   }
 
@@ -971,6 +981,18 @@ function probeExpression(includeStructure) {
     const settingsVisible = [...document.querySelectorAll(${selectorLiteral("settings-panel")})].some(visible);
     const scene = !excludedPetSurface && location.protocol === 'app:' && !settingsVisible && home !== chat
       ? (home ? 'home' : 'chat') : null;
+    const codex = !excludedPetSurface && location.protocol === 'app:' &&
+      ((markers.shell && markers.sidebar) || settings || markers.main || markers.generic);
+    // Browser sign-in can show progress for minutes. Unmarked welcome pages still need to finish loading.
+    const signIn = !codex && !excludedPetSurface && !initialRoute && location.protocol === 'app:' && document.readyState === 'complete' &&
+      !document.body?.hasAttribute('data-desktop-starting') && !Object.values(markers).some(Boolean) &&
+      (!pathname.endsWith('.html') || pathname === '/index.html') &&
+      !document.querySelector(${stableTestidLiteral("app-shell-header-context-menu-surface")}) &&
+      !document.querySelector(${selectorLiteral("thread-surface")}) &&
+      !document.querySelector('textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]') &&
+      (document.querySelector('[data-desktop-login-surface]') ||
+        ![...document.querySelectorAll('[role="progressbar"], progress')].some(visible)) &&
+      [...document.querySelectorAll('button:not(:disabled):not([aria-disabled="true"])')].some(visible);
     let structure;
     if (${includeStructure === true} && scene !== null) {
       const sidebar = document.querySelector(${selectorLiteral("left-panel")});
@@ -1008,8 +1030,9 @@ function probeExpression(includeStructure) {
       excludedPetSurface,
       // A Codex application document whose interface has not rendered yet.
       appDocument: !excludedPetSurface && location.protocol === 'app:',
-      codex: !excludedPetSurface && location.protocol === 'app:' &&
-        ((markers.shell && markers.sidebar) || settings || markers.main || markers.generic),
+      signIn,
+      documentHidden: document.visibilityState === 'hidden',
+      codex,
     };
   })()`;
 }
@@ -1105,11 +1128,16 @@ export async function inspectTargetWindow(session, targetId) {
 
 export async function connectCodexTargets(port, timeoutMs, expectedBrowserId, readOnly = false, includeStructure = false) {
   const deadline = Date.now() + timeoutMs;
+  // While Codex starts, a page can look for a moment as if it waited for somebody to sign in.
+  const settleMs = Math.min(5000, timeoutMs / 2);
+  let signInSince = new Map();
+  let signIn;
   let lastError;
   while (Date.now() < deadline) {
     try {
       const targets = await listAppTargets(port, expectedBrowserId);
       const connected = [];
+      const asking = [];
       for (const target of targets) {
         let session;
         try {
@@ -1121,6 +1149,7 @@ export async function connectCodexTargets(port, timeoutMs, expectedBrowserId, re
               throw new Error("Excluded Pet surface cleanup did not verify");
             }
             session.close();
+            if (probe?.signIn) asking.push({ targetId: target.id, result: { documentHidden: probe.documentHidden } });
           }
         } catch (error) {
           session?.close();
@@ -1129,12 +1158,21 @@ export async function connectCodexTargets(port, timeoutMs, expectedBrowserId, re
       }
       if (connected.length) return connected;
       lastError = new Error("No page matched the expected Codex shell markers");
+      // Only consecutive observations of the same page count, even when windows overlap.
+      const now = Date.now();
+      signInSince = new Map(asking.map(({ targetId }) => [targetId, signInSince.get(targetId) ?? now]));
+      if (asking.some(({ targetId }) => now - signInSince.get(targetId) >= settleMs)) {
+        signIn = asking;
+        break;
+      }
     } catch (error) {
       if (error instanceof CdpIdentityMismatchError) throw error;
+      signInSince.clear();
       lastError = error;
     }
     await new Promise((resolve) => setTimeout(resolve, 350));
   }
+  if (signIn) throw Object.assign(new Error("Codex waits for somebody to sign in"), { signIn });
   throw new Error(`No verified Codex renderer on 127.0.0.1:${port}: ${lastError?.message ?? "timed out"}`);
 }
 
@@ -1694,6 +1732,8 @@ export async function verifySession(
     const videoFrame = document.getElementById('codex-dream-skin-video-frame');
     const imageLayer = document.getElementById('codex-dream-skin-image');
     const videoState = document.documentElement.getAttribute('data-dream-video-state');
+    // A work whose own video fills the window keeps the wallpaper behind it still.
+    const covered = Boolean(document.querySelector('video[data-minecodex-wall]'));
     const adopted = runtime?.styleMode === 'adopted' &&
       [...document.adoptedStyleSheets].includes(runtime.styleSheet);
     const fallback = runtime?.styleMode === 'style' &&
@@ -1756,7 +1796,8 @@ export async function verifySession(
         ready: Boolean(videoFrame?.isConnected && runtime?.videoFrame === videoFrame &&
           videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && !videoFrame.error &&
           (videoState === 'playing' || videoState === 'paused' ||
-            (document.hidden && videoState === 'loading' && videoFrame.paused && videoFrame.src === runtime.videoBlobUrl))),
+            ((document.hidden || covered) && videoState === 'loading' && videoFrame.paused && videoFrame.src === runtime.videoBlobUrl))),
+        covered,
         playing: Boolean(
           videoFrame?.isConnected && runtime?.videoFrame === videoFrame && videoState === 'playing' &&
           videoFrame.readyState >= 2 && videoFrame.videoWidth > 0 && !videoFrame.error && !videoFrame.paused
@@ -1818,7 +1859,7 @@ export async function verifySession(
         result.suggestionLabelColorsMatch
       ))
     );
-    const videoPass = !result.video.expected || result.video.playing;
+    const videoPass = !result.video.expected || result.video.playing || (covered && result.video.ready);
     result.pass = result.installed && result.version === result.expectedVersion &&
       result.stylePresent && result.businessClassPollution === 0 && !result.documentOverflow.x &&
       windowPass && documentPass && viewportPass && structurePass &&
@@ -1944,7 +1985,15 @@ export function oneShotSucceeded(results, mode) {
 }
 
 async function runOneShot(options) {
-  const connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId, options.mode === 'verify');
+  let connected;
+  try { connected = await connectCodexTargets(options.port, options.timeoutMs, options.browserId, options.mode === 'verify'); }
+  catch (error) {
+    if (!error.signIn || options.mode === 'remove') throw error;
+    // No fault: the wallpaper belongs to the main window, and nobody has got that far.
+    console.log(JSON.stringify({ mode: options.mode, port: options.port, signIn: true, targets: error.signIn }, null, 2));
+    process.exitCode = 2;
+    return;
+  }
   const operationToken = shouldShowOperationUi(options)
     ? nextOperationToken()
     : null;
@@ -2065,7 +2114,9 @@ async function runOneShot(options) {
   } finally {
     for (const { session } of connected) session.close();
   }
-  console.log(JSON.stringify({ mode: options.mode, port: options.port, workWarning: loadedPayload?.workWarning, targets: results }, null, 2));
+  // Windows PowerShell reads this in the code page of the computer, where Chinese words of the page can swallow a quote.
+  console.log(JSON.stringify({ mode: options.mode, port: options.port, workWarning: loadedPayload?.workWarning, targets: results }, null, 2)
+    .replace(/[\u0080-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`));
   if (!oneShotSucceeded(results, options.mode)) process.exitCode = 2;
 }
 
@@ -2099,8 +2150,11 @@ const UNHEALTHY_RECHECK_MS = 1500;
 const UNHEALTHY_RECONNECT_MS = 60000;
 const UNANSWERED_RECONNECT_MS = 600000;
 const NEW_TARGET_WINDOW_MS = 90000;
+// Signing in takes a trip to the browser and back. The wallpaper should be there when it is done.
+const SIGN_IN_WINDOW_MS = 600000;
 const PENDING_SHELL_WAIT_MS = 1000;
 const SESSION_REPORT_MS = 3000;
+const PAGE_LIST_MS = 5000;
 
 // MineCodex works follow the standard <StateRoot>/active-theme layout only (TASK-112).
 // Loaded lazily so packages without engine/minecodex keep the wallpaper watcher working.
@@ -2169,20 +2223,29 @@ async function runWatch(options) {
   // screen after it starts. While a target is new, retry it quickly instead of
   // backing off to 30 s, which used to leave the window without wallpaper.
   const targetFirstSeen = new Map();
+  // Pages that asked somebody to sign in. From there Codex goes on to its main screen
+  // over others, and between two of them it shows one with nothing on it yet.
+  const signingIn = new Set();
   const targetIsNew = (target) => {
     if (!targetFirstSeen.has(target.id)) targetFirstSeen.set(target.id, Date.now());
-    return Date.now() - targetFirstSeen.get(target.id) < NEW_TARGET_WINDOW_MS;
+    return Date.now() - targetFirstSeen.get(target.id) < (signingIn.has(target.id) ? SIGN_IN_WINDOW_MS : NEW_TARGET_WINDOW_MS);
   };
   // Pages whose interface has not rendered yet. They stay connected, so that the
   // wallpaper follows at once, and one of them never holds up another window.
   const waiting = new Map();
   let known = [];
   let listing = null;
+  let listedAt = 0;
   const startedAt = Date.now();
   // The monitor and the manager want to know when the wallpaper was really shown.
   let reported = null;
   let nextReportAt = 0;
   let copyChecked = false;
+  const report = (state) => {
+    if (state === reported) return;
+    reported = state;
+    console.log(`@session:${process.pid}:${state}`);
+  };
   const reportSession = async () => {
     if (reported === "visible" || paused || Date.now() < nextReportAt) return;
     // A window can stay minimized for hours. The monitor waits 90 s for this answer.
@@ -2190,9 +2253,8 @@ async function runWatch(options) {
     for (const [id, session] of sessions) {
       const result = await verifySession(session, id, loadedPayload.theme.id, loadedPayload.revision, Boolean(loadedPayload.video)).catch(() => null);
       const state = result?.pass ? "visible" : result?.installed && result.documentHidden ? "hidden" : null;
-      if (!state || state === reported || (state === "hidden" && sessions.size > 1)) continue;
-      reported = state;
-      console.log(`@session:${process.pid}:${state}`);
+      if (!state || (state === "hidden" && sessions.size > 1)) continue;
+      report(state);
       if (state === "visible") return;
     }
   };
@@ -2205,7 +2267,7 @@ async function runWatch(options) {
       console.error(`[dream-skin] inject failed for ${target.id}: ${error.message}; retrying in ${delayMs}ms`);
       previous.lastLogAt = now;
     }
-    targetFailures.set(target.id, { failures, lastLogAt: previous.lastLogAt, until: now + delayMs });
+    targetFailures.set(target.id, { url: target.url, failures, lastLogAt: previous.lastLogAt, until: now + delayMs });
   };
   const attachLoadFallback = (id, target, session) => {
     if (fallbackListeners.has(id)) return;
@@ -2244,11 +2306,19 @@ async function runWatch(options) {
         process.exitCode = 3;
         break;
       }
-      let targets = [];
-      try {
+      let targets = known;
+      // This request is most of the work of a quiet watcher. Once pages are connected, repeat
+      // it after a reported change, or in five seconds to be sure.
+      const settled = !listing && identityAnchor.reportsPages && !identityAnchor.pagesChanged &&
+        Date.now() - listedAt < PAGE_LIST_MS && sessions.size && [...sessions.values()].every((session) => !session.closed);
+      if (!settled) try {
+        if (!listing) {
+          identityAnchor.pagesChanged = false;
+          listedAt = Date.now();
+          listing = listAppTargets(options.port);
+        }
         // A starting Codex can leave this request unanswered for seconds. A page that is
         // already connected and only waits for its interface does not wait for that.
-        listing ??= listAppTargets(options.port);
         targets = await (waiting.size ? Promise.race([listing, new Promise((resolve) => setTimeout(resolve, 50, known))]) : listing);
         if (targets !== known) {
           known = targets;
@@ -2257,6 +2327,7 @@ async function runWatch(options) {
         }
       } catch (error) {
         listing = null;
+        identityAnchor.pagesChanged = true;
         listFailures += 1;
         const retryMs = waiting.size ? 0 : Math.min(10000, 1000 * (2 ** Math.min(listFailures - 1, 4)));
         if (listFailures === 1 || Date.now() - lastListErrorLogAt >= 30000) {
@@ -2347,6 +2418,12 @@ async function runWatch(options) {
 
       const activeIds = new Set(targets.map((target) => target.id));
       for (const id of cleanedPets.keys()) if (!activeIds.has(id)) cleanedPets.delete(id);
+      for (const id of targetFirstSeen.keys()) {
+        if (!activeIds.has(id)) {
+          targetFirstSeen.delete(id);
+          signingIn.delete(id);
+        }
+      }
       for (const id of targetFailures.keys()) {
         if (!activeIds.has(id)) targetFailures.delete(id);
       }
@@ -2415,7 +2492,10 @@ async function runWatch(options) {
         if (identityAnchor.closed) break;
         if (sessions.has(target.id) || cleanedPets.get(target.id) === target.url) continue;
         cleanedPets.delete(target.id);
-        if ((targetFailures.get(target.id)?.until ?? 0) > Date.now()) continue;
+        // Navigation can replace a stalled document without changing its target ID.
+        const failed = targetFailures.get(target.id);
+        if (failed && failed.url !== target.url) targetFailures.delete(target.id);
+        else if (failed?.until > Date.now()) continue;
         let session = waiting.get(target.id);
         let earlyScriptId = null;
         try {
@@ -2424,6 +2504,10 @@ async function runWatch(options) {
           if (identityAnchor.closed) throw new CdpIdentityMismatchError("Original CDP browser identity closed");
           const probe = await waitForCodexProbe(session, PENDING_SHELL_WAIT_MS / (waiting.size + 1));
           if (!probe?.codex) {
+            if (probe?.signIn) {
+              signingIn.add(target.id);
+              if (!paused && !sessions.size) report("sign-in");
+            }
             // Probe before sending any wallpaper bytes. A cleaned Pet is
             // terminal only for this target ID + URL, never for a later page.
             if (probe?.excludedPetSurface) {
@@ -2431,8 +2515,9 @@ async function runWatch(options) {
               cleanedPets.set(target.id, target.url);
               targetFailures.delete(target.id);
               targetFirstSeen.delete(target.id);
+              signingIn.delete(target.id);
             } else if (probe?.appDocument && !session.closed && targetIsNew(target)) {
-              // Still starting. Look at pause and theme changes, then wait on.
+              // Still starting, or somebody signs in. Look at pause and theme changes, then wait on.
               waiting.set(target.id, session);
               continue;
             } else {
@@ -2471,6 +2556,7 @@ async function runWatch(options) {
           if (earlyScriptId) earlyScripts.set(target.id, earlyScriptId);
           targetFailures.delete(target.id);
           targetFirstSeen.delete(target.id);
+          signingIn.delete(target.id);
           console.log(`[dream-skin] injected target ${target.id}`);
           nextReportAt = Date.now() + 1000;
         } catch (error) {
@@ -2493,9 +2579,10 @@ async function runWatch(options) {
         copyChecked = true;
         dropUnusedVideoCopy(sessions.values().next().value).catch(() => {});
       }
-      // Find the first page of a starting Codex quickly, then settle down.
+      // Find the first page of a starting Codex quickly, then settle down. The next request is not put off by that.
       const starting = waiting.size > 0 || (!sessions.size && Date.now() - startedAt < NEW_TARGET_WINDOW_MS);
-      await new Promise((resolve) => setTimeout(resolve, starting ? 150 : 1200));
+      const rest = starting ? 0 : Math.min(1200, listedAt + PAGE_LIST_MS - Date.now());
+      await new Promise((resolve) => setTimeout(resolve, Math.max(150, rest)));
     }
   } finally {
     await works?.disposeAll().catch(() => {});

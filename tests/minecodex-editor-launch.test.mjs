@@ -15,7 +15,7 @@ function setup({video = true} = {}) {
   const app = vm.createContext({
     W: () => ({layers:[{type:'media'}], launch:{duration: 3}}), S, isLaunchL: () => true,
     draw(){}, setManualMotion(){}, reduceStageMotion: () => reduced,
-    finishLaunchPreview() { S.playing=false; finished++; },
+    finishLaunchPreview() { S.playing=false; finished++; }, unseen: false,
     setLaunchT(){}, $: () => ({}), performance:{now: () => 0}, raf: null,
     requestAnimationFrame(fn){ frames.push(fn); return frames.length; },
     stage:{querySelectorAll: selector => video && selector === '.launch video' ? [clip] : []},

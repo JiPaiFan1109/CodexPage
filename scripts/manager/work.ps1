@@ -131,6 +131,7 @@ function Register-DynamicManagerClosingGuard {
     if(-not (Test-DynamicManagerDraftSaved)){
       $ui.UpdateClosing=$false
       $eventArgs.Cancel=$true
+      Update-DynamicManagerButtons
       Show-DynamicManagerConfirmation -Title '调整尚未保存' -Message '背景强度尚未保存。返回后可再次尝试保存；放弃后，本次调整不会保留，原有壁纸和已保存设置会保留。' -AcceptText '放弃调整并关闭' -Action {
         $script:SkinManager.PendingOpacity=$null
         $script:SkinManager.Window.Close()
@@ -286,7 +287,8 @@ function Start-DynamicManagerWork {
     # Report completed stages, never elapsed time.
     $Queue.Enqueue('@stage:20')
     if($Operation -eq 'ConnectionProbe'){
-      return [pscustomobject]@{Connection=(Get-DynamicCodexConnection -StateRoot $StateRoot)}
+      return [pscustomobject]@{Connection=(Get-DynamicCodexConnection -StateRoot $StateRoot)
+      Paused=(Test-DreamSkinPaused -StateRoot $StateRoot)}
     }
     if($PrepareOnly -and $Operation -in @('Apply','ApplyWork','ClearWork','Pause','Resume','Open','Restore')){throw '预览模式不能更改真实 Codex。'}
     # Detection is read-only, including in preview mode. Apply/open/restore remain blocked there.
@@ -298,6 +300,7 @@ function Start-DynamicManagerWork {
     $message='壁纸库已加载。'
     $cancelled=$false
     $connectionError=$null
+    $missing=$false
     $import=$null
     try { switch($Operation){
       'Import' {
@@ -371,6 +374,7 @@ function Start-DynamicManagerWork {
         $connection=$attempt.Connection
         $cancelled=$attempt.Cancelled
         $connectionError=$attempt.Error
+        $missing=$attempt.Missing
         $message=$connection.Message
         if($cancelled){$message='已取消连接。'}
       }
@@ -412,7 +416,10 @@ function Start-DynamicManagerWork {
     if($Operation -eq 'Resume' -and !$cancelled -and $status.Paused){$message='找不到正在使用的外部壁纸，已打开 Codex 的原始外观。请重新连接原磁盘，或改用本机图片和视频。'}
     if($Operation -ne 'Apply'){$Queue.Enqueue('@stage:80')}
     elseif(!$cancelled){$Queue.Enqueue('@stage:98')}
-    if($Operation -in @('Apply','ApplyWork','Restore','Resume')){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
+    # A pause ends the wait for a window or for somebody who signs in.
+    if($Operation -in @('Apply','ApplyWork','Restore','Resume') -or
+      ($Operation -eq 'Pause' -and $connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified'))){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
+    if($Operation -in @('Apply','ApplyWork','Resume') -and !$cancelled -and $connection.Reason -eq 'waiting-sign-in'){$message=$connection.Message}
     if($status.Error){$message=Get-DynamicUserErrorMessage ('读取当前背景失败：'+$status.Error) LibraryLoad}
     if($PrepareOnly){$message='预览模式 · '+$message}
     $cloudEntries=$null
@@ -427,6 +434,7 @@ function Start-DynamicManagerWork {
     Message=$message
     Cancelled=$cancelled
     ConnectionError=$connectionError
+    Missing=$missing
     CloudEntries=$cloudEntries
     Import=$import}
   }
@@ -513,6 +521,8 @@ function Complete-DynamicManagerWork {
   $result=$null
   $startupNext=$null
   $showWaiting=$false
+  # A gallery refresh reuses the last connection. It must not postpone a due check or restart the five minutes.
+  $newCheck=$ui.PendingOperation -in @('Open','Refresh','Apply','ApplyWork','Resume','Restore') -or !$ui.ConnectionProbeAfter
   try {
     $results=$ui.Worker.EndInvoke($ui.Async)
     $result=$results|Select-Object -Last 1
@@ -532,6 +542,8 @@ function Complete-DynamicManagerWork {
     # A catalog that arrived meanwhile is newer than the one this worker read from disk.
     if($null -ne $result.CloudEntries -and !$ui.CloudListPending){$ui.CloudEntries=@($result.CloudEntries)}
     $ui.Connection=$result.Connection
+    # A wallpaper that cannot be confirmed yet is looked for again, but not for ever.
+    if($newCheck){$ui.LookUntil=[datetime]::UtcNow.AddMinutes(5)}
     # The first library read has not looked for Codex yet. Do not report it as missing.
     if($ui.PendingOperation -ne 'LibraryLoad' -or !$ui.StartupConnectionPending){Update-DynamicManagerConnectionBadge}
     if($ui.PendingOperation -in @('Import','SaveCurrent')){Reset-DynamicStudioLocation Themes}
@@ -546,16 +558,20 @@ function Complete-DynamicManagerWork {
     elseif($result.Import.Skipped){Show-DynamicManagerToast $result.Message Info}
     elseif($ui.PendingOperation -eq 'Open'){
       if($result.ConnectionError){$connectionFailure=$result.ConnectionError}
-      elseif($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){$showWaiting=$true}
+      elseif($result.Missing){Show-DynamicManagerToast $result.Message Info}
+      elseif($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')){$showWaiting=$true}
       elseif($ui.Connection.Connected){Show-DynamicManagerToast ('连接成功 · Codex '+$ui.Connection.Version) Success}
     }
+    # The engine does not wait until somebody has signed in: there is no wallpaper yet, or it is on its way.
+    elseif($ui.PendingOperation -in @('Apply','Resume') -and $ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified') -and -not $result.Status.Error){$showWaiting=$true}
+    elseif($ui.PendingOperation -eq 'ApplyWork' -and $ui.Connection.Reason -eq 'waiting-sign-in' -and -not $result.Status.Error){$showWaiting=$true}
     elseif($ui.PendingOperation -eq 'Restore' -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Info}
     elseif($ui.PendingOperation -eq 'Resume' -and $result.Status.Paused){Show-DynamicManagerToast $result.Message Info}
     elseif($ui.PendingOperation -in @('ApplyWork','ClearWork','Pause','Resume','Import','Delete','Rename') -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Success}
     elseif($ui.PendingOperation -eq 'Apply' -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸已应用' Success}
     elseif($ui.PendingOperation -eq 'LibrarySync' -and $ui.ManualSync -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸库已刷新' Success}
     if($ui.PendingOperation -eq 'Refresh' -and $ui.HasCheckedConnection){
-      if($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){Show-DynamicManagerToast $ui.Connection.Message Info}
+      if($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')){Show-DynamicManagerToast $ui.Connection.Message Info}
       elseif($ui.Connection.Connected){Show-DynamicManagerToast ('连接成功 · Codex '+$ui.Connection.Version) Success}else{Show-DynamicManagerToast '连接失败，请重试' Error}
     }
     if($ui.PendingOperation -eq 'Refresh'){$ui.HasCheckedConnection=$true}
@@ -581,7 +597,10 @@ function Complete-DynamicManagerWork {
     }
     $workFailure=$_.Exception
   }finally{
-    $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
+    if($newCheck){
+      $ui.ProbePause=15
+      $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
+    }
     $catalogFailed=($ui.PendingOperation -eq 'LibraryLoad' -and $ui.WorkError)
     $success=(!$workFailure -and !$catalogFailed -and !$connectionFailure -and !$showWaiting -and !$result.Cancelled -and !$result.Status.Error)
     Close-DynamicManagerProgress $success
@@ -634,21 +653,31 @@ function Complete-DynamicConnectionProbe {
     if($ui.ProbeWorker.HadErrors){throw $ui.ProbeWorker.Streams.Error[0].Exception}
     if(-not $result.Connection){throw '未收到连接状态。'}
     if(-not $ui.Busy -and $ui.ProbeGeneration -eq $ui.WorkGeneration){
+      # After somebody signed in or showed the window, the wallpaper needs a moment to appear.
+      if($ui.ProbeFeedback -or $ui.Connection.Reason -ne 'rendering-unverified'){$ui.LookUntil=[datetime]::UtcNow.AddMinutes(5)}
+      # A failed search for updates offers a button with the same words. That prompt stays.
+      $asked=$ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -and "$($ui.ConfirmationAction)" -match 'ConnectionProbe'
+      $changed=$ui.Connection.Reason -ne $result.Connection.Reason
       $ui.Connection=$result.Connection
       if($ui.ProbeFeedback -and $ui.Connection.Connected){$ui.Controls.ConnectionProgress.Value=100}
       $ui.Controls.StatusText.Text=$ui.Connection.Message
       Update-DynamicManagerConnectionBadge
-      if($ui.Connection.Reason -notin @('waiting-visible','rendering-unverified')){
-        if($ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -and $ui.Controls.ConfirmAcceptButton.Content -eq '重新检查'){Complete-DynamicManagerConfirmation $false}
-        if($ui.Connection.Connected){Show-DynamicManagerToast '已确认壁纸显示' Success}
-      }
+      if($ui.Connection.Reason -notin @('waiting-visible','waiting-sign-in','rendering-unverified')){
+        if($asked){Complete-DynamicManagerConfirmation $false}
+        if($ui.Connection.Connected -and !$result.Paused){Show-DynamicManagerToast '已确认壁纸显示' Success}
+      }elseif($asked){if($changed){Show-DynamicConnectionWaiting}}
+      elseif($ui.ProbeFeedback){Show-DynamicManagerToast $ui.Connection.Message Info}
       return
     }
   }catch{
     if($ui.ProbeGeneration -eq $ui.WorkGeneration){Show-DynamicManagerFailure $_.Exception ConnectionProbe}
   }finally{
-    $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds(15)
-    if($ui.ProbeFeedback -and $ui.ProbeGeneration -eq $ui.WorkGeneration){Set-DynamicConnectionChecking $false}
+    # A discarded result cannot postpone the next check of a newer selection.
+    if($ui.ProbeGeneration -eq $ui.WorkGeneration){
+      $ui.ProbePause=if($ui.ProbeFeedback){15}else{[Math]::Min(120,[Math]::Max(15,2*$ui.ProbePause))}
+      $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds($ui.ProbePause)
+      if($ui.ProbeFeedback){Set-DynamicConnectionChecking $false}
+    }
     $ui.ProbeFeedback=$false
     $ui.ProbeWorker.Dispose()
     $ui.ProbeRunspace.Dispose()

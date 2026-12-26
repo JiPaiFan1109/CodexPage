@@ -14,6 +14,8 @@ Assert ((Get-DynamicUserFailure $e).Code -eq 'A12') 'Structured category was dis
 Assert ((Get-DynamicUserFailure 'Codex changed during restart. The new window was preserved. Close it manually or try again.').Code -eq 'B10') 'A changed session has no message of its own'
 $e=[Exception]::new('新背景应用失败：应用失败：cdp-launch-failed；旧配置已恢复，但重新应用失败：error')
 Assert ((Get-DynamicUserFailure $e Apply).Code -eq 'B08') 'Failed recovery falsely reported as initial failure only'
+$e=[Exception]::new('新背景应用失败：应用失败：renderer-verification-failed；旧配置已恢复，但重新应用失败：应用失败：codex-close-failed。请使用打开 Codex 重试。')
+Assert ((Get-DynamicUserFailure $e Apply).Code -eq 'B10') 'Nobody was told that Codex has to be closed first'
 foreach($status in @(403,404,429,503)){$e=[Exception]::new($private);$e.Data['UpdateHttpStatus']=$status;$r=Get-DynamicUserFailure $e Update;Assert ($r.Message -notmatch 'private-user|password|403|429|503') 'HTTP diagnostic leaked'}
 Assert ((Get-DynamicUserFailure ([OperationCanceledException]::new($private)) Import).Cancelled) 'Cancellation became an error'
 Assert ((Get-DynamicUserFailure ([IO.IOException]::new('opaque',[int]-2147024864)) Import).Code -eq 'file-busy') 'Sharing violation was not recognized by HResult'

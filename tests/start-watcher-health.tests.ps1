@@ -4,14 +4,15 @@ $repo=Split-Path $PSScriptRoot -Parent
 # Another Codex (31) can be open beside the connected one (41). Only that one may come forward.
 & {
   function Get-DreamSkinCodexProcesses {param($Codex) @{ProcessId=31};@{ProcessId=41}}
-  function Get-DreamSkinPortListeners {param($Port) if($Port -eq 9345){@{OwningProcess=[uint32]41};@{OwningProcess=[uint32]41}}}
-  function Test-DreamSkinCodexPortOwner {param($Port,$Codex) $script:owner}
+  # The port can pass to another program at any time. Only a process that was checked may come forward.
+  function Get-DreamSkinPortListeners {param($Port) if($Port -eq 9345){$id=if($script:reads++){99}else{41};@{OwningProcess=[uint32]$id};@{OwningProcess=[uint32]$id}}}
+  function Test-DreamSkinCodexPortOwner {param($Port,$Codex,$Listeners) if(($Listeners.OwningProcess -join ',') -ne '41,41'){throw 'Checked something else'};$script:owner}
   function New-Object {
     param($ComObject)
     [pscustomobject]@{Name=$ComObject}|Add-Member -MemberType ScriptMethod -Name AppActivate -PassThru -Value {param($id) $script:fronted+=@($id);return $script:accepts}
   }
   foreach($case in @(@{Owner=$true;Accepts=$true;Fronted='41';Result=$true},@{Owner=$true;Accepts=$false;Fronted='41';Result=$false},@{Owner=$false;Accepts=$true;Fronted='';Result=$false})){
-    $script:owner=$case.Owner;$script:accepts=$case.Accepts;$script:fronted=@()
+    $script:owner=$case.Owner;$script:accepts=$case.Accepts;$script:fronted=@();$script:reads=0
     $result=Invoke-DreamSkinCodexWindowActivation -Codex @{} -Port 9345
     if(($script:fronted -join ',') -ne $case.Fronted -or $result -ne $case.Result){throw "Brought [$script:fronted] forward and returned $result"}
   }

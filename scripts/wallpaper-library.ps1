@@ -619,7 +619,8 @@ function Restore-DynamicWallpaperAppearance {
   Invoke-DynamicWallpaperLock $StateRoot {
     $hasSession=(Test-Path -LiteralPath (Join-Path $StateRoot 'state.json')) -or (Test-Path -LiteralPath (Join-Path $StateRoot 'recovery-intent.json'))
     $hasTheme=(Test-Path -LiteralPath (Join-Path $StateRoot 'active-theme')) -or (Test-Path -LiteralPath (Join-Path $StateRoot 'video-theme.json'))
-    if(-not $hasSession){
+    # Without a record there is nothing to do, unless that Codex is still open.
+    if(-not $hasSession -and -not (Test-DreamSkinWallpaperCodexOpen -StateRoot $StateRoot)){
       if(Test-DreamSkinPaused -StateRoot $StateRoot){return $true}
       if(-not $hasTheme){
         # The user explicitly chose the original appearance even on an empty

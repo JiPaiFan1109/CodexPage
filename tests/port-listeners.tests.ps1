@@ -24,4 +24,14 @@ foreach($address in @('127.0.0.1','::1','0.0.0.0','::')){
   }finally{$listener.Stop()}
   Assert ((Get-DreamSkinPortListeners $port).Count -eq 0) 'Closed listener remained cached'
 }
+# A different sign-in can have the same executable and a listener on this computer.
+& {
+  function Get-Process {
+    param($Id)
+    [pscustomobject]@{Path=$codex.Executable;SessionId=([Diagnostics.Process]::GetCurrentProcess().SessionId+1)} |
+      Add-Member -MemberType ScriptMethod -Name Dispose -Value {} -PassThru
+  }
+  $other=[pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=77}
+  Assert (-not (Test-DreamSkinCodexPortOwner 9345 $codex -Listeners @($other))) 'The port belongs to another session'
+}
 'PASS native IPv4/IPv6 discovery, ownership, wildcard rejection and fresh closed-port state'

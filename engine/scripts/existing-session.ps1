@@ -19,11 +19,16 @@ function Wait-DreamSkinExistingEndpoint {
 }
 
 # Codex answered a moment ago. A busy computer can miss one question, so ask again while its port is still taken.
+# WaitMilliseconds: no further question after that. The last one can take three seconds more.
 function Wait-DreamSkinKnownEndpoint {
-  param([int]$Port,[object]$Codex,[int]$WaitMilliseconds)
+  param([int]$Port,[object]$Codex,[int]$WaitMilliseconds,[string]$BrowserId)
   $deadline=[datetime]::UtcNow.AddMilliseconds($WaitMilliseconds)
   while($true){
     $identity=Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $Codex
+    # What was decided so far was about the one before.
+    if($null -ne $identity -and $BrowserId -and $identity.BrowserId -cne $BrowserId){
+      throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' -Message 'Codex 刚刚重新打开过，已保留窗口；请重试。')
+    }
     if($null -ne $identity -or [datetime]::UtcNow -ge $deadline -or (Test-DreamSkinPortAvailable -Port $Port)){return $identity}
     Start-Sleep -Milliseconds 200
   }

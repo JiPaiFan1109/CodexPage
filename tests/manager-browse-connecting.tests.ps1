@@ -30,13 +30,30 @@ try{
   $click=[Windows.Controls.Button]::ClickEvent
   function Press($Name){Assert $c[$Name].IsEnabled ($Name+' is disabled');$c[$Name].RaiseEvent([Windows.RoutedEventArgs]::new($click))}
 
+  $photo=$ui.Selected
+  foreach($other in $photo,@{Kind='Video';IsAvailable=$true},$works[1],@{Kind='Theme';Work=@{};IsAvailable=$false},$null){
+    $ui.Selected=$other;Update-DynamicManagerButtons
+    Assert ($c.HeroShareButton.Visibility -eq 'Collapsed' -and $c.ContextShareButton.Visibility -eq 'Collapsed') 'An unshareable selection has a ticket'
+  }
+  $ui.Selected=$works[0]
+  foreach($blocked in 'UpdateClosing','Busy'){
+    $ui[$blocked]=$true;Update-DynamicManagerButtons
+    foreach($name in 'ImportButton','HeaderImportCodeButton','ImportCodeButton','HeroShareButton','ContextShareButton'){
+      Assert (!$c[$name].IsEnabled) ("$name enabled during $blocked")
+    }
+    $ui[$blocked]=$false
+  }
+  $ui.PrepareOnly=$true;Update-DynamicManagerButtons
+  Assert ($c.HeroShareButton.IsEnabled -and $c.ContextShareButton.IsEnabled -and $c.ImportCodeButton.IsEnabled -and $c.HeaderImportCodeButton.IsEnabled) 'Tickets disabled in prepare-only mode'
+  $ui.PrepareOnly=$false;$ui.Selected=$photo;Update-DynamicManagerButtons
+
   $look='MineNavButton','FavoriteNavButton','DownloadedNavButton','ThemesTab','CreationsTab','AllFilter','ThemeFilter','ImageFilter','VideoFilter','WallpaperList','SortButton','DensityButton','GallerySearch','NextPageButton','PreviousItemButton','NextItemButton','PreviewButton','ContextPreviewButton'
-  $change='ApplyButton','ContextApplyButton','PreviewApplyButton','DeleteButton','RenameButton','ImportButton','ImportImageButton','ImportVideoButton','DropTile','NewWorkButton','ImportCodeButton','ContextCopyButton','RestoreButton','OpenButton','PauseButton','ClearWorkButton','WallpaperOpacitySlider'
+  $change='ApplyButton','ContextApplyButton','PreviewApplyButton','DeleteButton','RenameButton','ImportButton','HeaderImportCodeButton','ImportImageButton','ImportVideoButton','DropTile','NewWorkButton','ImportCodeButton','ContextCopyButton','RestoreButton','OpenButton','PauseButton','ClearWorkButton','WallpaperOpacitySlider'
   foreach($operation in 'Open','Refresh'){
     $ui.Busy=$true;$ui.PendingOperation=$operation;Update-DynamicManagerButtons
     foreach($name in $look){Assert $c[$name].IsEnabled ("$name is blocked during $operation")}
     foreach($name in $change){Assert (!$c[$name].IsEnabled) ("$name is offered during $operation")}
-    Assert ($c.ApplyButton.ToolTip -match '正在连接 Codex' -and $c.ImportButton.ToolTip -match '正在连接 Codex') 'A disabled button does not say what it waits for'
+    Assert ($c.ApplyButton.ToolTip -match '正在连接 Codex' -and $c.ImportButton.ToolTip -match '正在连接 Codex' -and $c.HeaderImportCodeButton.ToolTip -eq $c.ImportButton.ToolTip) 'A disabled button does not say what it waits for'
   }
   # Every other operation, and an update that takes over with an old operation name, still locks the gallery.
   foreach($operation in 'Import','Apply','Delete','LibraryLoad','LibrarySync','StudioDownload'){
@@ -54,9 +71,11 @@ try{
   Assert ($c.WallpaperList.Items.Count -eq $ui.PageSize -and $ui.VisibleItems.Count -eq 11) 'Searching did nothing while connecting'
   $c.GallerySearch.Clear();Pump 400
   Press 'CreationsTab';Assert ($ui.Section -eq 'Creations' -and $c.WallpaperList.Items.Count -eq 1) 'The section did not change while connecting'
+  Assert ($c.HeroShareButton.IsVisible -and !$c.HeroShareButton.IsEnabled -and !$c.ContextShareButton.IsEnabled) 'Connecting left a share ticket active'
   Press 'ThemesTab';Assert ($ui.Section -eq 'Themes') 'Could not return to the themes while connecting'
   Update-DynamicManagerList $items[9].Id
   Press 'PreviewButton';Assert ($c.PreviewOverlay.IsVisible -and !$c.WallpaperOpacitySlider.IsEnabled) 'The preview did not open read-only while connecting'
+  Assert (!$c.HeroShareButton.IsVisible -and $c.HeaderImportCodeButton.IsVisible -and !$c.HeaderImportCodeButton.IsEnabled) 'Preview bypassed the connection lock'
   Press 'ClosePreviewButton';Assert (!$c.PreviewOverlay.IsVisible -and $ui.Selected.Id -eq $items[9].Id) 'The preview could not be closed while connecting'
 
   # What has to wait says so instead of doing nothing.
@@ -95,6 +114,7 @@ try{
   Complete-DynamicManagerWork
   Assert (!$ui.Busy -and $ui.PageIndex -eq 1 -and $ui.Selected.Id -eq $items[9].Id) 'The finished connection moved the user elsewhere'
   Assert ($c.ApplyButton.IsEnabled -and $c.ImportButton.IsEnabled -and $c.ImportButton.ToolTip -match 'Ctrl\+V') 'Actions stayed locked after connecting'
+  Assert (!$c.HeaderImportCodeButton.IsEnabled -and !$c.ImportCodeButton.IsEnabled) 'Import tickets are enabled without a workspace'
   'PASS browsing, search and preview while connecting, explained waiting actions, kept page and selection'
 }finally{
   if($ui){$ui.Busy=$false;foreach($name in 'ToastTimer','ProgressDismiss','DropTimer','CloudTimer','SearchTimer'){if($ui.$name){$ui.$name.Stop()}}}

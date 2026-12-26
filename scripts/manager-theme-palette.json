@@ -538,5 +538,35 @@
     "key": "StudioDeep",
     "day": "#182438",
     "night": "#E7EEF9"
+  },
+  {
+    "key": "TicketPaper",
+    "day": "#0F2D57",
+    "night": "#E9F1FC"
+  },
+  {
+    "key": "TicketStub",
+    "day": "#1890E0",
+    "night": "#38A8F0"
+  },
+  {
+    "key": "TicketInk",
+    "day": "#FFFFFF",
+    "night": "#0F2D57"
+  },
+  {
+    "key": "TicketCoverPaper",
+    "day": "#FFFFFF",
+    "night": "#FFFFFF"
+  },
+  {
+    "key": "TicketCoverStub",
+    "day": "#38A8F0",
+    "night": "#38A8F0"
+  },
+  {
+    "key": "TicketCoverInk",
+    "day": "#0F2D57",
+    "night": "#0F2D57"
   }
 ]

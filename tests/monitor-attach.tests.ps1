@@ -28,7 +28,7 @@ static class AttachFixture {
   static void Main(string[] args) {
     string root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory + @"..\..\..");
     int id = Process.GetCurrentProcess().Id, ready = Array.IndexOf(args, "--ready");
-    bool hidden = false, done = false;
+    bool signIn = false, hidden = false, done = false;
     for (int i = 0; i < 1200; i++, Thread.Sleep(50)) {
       if (ready >= 0) {
         if (done || !Told(root, "video-go")) continue;
@@ -39,6 +39,7 @@ static class AttachFixture {
         File.Move(args[ready + 1] + ".new", args[ready + 1]);
         done = true;
       } else {
+        if (!signIn && Told(root, "say-sign-in")) { signIn = true; Console.WriteLine("@session:" + id + ":sign-in"); }
         if (!hidden && Told(root, "say-hidden")) { hidden = true; Console.WriteLine("@session:" + id + ":hidden"); }
         if (!done && Told(root, "say-visible")) { done = true; Console.WriteLine("@session:" + id + ":visible"); }
       }
@@ -77,7 +78,7 @@ static class AttachFixture {
   function Read-Status { return [IO.File]::ReadAllText((Join-Path $root 'multi-instance-status.json')) | ConvertFrom-Json }
   function Invoke-Rounds([object[]]$Rows, [int[]]$Page, [hashtable]$State, [scriptblock[]]$Steps) {
     Stop-Fixture
-    foreach ($name in 'say-hidden', 'say-visible', 'video-go', 'video-ready.json', 'injector.log', 'recovery-intent.json', 'logs/multi-instance/monitor-error.log') { $path = Join-Path $root $name; if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+    foreach ($name in 'say-sign-in', 'say-hidden', 'say-visible', 'video-go', 'video-ready.json', 'injector.log', 'recovery-intent.json', 'logs/multi-instance/monitor-error.log') { $path = Join-Path $root $name; if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
     $saved = @{ schemaVersion = 3; platform = 'windows'; port = 9345; browserId = 'old'; injectorPid = 999999; injectorStartedAt = '2026-01-01T00:00:00.0000000Z'
       injectorPath = (Join-Path $scripts 'injector.mjs'); nodePath = $node; nodeVersion = 'v24'; videoPid = $null
       codexExe = $install.Executable; codexPackageRoot = $install.PackageRoot; codexPackageFullName = $install.PackageFullName; codexPackageFamilyName = $install.PackageFamilyName; codexVersion = '1' }
@@ -95,9 +96,12 @@ static class AttachFixture {
   }
 
   # --- A picture. Codex may have been open for longer than an Int32 of milliseconds. ---
-  Invoke-Rounds @(New-Codex 10 $connected 40) @(23456) @{} @(
+  Invoke-Rounds @(New-Codex 10 $connected 40) @(23456) @{ renderingPending = $true } @(
     { },
-    { [IO.File]::WriteAllText((Join-Path $root 'say-hidden'), ''); Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'injector.log') '@session:[0-9]+:hidden' } 'hidden report' },
+    { Assert (!(Read-State).renderingPending) 'What was noted about the window of an earlier Codex says nothing about this one'
+      [IO.File]::WriteAllText((Join-Path $root 'say-sign-in'), ''); Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'injector.log') '@session:[0-9]+:sign-in' } 'report of a page that asks to sign in' },
+    { Assert ((Read-State).renderingPending -eq $true) 'Nobody is signed in, so the manager must not call the wallpaper shown'
+      [IO.File]::WriteAllText((Join-Path $root 'say-hidden'), ''); Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'injector.log') '@session:[0-9]+:hidden' } 'hidden report' },
     { Assert ((Read-State).renderingPending -eq $true) 'A hidden window leaves a check to the manager'
       Assert ((Get-Content -Raw $intent | ConvertFrom-Json).port -eq 23456) 'The session must be recoverable once the wallpaper is installed'
       [IO.File]::WriteAllText((Join-Path $root 'say-visible'), ''); Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'injector.log') '@session:[0-9]+:visible' } 'visible report' },
@@ -148,15 +152,18 @@ static class AttachFixture {
   # --- Another program shares the file name: that changes nothing. ---
   $other = New-Codex 16 '"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1\app\ChatGPT.exe"' 1
   $other.ExecutablePath = 'C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1\app\ChatGPT.exe'
-  Invoke-Rounds @((New-Codex 17 $connected), $other) @(23456) @{} @({ }, { })
+  Invoke-Rounds @((New-Codex 17 $connected), $other) @(23456) @{ renderingPending = $true; browserId = 'browser-23456' } @({ }, { })
   Assert-NoError
   Assert ((Read-State).port -eq 23456 -and (Read-Status).AdditionalWatchers -eq 0) 'A program that only shares the name must not keep the session from being recorded'
+  Assert ((Read-State).renderingPending -eq $true) 'The window of this Codex is still hidden. The manager waits for it, whoever watches'
 
   # --- The other Codex is gone: its worker becomes the session as it is. ---
-  Invoke-Rounds @((New-Codex 18 $connected), (New-Codex 19 '"C:\pkg\app\ChatGPT.exe"' 1)) @(23456) @{} @(
+  Invoke-Rounds @((New-Codex 18 $connected), (New-Codex 19 '"C:\pkg\app\ChatGPT.exe"' 1)) @(23456) @{ renderingPending = $true } @(
     { },
     { $script:watcher = @(Get-Fixture)[0].ProcessId; $script:rows = @($script:rows[0]) },
-    { [IO.File]::WriteAllText((Join-Path $root 'say-visible'), ''); Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'logs/multi-instance/watcher-23456.log') '@session:[0-9]+:visible' } 'report of the worker' },
+    { $state = Read-State
+      Assert ($state.port -eq 23456 -and $state.renderingPending -eq $true) 'The manager would call the wallpaper shown before anybody has seen it'
+      [IO.File]::WriteAllText((Join-Path $root 'say-visible'), ''); Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'logs/multi-instance/watcher-23456.log') '@session:[0-9]+:visible' } 'report of the worker' },
     { }
   )
   Assert-NoError

@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 function Test-DynamicPathEqual {
   param([string]$Left,[string]$Right)
   if(-not $Left -or -not $Right){return $false}
-  try{return [IO.Path]::GetFullPath($Left).TrimEnd('\') -ieq [IO.Path]::GetFullPath($Right).TrimEnd('\')}
+  try{return [string]::Equals([IO.Path]::GetFullPath($Left).TrimEnd('\'),[IO.Path]::GetFullPath($Right).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)}
   catch{return $false}
 }
 
@@ -43,7 +43,8 @@ function Test-DynamicQuickState {
 function Test-DynamicQuickCommandLineToken {
   param([string]$CommandLine,[string]$Token)
   if(-not$CommandLine -or -not$Token){return $false}
-  $pattern='(?i)(?:^|[\s"])'+[regex]::Escape($Token)+'(?=$|[\s"])'
+  $literal=[regex]::Escape($Token)
+  $pattern='(?i)(?:^|\s)(?:"'+$literal+'"|'+$literal+')(?=$|\s)'
   return [regex]::IsMatch($CommandLine,$pattern)
 }
 
@@ -168,6 +169,8 @@ function Invoke-DynamicQuickLauncher {
     $state=[IO.File]::ReadAllText($statePath)|ConvertFrom-Json -ErrorAction Stop
     $port=[int]$state.port
     if($port-lt1024 -or $port-gt65535){throw 'Invalid port'}
+    # Without its arguments, an activation would open a Codex without the wallpaper. The full start knows another way.
+    if(Test-Path -LiteralPath (Join-Path $stateRoot 'activation-arguments-dropped.txt')){throw 'Windows does not pass on the arguments'}
     # A closed session often leaves state.json. Avoid the loopback timeout
     # if its watcher is already gone. This is only an early rejection. All
     # process paths, birth times and browser identity are rechecked below.
@@ -182,7 +185,8 @@ function Invoke-DynamicQuickLauncher {
     $pids=@([int]$state.injectorPid);if($state.videoPid){$pids += [int]$state.videoPid}
     $processes=@();foreach($processId in $pids){$p=Get-Process -Id $processId -ErrorAction SilentlyContinue;if($p){$processes += [pscustomobject]@{Id=$p.Id;Path=$p.Path;StartedAt=$p.StartTime.ToUniversalTime().ToString('o')}}}
     if(-not(Test-DynamicQuickState -State $state -StateRoot $stateRoot -Processes $processes -BrowserId $match.Groups['id'].Value)){throw 'Managed services need recovery'}
-    $codexProcesses=@(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction Stop|Where-Object{
+    $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $codexProcesses=@(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe' AND SessionId = $session" -ErrorAction Stop|Where-Object{
       (Test-DynamicPathEqual "$($_.ExecutablePath)" "$($state.codexExe)") -or
       "$($_.ExecutablePath)" -match '(?i)\\WindowsApps\\OpenAI\.Codex_'
     })

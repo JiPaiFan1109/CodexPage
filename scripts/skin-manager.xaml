@@ -54,6 +54,132 @@
       <Setter Property="Background" Value="{DynamicResource StudioPrimary}" />
       <Setter Property="Foreground" Value="White" />
     </Style>
+    <!-- One paper outline for the title bar, cover, menu, dialog and small context icon. -->
+    <RotateTransform x:Key="TicketDirection" Angle="0"/>
+    <Style x:Key="CodeTicketFace" TargetType="ContentControl">
+      <Setter Property="Background" Value="{DynamicResource TicketPaper}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource TicketStub}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TicketInk}"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ContentControl">
+            <Grid x:Name="ActionRoot" RenderTransformOrigin="0.5,0.5" Background="Transparent">
+              <Grid.RenderTransform>
+                <ScaleTransform x:Name="ButtonScale"/>
+              </Grid.RenderTransform>
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                  <VisualStateGroup.Transitions>
+                    <VisualTransition GeneratedDuration="0:0:0.15"/>
+                    <VisualTransition To="Pressed" GeneratedDuration="0:0:0.065"/>
+                    <VisualTransition To="Disabled" GeneratedDuration="0"/>
+                  </VisualStateGroup.Transitions>
+                  <VisualState x:Name="Normal"/>
+                  <VisualState x:Name="MouseOver">
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="ArrowShift" Storyboard.TargetProperty="X" To="-1.5" Duration="0"/>
+                      <DoubleAnimation Storyboard.TargetName="ArrowShift" Storyboard.TargetProperty="Y" To="1.5" Duration="0"/>
+                      <DoubleAnimation Storyboard.TargetName="TicketLight" Storyboard.TargetProperty="Opacity" To="0.12" Duration="0"/>
+                    </Storyboard>
+                  </VisualState>
+                  <VisualState x:Name="Pressed">
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleX" To="0.985" Duration="0"/>
+                      <DoubleAnimation Storyboard.TargetName="ButtonScale" Storyboard.TargetProperty="ScaleY" To="0.985" Duration="0"/>
+                      <DoubleAnimation Storyboard.TargetName="PressShade" Storyboard.TargetProperty="Opacity" To="0.2" Duration="0"/>
+                    </Storyboard>
+                  </VisualState>
+                  <VisualState x:Name="Disabled">
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="DisabledSurface" Storyboard.TargetProperty="Opacity" To="1" Duration="0"/>
+                      <DoubleAnimation Storyboard.TargetName="ButtonContent" Storyboard.TargetProperty="Opacity" To="0.68" Duration="0"/>
+                      <DoubleAnimation Storyboard.TargetName="Arrow" Storyboard.TargetProperty="Opacity" To="0.68" Duration="0"/>
+                    </Storyboard>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+              <Canvas IsHitTestVisible="False">
+                <Path x:Name="CoverShadow" Data="{DynamicResource TicketOutline}" Fill="{TemplateBinding Background}" Visibility="Collapsed">
+                  <Path.Effect>
+                    <DropShadowEffect BlurRadius="9" ShadowDepth="2" Direction="270" Color="#0F2D57" Opacity="0.22"/>
+                  </Path.Effect>
+                </Path>
+              </Canvas>
+              <Canvas x:Name="TicketFocus" Visibility="Collapsed" IsHitTestVisible="False">
+                <Path Data="{DynamicResource TicketOutline}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="6" StrokeLineJoin="Round"/>
+                <Path Data="{DynamicResource TicketOutline}" Stroke="White" StrokeThickness="2" StrokeLineJoin="Round"/>
+              </Canvas>
+              <Grid x:Name="TicketPaper" Clip="{DynamicResource TicketOutline}" Background="{TemplateBinding Background}">
+                <Border x:Name="TicketStub" Width="40" HorizontalAlignment="Left" Background="{TemplateBinding BorderBrush}">
+                  <Line x:Name="Perforation" X2="0" Y2="1" Stretch="Fill" Width="1" HorizontalAlignment="Right" Margin="0,8,0,8" Stroke="{TemplateBinding Foreground}" StrokeThickness="1" StrokeDashArray="2 2" Opacity="0.72"/>
+                </Border>
+                <Border x:Name="TicketLight" Margin="40,0,0,0" Background="White" Opacity="0"/>
+                <Border x:Name="PressShade" Background="#102E58" Opacity="0"/>
+                <Border x:Name="DisabledSurface" Background="#7D8094AC" Opacity="0"/>
+                <Grid x:Name="Direction" RenderTransform="{DynamicResource TicketDirection}" Width="40" HorizontalAlignment="Left" RenderTransformOrigin="0.5,0.5">
+                  <Viewbox x:Name="Arrow" Width="20" Height="20">
+                    <Canvas Width="20" Height="20">
+                      <Path x:Name="TicketArrow" Stroke="{TemplateBinding Foreground}" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M16,4 L4,16 M4,5 V16 H15">
+                        <Path.RenderTransform>
+                          <TranslateTransform x:Name="ArrowShift"/>
+                        </Path.RenderTransform>
+                      </Path>
+                    </Canvas>
+                  </Viewbox>
+                </Grid>
+                <Border Margin="40,0,0,0" x:Name="TicketBody">
+                  <ContentPresenter x:Name="ButtonContent" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                </Border>
+              </Grid>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Tag" Value="Cover">
+                <Setter TargetName="CoverShadow" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="TicketLight" Property="Margin" Value="0"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="Mini">
+                <Setter TargetName="TicketBody" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="TicketLight" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="TicketStub" Property="Width" Value="6"/>
+                <Setter TargetName="Direction" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Perforation" Property="StrokeDashArray" Value="1 2"/>
+                <Setter TargetName="Perforation" Property="Opacity" Value="0.5"/>
+                <Setter TargetName="Perforation" Property="Margin" Value="0,3,0,3"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="TicketFocus" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Cursor" Value="Arrow"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="CodeTicketButton" TargetType="Button" BasedOn="{StaticResource CodeTicketFace}">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Height" Value="38"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="14,0,16,0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      <Style.Triggers>
+        <Trigger Property="Tag" Value="Cover">
+          <Setter Property="Background" Value="{DynamicResource TicketCoverPaper}"/>
+          <Setter Property="BorderBrush" Value="{DynamicResource TicketCoverStub}"/>
+          <Setter Property="Foreground" Value="{DynamicResource TicketCoverInk}"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="ShareTicketButton" TargetType="Button" BasedOn="{StaticResource CodeTicketButton}">
+      <Style.Resources>
+        <RotateTransform x:Key="TicketDirection" Angle="180"/>
+      </Style.Resources>
+    </Style>
     <Style x:Key="CrystalActionButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
       <Setter Property="Template">
         <Setter.Value>
@@ -439,6 +565,12 @@
     <SolidColorBrush x:Key="StudioPrimary" Color="#3261DE"/>
     <SolidColorBrush x:Key="StudioMenu" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="StudioDeep" Color="#182438"/>
+    <SolidColorBrush x:Key="TicketPaper" Color="#0F2D57"/>
+    <SolidColorBrush x:Key="TicketStub" Color="#1890E0"/>
+    <SolidColorBrush x:Key="TicketInk" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="TicketCoverPaper" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="TicketCoverStub" Color="#38A8F0"/>
+    <SolidColorBrush x:Key="TicketCoverInk" Color="#0F2D57"/>
     <!-- Microsoft Fluent System Icons 1.1.344, 24 px. License in THIRD_PARTY_NOTICES.md. -->
     <Geometry x:Key="GlyphAdd">F1 M12 3.25C12.4142 3.25 12.75 3.58579 12.75 4V11.25H20C20.4142 11.25 20.75 11.5858 20.75 12C20.75 12.4142 20.4142 12.75 20 12.75H12.75V20C12.75 20.4142 12.4142 20.75 12 20.75C11.5858 20.75 11.25 20.4142 11.25 20V12.75H4C3.58579 12.75 3.25 12.4142 3.25 12C3.25 11.5858 3.58579 11.25 4 11.25H11.25V4C11.25 3.58579 11.5858 3.25 12 3.25Z</Geometry>
     <Geometry x:Key="GlyphArrowDownload">F1 M18.2498 20.5009C18.664 20.5008 19 20.8365 19 21.2507C19 21.6649 18.6644 22.0008 18.2502 22.0009L5.25022 22.0047C4.836 22.0048 4.5 21.6691 4.5 21.2549C4.5 20.8407 4.83557 20.5048 5.24978 20.5047L18.2498 20.5009ZM11.6482 2.01271L11.75 2.00586C12.1297 2.00586 12.4435 2.28801 12.4932 2.65409L12.5 2.75586L12.499 16.4409L16.2208 12.7205C16.4871 12.4543 16.9038 12.4301 17.1974 12.648L17.2815 12.7206C17.5477 12.9869 17.5719 13.4036 17.354 13.6972L17.2814 13.7813L12.2837 18.7779C12.0176 19.044 11.6012 19.0683 11.3076 18.8507L11.2235 18.7782L6.22003 13.7816C5.92694 13.4889 5.92661 13.014 6.21931 12.7209C6.48539 12.4545 6.90204 12.43 7.1958 12.6477L7.27997 12.7202L10.999 16.4339L11 2.75586C11 2.37616 11.2822 2.06237 11.6482 2.01271L11.75 2.00586L11.6482 2.01271Z</Geometry>
@@ -458,7 +590,6 @@
     <Geometry x:Key="GlyphHeartFilled">F1 M12.8199 5.57912L11.9992 6.40163L11.1759 5.57838C9.07688 3.47931 5.67361 3.47931 3.57455 5.57838C1.47548 7.67744 1.47548 11.0807 3.57455 13.1798L11.4699 21.0751C11.7628 21.368 12.2377 21.368 12.5306 21.0751L20.432 13.1783C22.5264 11.0723 22.53 7.67857 20.4306 5.57912C18.3277 3.47623 14.9228 3.47623 12.8199 5.57912Z</Geometry>
     <Geometry x:Key="GlyphImage">F1 M17.75 3C19.5449 3 21 4.45507 21 6.25V17.75C21 19.5449 19.5449 21 17.75 21H6.25C4.45507 21 3 19.5449 3 17.75V6.25C3 4.45507 4.45507 3 6.25 3H17.75ZM18.3305 19.4014L12.5247 13.7148C12.2596 13.4553 11.8501 13.4316 11.5588 13.644L11.4752 13.7148L5.66845 19.4011C5.8504 19.4651 6.04613 19.5 6.25 19.5H17.75C17.9535 19.5 18.1489 19.4653 18.3305 19.4014L12.5247 13.7148L18.3305 19.4014ZM17.75 4.5H6.25C5.2835 4.5 4.5 5.2835 4.5 6.25V17.75C4.5 17.9584 4.53643 18.1583 4.60326 18.3437L10.4258 12.643C11.2589 11.8273 12.5675 11.7885 13.4458 12.5266L13.5742 12.6431L19.3964 18.3447C19.4634 18.159 19.5 17.9588 19.5 17.75V6.25C19.5 5.2835 18.7165 4.5 17.75 4.5ZM15.2521 6.5C16.4959 6.5 17.5042 7.50831 17.5042 8.75212C17.5042 9.99592 16.4959 11.0042 15.2521 11.0042C14.0083 11.0042 13 9.99592 13 8.75212C13 7.50831 14.0083 6.5 15.2521 6.5ZM15.2521 8C14.8367 8 14.5 8.33673 14.5 8.75212C14.5 9.1675 14.8367 9.50423 15.2521 9.50423C15.6675 9.50423 16.0042 9.1675 16.0042 8.75212C16.0042 8.33673 15.6675 8 15.2521 8Z</Geometry>
     <Geometry x:Key="GlyphLayer">F1 M20.0256 12.1922C19.8772 12.4296 19.6806 12.6332 19.4486 12.7899L13.3987 16.8736C12.5535 17.4441 11.4465 17.4441 10.6013 16.8736L4.55142 12.7899C3.79043 12.2762 3.49533 11.3306 3.77229 10.5003L10.6132 15.0598C11.4005 15.5847 12.4112 15.6175 13.2264 15.1582L13.3867 15.0598L20.2271 10.4998C20.4088 11.0459 20.3545 11.666 20.0256 12.1922ZM20.2271 13.7498C20.4088 14.2959 20.3545 14.916 20.0256 15.4422C19.8772 15.6796 19.6806 15.8832 19.4486 16.0399L13.3987 20.1236C12.5535 20.6941 11.4465 20.6941 10.6013 20.1236L4.55142 16.0399C3.79043 15.5262 3.49533 14.5806 3.77229 13.7503L10.6132 18.3098C11.4005 18.8347 12.4112 18.8675 13.2264 18.4082L13.3867 18.3098L20.2271 13.7498ZM13.3867 3.42476L19.7519 7.66821C20.2115 7.97456 20.3356 8.59543 20.0293 9.05496C19.956 9.16481 19.8618 9.25907 19.7519 9.33231L13.3867 13.5758C12.547 14.1356 11.453 14.1356 10.6132 13.5758L4.24807 9.33231C3.78854 9.02595 3.66437 8.40509 3.97072 7.94556C4.04396 7.8357 4.13822 7.74144 4.24807 7.66821L10.6132 3.42476C11.453 2.86492 12.547 2.86492 13.3867 3.42476ZM11.5608 4.60648L11.4453 4.67283L5.705 8.50026L11.4453 12.3277C11.7439 12.5267 12.1228 12.5488 12.4392 12.394L12.5547 12.3277L18.294 8.50026L12.5547 4.67283C12.2561 4.47378 11.8772 4.45166 11.5608 4.60648Z</Geometry>
-    <Geometry x:Key="GlyphLink">F1 M9.25 7C9.66421 7 10 7.33579 10 7.75C10 8.12656 9.72249 8.4383 9.36083 8.49187L9.25 8.5H7C5.067 8.5 3.5 10.067 3.5 12C3.5 13.864 4.95707 15.3876 6.79435 15.4941L7 15.5H9.25C9.66421 15.5 10 15.8358 10 16.25C10 16.6266 9.72249 16.9383 9.36083 16.9919L9.25 17H7C4.23858 17 2 14.7614 2 12C2 9.32226 4.10496 7.13615 6.75045 7.00612L7 7H9.25ZM17 7C19.7614 7 22 9.23858 22 12C22 14.6777 19.895 16.8638 17.2495 16.9939L17 17H14.75C14.3358 17 14 16.6642 14 16.25C14 15.8734 14.2775 15.5617 14.6392 15.5081L14.75 15.5H17C18.933 15.5 20.5 13.933 20.5 12C20.5 10.136 19.0429 8.6124 17.2057 8.50594L17 8.5H14.75C14.3358 8.5 14 8.16421 14 7.75C14 7.37344 14.2775 7.0617 14.6392 7.00813L14.75 7H17ZM7 11.25H17C17.4142 11.25 17.75 11.5858 17.75 12C17.75 12.3797 17.4678 12.6935 17.1018 12.7432L17 12.75H7C6.58579 12.75 6.25 12.4142 6.25 12C6.25 11.6203 6.53215 11.3065 6.89823 11.2568L7 11.25H17H7Z</Geometry>
     <Geometry x:Key="GlyphMoreHorizontal">F1 M7.75 12C7.75 12.9665 6.9665 13.75 6 13.75C5.0335 13.75 4.25 12.9665 4.25 12C4.25 11.0335 5.0335 10.25 6 10.25C6.9665 10.25 7.75 11.0335 7.75 12ZM13.75 12C13.75 12.9665 12.9665 13.75 12 13.75C11.0335 13.75 10.25 12.9665 10.25 12C10.25 11.0335 11.0335 10.25 12 10.25C12.9665 10.25 13.75 11.0335 13.75 12ZM18 13.75C18.9665 13.75 19.75 12.9665 19.75 12C19.75 11.0335 18.9665 10.25 18 10.25C17.0335 10.25 16.25 11.0335 16.25 12C16.25 12.9665 17.0335 13.75 18 13.75Z</Geometry>
     <Geometry x:Key="GlyphPlayFilled">F1 M5 5.27368C5 3.56682 6.82609 2.48151 8.32538 3.2973L20.687 10.0235C22.2531 10.8756 22.2531 13.124 20.687 13.9762L8.32538 20.7024C6.82609 21.5181 5 20.4328 5 18.726V5.27368Z</Geometry>
     <Geometry x:Key="GlyphSearch">F1 M16.1017 17.1624C14.717 18.3101 12.9391 19 11 19C6.58172 19 3 15.4183 3 11C3 6.58172 6.58172 3 11 3C15.4183 3 19 6.58172 19 11C19 12.9391 18.3101 14.717 17.1624 16.1018L21.7803 20.7197C22.0732 21.0126 22.0732 21.4874 21.7803 21.7803C21.4874 22.0732 21.0125 22.0732 20.7196 21.7803L16.1017 17.1624ZM17.5 11C17.5 7.41015 14.5899 4.5 11 4.5C7.41015 4.5 4.5 7.41015 4.5 11C4.5 14.5899 7.41015 17.5 11 17.5C14.5899 17.5 17.5 14.5899 17.5 11Z</Geometry>
@@ -608,6 +739,7 @@
               </ToggleButton.Template>
             </ToggleButton>
             </Viewbox>
+            <Button x:Name="HeaderImportCodeButton" Style="{StaticResource CodeTicketButton}" Content="导入 CodexPage 码" AutomationProperties.Name="导入 CodexPage 码" ToolTip="粘贴朋友发来的码，保存到「我的创作」。" Margin="0,0,12,0"/>
             <Button x:Name="ImportButton" Style="{StaticResource CrystalActionButton}" AutomationProperties.Name="导入" ToolTip="导入图片、视频或 CodexPage 码。也可以把文件拖进窗口，或按 Ctrl+V 粘贴。" Width="107" Height="38" FontSize="14" FontWeight="SemiBold" Padding="0" BorderBrush="{DynamicResource StudioImportLine}" Foreground="{DynamicResource StudioImportInk}" Background="{DynamicResource StudioImport}">
               <StackPanel Orientation="Horizontal">
                 <Viewbox Width="20" Height="20" Margin="0,0,7,0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" Data="{StaticResource GlyphFolderArrowRight}"/></Canvas></Viewbox>
@@ -686,7 +818,8 @@
                   </Border.Background>
                 </Border>
               </Grid>
-              <StackPanel x:Name="HeroDetails" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="38,3,0,0" TextElement.Foreground="White">
+              <Button x:Name="HeroShareButton" Style="{StaticResource ShareTicketButton}" Tag="Cover" Content="分享 CodexPage 码" AutomationProperties.Name="分享 CodexPage 码" ToolTip="查看要分享的作品和素材，确认后上传并复制 CodexPage 码。" Height="40" Margin="0,23,26,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
+              <StackPanel x:Name="HeroDetails" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="38,3,240,0" TextElement.Foreground="White">
                 <StackPanel x:Name="HeroTimeRow" Orientation="Horizontal" Margin="0,0,0,8">
                   <Viewbox Width="17" Height="17" Margin="0,0,7,0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="White" Data="{StaticResource GlyphClock}"/></Canvas></Viewbox>
                   <TextBlock x:Name="HeroTime" FontSize="13" VerticalAlignment="Center"/>
@@ -826,8 +959,10 @@
                       <MenuItem x:Name="ContextEditButton" Header="编辑作品" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource StudioMuted}">
                         <MenuItem.Icon><Viewbox Width="17" Height="17" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphEdit}"/></Canvas></Viewbox></MenuItem.Icon>
                       </MenuItem>
-                      <MenuItem x:Name="ContextShareButton" Header="分享作品" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource StudioMuted}">
-                        <MenuItem.Icon><Viewbox Width="17" Height="17" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphLink}"/></Canvas></Viewbox></MenuItem.Icon>
+                      <MenuItem x:Name="ContextShareButton" Header="分享 CodexPage 码" AutomationProperties.Name="分享 CodexPage 码" ToolTip="查看要分享的作品和素材，确认后上传并复制 CodexPage 码。" Style="{StaticResource WallpaperMenuItem}" Visibility="Collapsed">
+                        <MenuItem.Icon>
+                          <ContentControl Style="{StaticResource CodeTicketFace}" Tag="Mini" Width="18" Height="13" HorizontalAlignment="Center" Focusable="False" IsTabStop="False" IsHitTestVisible="False"/>
+                        </MenuItem.Icon>
                       </MenuItem>
                       <MenuItem x:Name="ContextCopyButton" Header="用它新建作品" Style="{StaticResource WallpaperMenuItem}" Foreground="{DynamicResource StudioMuted}">
                         <MenuItem.Icon><Viewbox Width="17" Height="17" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphCopy}"/></Canvas></Viewbox></MenuItem.Icon>
@@ -1041,11 +1176,18 @@
               </StackPanel>
             </Border>
           </Grid>
-          <Border x:Name="ImportPanel" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,71,350,0" Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="17" Width="265" Padding="9" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+          <Border x:Name="ImportPanel" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,71,350,0" Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="17" Width="320" Padding="9" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
             <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Color="#233753" Opacity="0.17"/></Border.Effect>
             <StackPanel>
+              <Button x:Name="ImportCodeButton" Style="{StaticResource CodeTicketButton}" Height="63" HorizontalContentAlignment="Left" AutomationProperties.Name="导入 CodexPage 码" ToolTip="粘贴朋友发来的码，保存到「我的创作」。">
+                <StackPanel>
+                  <TextBlock Text="导入 CodexPage 码"/>
+                  <TextBlock Text="粘贴朋友发来的码，保存到「我的创作」" FontSize="12" FontWeight="Normal" Margin="0,4,0,0"/>
+                </StackPanel>
+              </Button>
+              <Border Background="{DynamicResource StudioLine}" Height="1" Margin="6,10,6,4"/>
               <Button x:Name="ImportImageButton" Height="63" Padding="0" Background="Transparent" AutomationProperties.Name="导入图片">
-                <Grid Width="229">
+                <Grid Width="284">
                   <Border CornerRadius="11" Width="37" Height="37" Background="#E6F0FF" HorizontalAlignment="Left">
                     <Viewbox Width="21" Height="21" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="#135EE6" Data="{StaticResource GlyphImage}"/></Canvas></Viewbox>
                   </Border>
@@ -1057,26 +1199,13 @@
                 </Grid>
               </Button>
               <Button x:Name="ImportVideoButton" Height="63" Padding="0" Background="Transparent" AutomationProperties.Name="导入视频">
-                <Grid Width="229">
+                <Grid Width="284">
                   <Border CornerRadius="11" Width="37" Height="37" Background="#EEEAFE" HorizontalAlignment="Left">
                     <Viewbox Width="21" Height="21" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="#674DE3" Data="{StaticResource GlyphVideo}"/></Canvas></Viewbox>
                   </Border>
                   <StackPanel Margin="49,0,14,0" VerticalAlignment="Center">
                     <TextBlock Text="导入视频" FontWeight="SemiBold" FontSize="14"/>
                     <TextBlock Text="MP4、MOV、GIF、APNG 等" Foreground="{DynamicResource StudioMuted}" FontSize="11.5" Margin="0,4,0,0"/>
-                  </StackPanel>
-                  <Viewbox Width="14" Height="14" Margin="0" IsHitTestVisible="False" HorizontalAlignment="Right"><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphChevronRight}"/></Canvas></Viewbox>
-                </Grid>
-              </Button>
-              <Border Background="{DynamicResource StudioLine}" Height="1" Margin="6,3,6,6"/>
-              <Button x:Name="ImportCodeButton" Height="63" Padding="0" Background="Transparent" AutomationProperties.Name="导入 CodexPage 码">
-                <Grid Width="229">
-                  <Border CornerRadius="11" Width="37" Height="37" Background="#DDF5F2" HorizontalAlignment="Left">
-                    <Viewbox Width="21" Height="21" Margin="0" IsHitTestVisible="False" ><Canvas Width="24" Height="24"><Path Fill="#007D75" Data="{StaticResource GlyphLink}"/></Canvas></Viewbox>
-                  </Border>
-                  <StackPanel Margin="49,0,14,0" VerticalAlignment="Center">
-                    <TextBlock Text="导入 CodexPage 码" FontWeight="SemiBold" FontSize="14"/>
-                    <TextBlock Text="保存到「我的创作」" Foreground="{DynamicResource StudioMuted}" FontSize="11.5" Margin="0,4,0,0"/>
                   </StackPanel>
                   <Viewbox Width="14" Height="14" Margin="0" IsHitTestVisible="False" HorizontalAlignment="Right"><Canvas Width="24" Height="24"><Path Fill="{DynamicResource StudioMuted}" Data="{StaticResource GlyphChevronRight}"/></Canvas></Viewbox>
                 </Grid>

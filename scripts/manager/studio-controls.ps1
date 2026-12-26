@@ -163,6 +163,25 @@ function Remove-DynamicPastedFile {
   }
 }
 
+# Both the manager and a paste into the import dialog read the whole message.
+function Get-DynamicImportCode {
+  param([string]$Text)
+  if($Text.Length -gt 65536){return}
+  if($Text -cmatch '\A\s*(MC[01]\.[A-Za-z0-9_-]+)\s*\z'){return $Matches[1]}
+  Get-MineCodexCloudCode $Text
+}
+
+# Use the same recognition for Ctrl+V and the two explicit import buttons.
+# Never prefill an entire clipboard message, or fail to open a blank dialog.
+function Get-DynamicClipboardCode {
+  param([Windows.IDataObject]$Data)
+  try{
+    if(!$Data){$Data=[Windows.Clipboard]::GetDataObject()}
+    if(!$Data -or !$Data.GetDataPresent([Windows.DataFormats]::UnicodeText)){return}
+    Get-DynamicImportCode $Data.GetData([Windows.DataFormats]::UnicodeText)
+  }catch{return}
+}
+
 function Invoke-DynamicManagerPaste {
   param([Windows.IDataObject]$Data)
   $ui=$script:SkinManager
@@ -173,9 +192,8 @@ function Invoke-DynamicManagerPaste {
     return (Start-DynamicManagerImport ([string[]]$Data.GetData([Windows.DataFormats]::FileDrop)))
   }
   if(!$Data.GetDataPresent('PNG') -and !$Data.GetDataPresent([Windows.DataFormats]::Bitmap)){
-    if($ui.Workspace -and $Data.GetDataPresent([Windows.DataFormats]::UnicodeText)){
-      $text=[string]$Data.GetData([Windows.DataFormats]::UnicodeText)
-      $code=if($text.Length -le 65536){if($text -cmatch '\A\s*(MC[01]\.[A-Za-z0-9_-]+)\s*\z'){$Matches[1]}else{Get-MineCodexCloudCode $text}}
+    if($ui.Workspace){
+      $code=Get-DynamicClipboardCode $Data
       if($code){Invoke-DynamicWorkAction Adopt -Prefill $code;return $true}
     }
     Show-DynamicManagerToast '剪贴板里没有图片、视频文件或 CodexPage 码。请先复制其中一项，再按 Ctrl+V。' Info
@@ -204,7 +222,9 @@ function Show-DynamicStudioImport {
   $dialog.Title=@{Image='导入图片';Video='导入视频';Any='导入图片和视频'}[$Kind]
   $dialog.Filter=Get-DynamicStudioImportFilter $Kind
   $dialog.Multiselect=$true
-  if($dialog.ShowDialog($ui.Window)){$null=Start-DynamicManagerImport $dialog.FileNames}
+  if((Show-DynamicManagerDialog $dialog -FilePicker) -and (Test-DynamicDialogReady)){
+    $null=Start-DynamicManagerImport $dialog.FileNames
+  }
 }
 
 function Update-DynamicImportTip {
@@ -410,7 +430,11 @@ function Initialize-DynamicStudioControls {
   $c.ImportButton.Add_Click({Switch-DynamicStudioMenu Import})
   $c.ImportImageButton.Add_Click({Show-DynamicStudioImport Image})
   $c.ImportVideoButton.Add_Click({Show-DynamicStudioImport Video})
-  $c.ImportCodeButton.Add_Click({Invoke-DynamicWorkAction Adopt})
+  $importCode={param($sender,$e)
+    if($sender.IsEnabled -and (Test-DynamicImportReady)){Invoke-DynamicWorkAction Adopt -Prefill (Get-DynamicClipboardCode)}
+  }
+  $c.HeaderImportCodeButton.Add_Click($importCode)
+  $c.ImportCodeButton.Add_Click($importCode)
   $c.DropTile.Add_Click({Show-DynamicStudioImport Any})
   # The card covers part of the list. Keep turning pages with the wheel there.
   $c.DropTile.Add_PreviewMouseWheel({param($sender,$e)
@@ -422,7 +446,11 @@ function Initialize-DynamicStudioControls {
   $c.NewWorkButton.Add_Click({Invoke-DynamicWorkAction New})
   $c.EditWorkButton.Add_Click({Invoke-DynamicWorkAction Edit})
   $c.ContextEditButton.Add_Click({Invoke-DynamicWorkAction Edit})
-  $c.ContextShareButton.Add_Click({Invoke-DynamicWorkAction Share})
+  $shareCode={param($sender,$e)
+    if($sender.IsEnabled){Invoke-DynamicWorkAction Share}
+  }
+  $c.HeroShareButton.Add_Click($shareCode)
+  $c.ContextShareButton.Add_Click($shareCode)
   $c.ContextCopyButton.Add_Click({Invoke-DynamicWorkAction Copy})
   $c.DownloadButton.Add_Click({Request-DynamicStudioDownload $script:SkinManager.Controls.WallpaperList.SelectedItem})
   $c.ApplyButton.Add_Click({Invoke-DynamicStudioApply})

@@ -34,10 +34,12 @@ function Get-DreamSkinCodexProcesses {
   if($mode -eq 'managed'){$line='ChatGPT.exe --remote-debugging-port=5111'}
   elseif($mode -eq 'custom'){$line='ChatGPT.exe --user-data-dir="X:\different"'}
   elseif($mode -eq 'unknown'){$line=$null}
+  elseif($mode -in 'own','beside'){$line='ChatGPT.exe --remote-debugging-address=127.0.0.1 --remote-debugging-port=5111 --user-data-dir='+(Join-Path $script:qaRoot 'cdp-profile')}
   else{$line='ChatGPT.exe'}
   $main=[pscustomobject]@{ProcessId=11;ParentProcessId=3;CommandLine=$line}
   $child=[pscustomobject]@{ProcessId=12;ParentProcessId=11;CommandLine='ChatGPT.exe --type=renderer'}
   if($mode -eq 'mixed'){return @($main,$child,[pscustomobject]@{ProcessId=13;ParentProcessId=7;CommandLine='ChatGPT.exe --remote-debugging-port=6123'})}
+  if($mode -eq 'beside'){return @($main,$child,[pscustomobject]@{ProcessId=13;ParentProcessId=7;CommandLine='ChatGPT.exe'})}
   return @($main,$child)
 }
 function Test-DreamSkinPaused {param($StateRoot);return (Test-Path -LiteralPath (Join-Path $StateRoot 'paused'))}
@@ -45,6 +47,10 @@ function Test-DreamSkinExternalSourceMissing {param($StateRoot);return $false}
 function Start-DreamSkinCodex {param($Codex,$Arguments)
   if($Arguments -or $Codex.Version -ne 'test'){Record-Step 'D';throw 'Unexpected profile change'}
   Record-Step 'A';return 11
+}
+function Show-DreamSkinWallpaperWindow {param($StateRoot,$Codex,$Port,$ProfilePath,$Request)
+  if($ProfilePath -cne (Join-Path $script:qaRoot 'cdp-profile') -or $Request){throw 'Another window was asked for'}
+  Record-Step "W$Port"
 }
 function Get-DreamSkinNodeRuntime {Record-Step 'N';throw 'Node must not be needed to reopen a native window'}
 function Read-DreamSkinRecoveryIntent {return $null}
@@ -76,12 +82,17 @@ function Set-DreamSkinPaused {Record-Step 'S';throw 'No pause changes expected'}
   Start-DynamicFullLauncher -ScriptRoot $scripts
   Assert-Steps 'A'
   [IO.File]::WriteAllText($session,'stale')
-  foreach($mode in 'custom','managed','mixed','unknown'){
+  # Only our own Codex is shown while the wallpaper is paused, whatever else is open.
+  foreach($mode in 'custom','managed','mixed','unknown','own','beside'){
     Set-Fixture $mode
     Start-DynamicFullLauncher -ScriptRoot $scripts
-    Assert-Steps ''
+    Assert-Steps $(if($mode -in 'own','beside'){'W5111'}else{''})
     Assert-Shortcut (([IO.File]::ReadAllText($paused) -ceq 'keep') -and ([IO.File]::ReadAllText($session) -ceq 'stale')) 'A separate profile was changed'
   }
+  # The launcher has opened that window a moment ago.
+  Set-Fixture 'own'
+  Start-DynamicFullLauncher -ScriptRoot $scripts -AttachOnly
+  Assert-Steps ''
   [IO.File]::Delete($paused)
   [IO.File]::Delete($session)
   Set-Fixture 'plain'

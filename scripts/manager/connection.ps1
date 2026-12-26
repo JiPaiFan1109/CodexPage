@@ -9,6 +9,7 @@
   $probe=Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $arguments
   $verdict=if($probe.ExitCode -eq 0){'connected'}
     elseif(Test-DreamSkinPendingVerificationOutput -Output $probe.Output){'waiting-visible'}
+    elseif(Test-DreamSkinSignInVerificationOutput -Output $probe.Output){'waiting-sign-in'}
     else{'rendering-unverified'}
 
   try{
@@ -74,7 +75,7 @@ function Get-DynamicCodexConnection {
     $codex=Get-DreamSkinCodexInstall
     $connected=$false
     $version=$codex.Version
-    $errorDetail=$null
+    $process=$errorDetail=$null
     $reason='no-session'
     if(Get-Command Read-DreamSkinState -ErrorAction SilentlyContinue){
       try{
@@ -90,9 +91,11 @@ function Get-DynamicCodexConnection {
               $connected=$true
               $version=$verified.Codex.Version
               $reason='connected'
-              if($state.renderingPending -eq $true){
+              # During a pause no wallpaper is to be shown, so there is nothing to wait for.
+              if($state.renderingPending -eq $true -and -not (Test-DreamSkinPaused -StateRoot $StateRoot)){
                 $reason='rendering-unverified'
                 $reason=Get-DynamicPendingRenderingState -StateRoot $StateRoot -State $state
+                $process=@(Get-DreamSkinPortListeners -Port $state.port)[0].OwningProcess
                 $fresh=Get-DreamSkinVerifiedCdpIdentityForAnyRegistered -Port $state.port -PreferredInstall $codex
                 if(-not $fresh -or $fresh.Identity.BrowserId -cne $state.browserId){$connected=$false
                 $reason='session-changed'}
@@ -111,6 +114,7 @@ function Get-DynamicCodexConnection {
     if($errorDetail){$message=Get-DynamicUserErrorMessage $errorDetail Open}
     if($connected){$message='连接成功 · Codex '+$version}
     if($reason -eq 'waiting-visible'){$message='Codex 窗口当前未显示。请切换到 Codex，显示后会自动检查壁纸；也可点击左下角 Codex 图标重新检查。'}
+    if($reason -eq 'waiting-sign-in'){$message='Codex 停在登录或欢迎页面。完成登录并进入主界面后，壁纸会自动显示。'}
     if($reason -eq 'rendering-unverified'){$message='已连接 Codex，暂时无法确认壁纸已显示。请切换到 Codex，再点击左下角 Codex 图标重新检查。'
     if($errorDetail){$message=Get-DynamicUserErrorMessage $errorDetail Open}}
     [pscustomobject]@{Available=$true
@@ -119,6 +123,7 @@ function Get-DynamicCodexConnection {
     Message=$message
     Executable=$codex.Executable
     Error=$errorDetail
+    Process=$process
     Reason=$reason}
   }catch{
     [pscustomobject]@{Available=$false
@@ -149,7 +154,7 @@ function Start-DynamicCodexConnectionWork {
     catch { Show-DynamicManagerFailure $_.Exception Locate }
     return
   }
-  if(-not $ui.PrepareOnly -and $ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){Start-DynamicManagerWork ConnectionProbe Manual
+  if(-not $ui.PrepareOnly -and $ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')){Start-DynamicManagerWork ConnectionProbe Manual
   return}
   if($ui.PrepareOnly -or $ui.Connection.Connected){Start-DynamicManagerWork Refresh
   return}
@@ -172,7 +177,7 @@ function Select-DynamicCodexFile {
   $dialog.InitialDirectory=[Environment]::GetFolderPath('StartMenu')
   $dialogInstruction='请选择平时用来打开 Codex 的快捷方式。也可选择 Codex 安装文件夹中的 ChatGPT.exe。'
   try {
-    if($dialog.ShowDialog($ui.Window) -ne $true){return}
+    if(!(Show-DynamicManagerDialog $dialog -FilePicker) -or !(Test-DynamicDialogReady)){return}
     try {
       $install=Resolve-DreamSkinCodexManualSelection -Path $dialog.FileName
       Write-DreamSkinManualCodexSelection -StateRoot $ui.StateRoot -Install $install | Out-Null
@@ -200,6 +205,7 @@ function Connect-DynamicCodex {
     $connection.Message='找不到正在使用的外部壁纸，已打开 Codex 的原始外观。请重新连接原磁盘，或改用本机图片和视频。'
     return [pscustomobject]@{Connection=$connection
     Cancelled=$false
+    Missing=$true
     Error=$null}
   }
   $cancelled=$false
@@ -232,6 +238,8 @@ function Show-DynamicConnectionWaiting {
   $text='请先切换到 Codex 查看壁纸，再返回这里点击“重新检查”。'
   if($ui.Connection.Reason -eq 'waiting-visible'){$title='请先显示 Codex 窗口'
   $text='Codex 窗口当前未显示，暂时无法检查壁纸。请切换到 Codex，再返回这里点击“重新检查”。'}
+  if($ui.Connection.Reason -eq 'waiting-sign-in'){$title='请先进入 Codex 主界面'
+  $text='Codex 停在登录或欢迎页面。请切换到 Codex 登录，并完成欢迎步骤；进入主界面后壁纸会自动显示，不用重新应用。'}
   Show-DynamicManagerConfirmation -Title $title -Message $text -AcceptText '重新检查' -Action {Start-DynamicManagerWork ConnectionProbe Manual}
   $ui.Controls.ConfirmCancelButton.Content='稍后处理'
 }
@@ -267,7 +275,7 @@ function Update-DynamicManagerConnectionBadge {
   $color='#E25563'
   if($ui.Connection.Connected){$color='#2CC17C'
   $ui.Controls.ConnectionBadgeText.Text=[string][char]0x2713}
-  if($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){$color='#2B4F8E'
+  if($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')){$color='#2B4F8E'
   $ui.Controls.ConnectionBadgeText.Text='…'}
   $ui.Controls.ConnectionBadge.Background=[Windows.Media.BrushConverter]::new().ConvertFromString($color)
   if($ui.Controls.ConnectionLabel){
@@ -279,6 +287,8 @@ function Update-DynamicManagerConnectionBadge {
     $ui.Controls.ConnectionDetail.Text='Codex '+$ui.Connection.Version}
     if($ui.Connection.Reason -eq 'waiting-visible'){$ui.Controls.ConnectionLabel.Text='已连接 Codex'
     $ui.Controls.ConnectionDetail.Text='等待窗口显示'}
+    if($ui.Connection.Reason -eq 'waiting-sign-in'){$ui.Controls.ConnectionLabel.Text='已连接 Codex'
+    $ui.Controls.ConnectionDetail.Text='等待进入主界面'}
     if($ui.Connection.Reason -eq 'rendering-unverified'){$ui.Controls.ConnectionLabel.Text='已连接 Codex'
     $ui.Controls.ConnectionDetail.Text='请检查壁纸显示'}
   }
@@ -286,6 +296,7 @@ function Update-DynamicManagerConnectionBadge {
   if(-not $ui.Connection.Available -and -not $ui.PrepareOnly){$action='点击左下角 Codex 图标选择 Codex 的快捷方式。'}
   if($ui.Connection.Available -and -not $ui.Connection.Connected -and -not $ui.PrepareOnly){$action='点击图标建立连接；需要重启时会先征求确认。'}
   if($ui.Connection.Reason -in @('waiting-visible','rendering-unverified')){$action='请显示 Codex 窗口，然后点击图标复查。'}
+  if($ui.Connection.Reason -eq 'waiting-sign-in'){$action='进入主界面后会自动检查；也可点击图标复查。'}
   $ui.Controls.OpenButton.ToolTip=$ui.Connection.Message+"`n"+$action
 }
 

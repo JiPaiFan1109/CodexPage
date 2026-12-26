@@ -4,6 +4,19 @@ function Reject([scriptblock]$Action){$rejected=$false;try{& $Action|Out-Null}ca
 $root=Join-Path ([IO.Path]::GetTempPath()) ('publish-check-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($root)|Out-Null
 try{
+  # The real call, with a program in place of gh that answers in UTF-8 like gh does.
+  $notes=([string][char]0x4E2D)*5;$tools=Join-Path $root 'tools';[IO.Directory]::CreateDirectory($tools)|Out-Null
+  [IO.File]::WriteAllText((Join-Path $tools 'gh.cmd'),'@type "%~dp0answer.json"')
+  [IO.File]::WriteAllText((Join-Path $tools 'answer.json'),'[{"body":"'+$notes+'","tag_name":"v1.0.0"}]')
+  # The console is a usual Chinese one, whatever it was before.
+  $path=$env:PATH;$console=[Console]::OutputEncoding
+  try{
+    [Console]::OutputEncoding=[Text.Encoding]::GetEncoding(936)
+    $env:PATH=$tools+';'+$path;$answer=Invoke-DynamicReleaseCli @('api')
+    $page=[Console]::OutputEncoding.CodePage
+  }finally{$env:PATH=$path;[Console]::OutputEncoding=$console}
+  if($answer -cne [IO.File]::ReadAllText((Join-Path $tools 'answer.json'))){throw 'Chinese release notes were not read as UTF-8'}
+  if($page -ne 936){throw 'The console kept another code page'}
   $file=Join-Path $root 'fixture.exe';[IO.File]::WriteAllText($file,'fixture')
   $hash=(Get-FileHash $file).Hash.ToLowerInvariant()
   $asset=[pscustomobject]@{name='fixture.exe';size=7;digest=('sha256:'+$hash);state='uploaded'}
@@ -78,7 +91,7 @@ try{
     $reason=$null;try{$null=Get-DynamicRemoteRelease 'owner/repo' 'v1.0.0'}catch{$reason="$_"}
     if($reason -notlike 'Several releases use v1.0.0*'){throw 'Two releases of one tag on different pages were not noticed'}
   }finally{$rsa.Dispose()}
-  'PASS remote inventory, a draft on a later page, incomplete upload, mismatched digest/size and digest-less download verification'
+  'PASS Chinese release notes, remote inventory, a draft on a later page, incomplete upload, mismatched digest/size and digest-less download verification'
 }finally{
   $resolved=[IO.Path]::GetFullPath($root)
   if(-not $resolved.StartsWith([IO.Path]::GetFullPath([IO.Path]::GetTempPath()),[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe cleanup'}

@@ -35,4 +35,41 @@ $ConnectionOnly=$false;$startupPending=$false;$forceInjectedAfterVerifyFailure=$
 $failure=$null
 try{. ([scriptblock]::Create($loop.Extent.Text))}catch{$failure=$_.Exception.Message}
 if($startupPending -or $failure -notlike 'Dream Skin verification failed*'){throw 'Hidden apply bypassed visible verification'}
-'PASS: hidden valid payload remains pending; visible failure, wrong revision, missing runtime and invalid probe are rejected'
+# Nobody is signed in. Signing in takes as long as it takes: the window comes forward once, the wallpaper is not sent
+# into it, and the session stays for the main window that follows.
+$signIn='{"mode":"verify","signIn":true,"targets":[{"targetId":"page","result":{"documentHidden":HIDDEN}}]}'
+function Invoke-DreamSkinNative {
+  param($FilePath,$ArgumentList)
+  $script:calls+=@($ArgumentList|Where-Object {$_ -in '--verify','--once'})
+  if($script:answers.Count){return $script:answers.Dequeue()}
+  [pscustomobject]@{ExitCode=2;Output=@($signIn.Replace('HIDDEN',$(if($case -eq 'hidden'){'true'}else{'false'})) -split '(?<=,)')}
+}
+function Invoke-DreamSkinCodexWindowActivation {param($Codex,$Port);$script:forward++;return $true}
+function Show-DreamSkinWallpaperWindow {$script:shown++}
+$attachOwn=$true
+. ([scriptblock]::Create($ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-DreamSkinOverlayPendingVerificationOutput'},$true).Extent.Text))
+# The end of the start tells the manager, and leaves the next check to it.
+$ending=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -match '^if \(\$startupPending\)|^if \(\$ResultToken\) \{\s+\$outcome'},$true))
+if($ending.Count -ne 2){throw "The end of the start script has changed: $($ending.Count)"}
+function Write-DreamSkinState {param($Path,$State);$script:written=$State.renderingPending}
+function Write-DreamSkinStartResult {param($StateRoot,$Token,$Outcome,$Category,$AppearanceRecovery);$script:told="$Outcome $Category"}
+function Test-Ending([string]$Told,$Pending){
+  $state=[pscustomobject]@{port=9345};$script:written=$null;$script:told=''
+  foreach($part in $ending){. ([scriptblock]::Create($part.Extent.Text)) 6>$null}
+  if($script:told -cne $Told -or $script:written -ne $Pending){throw "The start ended with '$($script:told)', pending '$($script:written)' instead of '$Told', '$Pending'"}
+}
+foreach($case in 'apply','connect','shortcut','automatic','hidden','starting first'){
+  $ResultToken=if($case -ne 'shortcut'){'a'*32};$ConnectionOnly=$case -in 'connect','automatic';$AutomaticConnection=$case -eq 'automatic'
+  $startupPending=$signInPending=$forceInjectedAfterVerifyFailure=$false;$verifyDeadline=(Get-Date).AddSeconds(90);$verifyDelayMs=1
+  $script:forward=$script:shown=0;$script:calls=@();$script:answers=[Collections.Queue]::new()
+  if($case -eq 'starting first'){1..2|ForEach-Object{$script:answers.Enqueue([pscustomobject]@{ExitCode=1;Output=@('No verified Codex renderer on 127.0.0.1:9345')})}}
+  . ([scriptblock]::Create($loop.Extent.Text)) 6>$null
+  if(-not ($startupPending -and $signInPending)){throw "The page for signing in ended the start: $case"}
+  $expected=if($case -eq 'starting first'){'--verify --once --verify'}else{'--verify'}
+  if(($script:calls -join ' ') -ne $expected){throw "Wrong checks for ${case}: $($script:calls)"}
+  if($script:forward -ne [int]($case -ne 'automatic') -or $script:shown -ne [int]($case -eq 'hidden')){throw "Wrong window handling for ${case}: $($script:forward) $($script:shown)"}
+  Test-Ending $(if($ResultToken){'pending sign-in-required'}else{''}) $true
+}
+$ResultToken='a'*32;$signInPending=$false;Test-Ending 'pending none' $true
+$startupPending=$false;Test-Ending 'success none' $null
+'PASS: hidden valid payload remains pending; visible failure, wrong revision, missing runtime and invalid probe are rejected; signing in keeps the session'

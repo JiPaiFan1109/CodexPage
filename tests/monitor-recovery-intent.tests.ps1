@@ -50,7 +50,7 @@ try {
   $script:observedIds=@()
   function Get-DreamSkinCodexProcessIds { $script:probes++;return @(222,333) }
   function Wait-DreamSkinCodexLaunch {
-    param([int[]]$KnownProcessIds,[int]$TimeoutMilliseconds,$Known)
+    param([int[]]$KnownProcessIds,[int]$TimeoutMilliseconds,$Known,[switch]$Urgent)
     $script:waits++
     $script:observedIds=@($KnownProcessIds)
   }

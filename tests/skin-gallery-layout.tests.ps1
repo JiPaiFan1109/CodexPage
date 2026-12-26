@@ -36,5 +36,69 @@ try{
     $window.FindName('DownloadedNavButton').Visibility='Visible'
     Assert ($window.FindName('PreviewOverlay').Visibility -eq 'Collapsed') 'Preview obscures library before a click'
   }
+  $c=$window.Resources['ManagerControls']
+  $c.HeroShareButton.Visibility='Visible'
+  $c.HeroTitle.Text='星夜'+('远方的灯塔和夜航的帆船'*5)
+  $c.ImportPanel.Visibility='Visible'
+  function TicketBounds($element){
+    $element.TransformToAncestor($window.Content).TransformBounds([Windows.Rect]::new(0,0,$element.ActualWidth,$element.ActualHeight))
+  }
+  function Get-TicketLabels($button){
+    $slot=$button.Template.FindName('ButtonContent',$button)
+    if($button.Content -is [string]){
+      [Windows.Media.VisualTreeHelper]::GetChild($slot,0)
+    }else{
+      Assert ($button.Content.Children[0].Text -ceq '导入 CodexPage 码' -and $button.Content.Children[1].Text -ceq '粘贴朋友发来的码，保存到「我的创作」') 'Import ticket copy'
+      $button.Content.Children
+    }
+  }
+  function Assert-TicketText($button){
+    $paper=$button.Template.FindName('TicketPaper',$button)
+    $stub=$button.Template.FindName('TicketStub',$button)
+    foreach($label in Get-TicketLabels $button){
+      Assert ($label -is [Windows.Controls.TextBlock] -and $label.TextTrimming -eq 'None' -and
+        [Windows.Media.VisualTreeHelper]::GetDpi($label).PixelsPerDip -eq $dpi) ('Unexpected label or DPI: '+$button.Name)
+      # WPF clips a constrained NoWrap label at the label or a parent, even if ActualWidth is unchanged.
+      for($node=$label;$node -ne $paper;$node=[Windows.Media.VisualTreeHelper]::GetParent($node)){
+        Assert ($node -is [Windows.FrameworkElement] -and
+          ![Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($node)) ("Layout clip on "+$button.Name+" at "+$dpi+"x")
+      }
+      $ink=[Windows.Media.VisualTreeHelper]::GetDrawing($label).Bounds
+      $bounds=$label.TransformToAncestor($paper).TransformBounds($ink)
+      Assert (!$ink.IsEmpty -and $bounds.Left -gt $stub.ActualWidth -and $bounds.Right -lt $paper.ActualWidth -and
+        $bounds.Top -ge 0 -and $bounds.Bottom -le $paper.ActualHeight) ('Clipped glyphs: '+$button.Name)
+    }
+  }
+  $tickets=$c.HeaderImportCodeButton,$c.HeroShareButton,$c.ImportCodeButton
+  $window.Content.UpdateLayout()
+  foreach($dpi in 1.0,2.0){
+    [Windows.Media.VisualTreeHelper]::SetRootDpi($window.Content,[Windows.DpiScale]::new($dpi,$dpi))
+    # SetRootDpi on this detached tree keeps Display-mode text measured at the previous DPI.
+    # Remeasure the actual labels, then let the full tree arrange them with the real constraints.
+    foreach($button in $tickets){
+      foreach($label in Get-TicketLabels $button){
+        $label.InvalidateMeasure()
+        $label.InvalidateVisual()
+        $label.Measure([Windows.Size]::new([double]::PositiveInfinity,[double]::PositiveInfinity))
+      }
+    }
+    foreach($size in @(@(900,525),@(1200,700),@(1440,840))){
+      $window.Width=$size[0];$window.Height=$size[1]
+      $window.Content.Measure([Windows.Size]::new($size[0],$size[1]))
+      $window.Content.Arrange([Windows.Rect]::new(0,0,$size[0],$size[1]));$window.Content.UpdateLayout()
+      $header=TicketBounds $c.HeaderImportCodeButton;$import=TicketBounds $c.ImportButton
+      Assert ((TicketBounds $c.CreationsTab).Right -lt (TicketBounds $c.ThemeToggle).Left -and
+        (TicketBounds $c.ThemeToggle).Right -lt $header.Left -and $header.Right -lt $import.Left -and
+        $c.HeaderImportCodeButton.ActualHeight -eq 38 -and [math]::Abs($header.Top-$import.Top) -lt 0.01) 'Ticket order or baseline'
+      $share=TicketBounds $c.HeroShareButton;$hero=TicketBounds $c.Hero;$nav=TicketBounds $c.HeroNavigation
+      Assert ([math]::Abs($share.Right-$nav.Right) -lt 0.1 -and [math]::Abs(($share.Top-$hero.Top)-($hero.Bottom-$nav.Bottom)) -lt 0.1 -and
+        $share.Right -lt $hero.Right -and $share.Bottom -lt $nav.Top -and (TicketBounds $c.HeroTitle).Right -lt $share.Left -and
+        $c.HeroTitle.TextTrimming -eq 'CharacterEllipsis' -and $c.HeroTitle.ToolTip -ceq $c.HeroTitle.Text) 'Share overlaps the title or misses navigation inset'
+      $panel=TicketBounds $c.ImportPanel;$ticket=TicketBounds $c.ImportCodeButton
+      Assert ($panel.Bottom -lt $size[1] -and $panel.Top -gt $import.Bottom -and $ticket.Left -gt $panel.Left -and $ticket.Right -lt $panel.Right -and
+        $ticket.Bottom -lt (TicketBounds $c.ImportImageButton).Top -and (TicketBounds $c.ImportImageButton).Bottom -le (TicketBounds $c.ImportVideoButton).Top+0.01) 'Menu order or clipping'
+      foreach($button in $tickets){Assert-TicketText $button}
+    }
+  }
   'PASS: gallery and navigation fit desktop and compact windows; preview starts closed'
 }finally{$window.Close()}

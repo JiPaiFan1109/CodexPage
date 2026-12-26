@@ -1852,21 +1852,29 @@ var MineCodexRenderer = (() => {
   function drawnSize(type, p, bitmap) {
     const sw = bitmap.width / (type === "sprite" ? p.cols : 1);
     const sh = bitmap.height / (type === "sprite" ? p.rows : 1);
-    return { sw, sh, ratio: Math.min(1, 2048 / Math.max(sw, sh)) };
+    const ratio = Math.min(1, 2048 / Math.max(sw, sh));
+    return { sw, sh, width: Math.max(1, Math.floor(sw * ratio)), height: Math.max(1, Math.floor(sh * ratio)) };
   }
   function shareCanvases(layers, resolveBitmap, budget) {
     const areas = /* @__PURE__ */ new Map();
-    let total = 0;
+    let room = 16 * 1024 * 1024, total = 0;
+    const quarter = room / 4;
     for (const layer of layers) {
       const bitmap = (layer.type === "media" || layer.type === "sprite") && layer.asset?.kind === "image" ? resolveBitmap(layer.asset.id) : null;
       if (!bitmap) continue;
-      const { sw, sh, ratio } = drawnSize(layer.type, layer.props, bitmap);
-      areas.set(layer, sw * sh * ratio ** 2);
-      total += areas.get(layer);
+      const { width, height } = drawnSize(layer.type, layer.props, bitmap);
+      areas.set(layer, width * height);
+      total += width * height;
     }
-    budget.scale = Math.min(1, Math.sqrt(budget.pixels / total));
-    budget.pixels -= total * budget.scale ** 2;
-    budget.reserved = (layer) => (areas.get(layer) ?? 0) * budget.scale ** 2;
+    for (const [layer, area] of areas) {
+      if (!budget.mountCompanion || layer.type !== "sprite" || !layer.props.live || budget.companions.size === 4) continue;
+      const { width, height } = resolveBitmap(layer.asset.id);
+      if (width * height > Math.min(2048 * 2048, room - Math.min(quarter, total - area))) continue;
+      budget.companions.add(layer);
+      room -= width * height;
+      total -= area;
+    }
+    budget.scale = total > room ? Math.sqrt(room / total) : 1;
   }
   function drawMedia(layer, type, asset, p, resolveBitmap, budget, state) {
     const doc = layer.ownerDocument;
@@ -1879,9 +1887,9 @@ var MineCodexRenderer = (() => {
     const Bitmap = doc.defaultView.ImageBitmap;
     if (!Bitmap || !(bitmap instanceof Bitmap) || !bitmap.width || !bitmap.height) throw new TypeError("Expected an open ImageBitmap");
     const sprite = type === "sprite";
-    const { sw, sh, ratio } = drawnSize(type, p, bitmap);
-    const width = Math.max(1, Math.floor(sw * ratio * budget.scale));
-    const height = Math.max(1, Math.floor(sh * ratio * budget.scale));
+    const { sw, sh, ...full } = drawnSize(type, p, bitmap);
+    const width = Math.max(1, Math.floor(full.width * budget.scale));
+    const height = Math.max(1, Math.floor(full.height * budget.scale));
     const canvas = doc.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
@@ -2006,6 +2014,11 @@ var MineCodexRenderer = (() => {
       throw error;
     }
   }
+  function solidFrom({ opacity, rotate, kblur, blend, props }, track, reaction2) {
+    const { frames, motion } = track ?? {};
+    if (opacity < 1 || rotate || kblur || blend !== "normal" || props.fit === "contain" || props.mask !== "none" || props.radius || props.blur || ["pulse", "bounce", "shake", "blur"].includes(reaction2) || frames || motion && (motion.parallax || !["none", "flow"].includes(motion.loop))) return Infinity;
+    return !motion || motion.enter === "none" ? 0 : motion.delay + motion.ed;
+  }
   function reactionFilter(reaction2, accent) {
     return {
       dim: "brightness(.5) saturate(.7)",
@@ -2070,13 +2083,7 @@ var MineCodexRenderer = (() => {
       if (scene && type === "media" && layer.asset?.kind === "video") {
         prepareVideo(node, body, layer.asset, p, budget.videos, resolveVideo);
       }
-      let companion = null;
-      if (type === "sprite" && p.live && layer.asset && budget.mountCompanion) {
-        const reserved = budget.reserved(layer);
-        budget.pixels += reserved;
-        companion = budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget);
-        if (!companion) budget.pixels -= reserved;
-      }
+      const companion = budget.companions.has(layer) ? budget.mountCompanion(body, layer, resolveBitmap(layer.asset.id), scene, budget) : null;
       const paint = companion || (body.firstElementChild ? null : drawMedia(body, type, layer.asset, p, resolveBitmap, budget, scene?.state));
       if (animated && paint) painters.set(layer.id, paint);
     }
@@ -2106,22 +2113,38 @@ var MineCodexRenderer = (() => {
     let stopClock = () => {
     };
     let currentVideos = [];
+    let wallpaperHidden = false;
     let disposed = false;
     let updating = false;
     let todoCards = /* @__PURE__ */ new Map();
     hosts.add(root);
+    function markWalls() {
+      const { time } = readAnimationClock();
+      for (const { video, layer, solid } of currentVideos) {
+        const marked = video.hasAttribute("data-minecodex-wall");
+        const fills = [video, layer.parentElement].every((node) => {
+          const { left, top, right, bottom } = node.getBoundingClientRect();
+          return left < 1 && top < 1 && right > view.innerWidth - 1 && bottom > view.innerHeight - 1;
+        });
+        video.toggleAttribute("data-minecodex-wall", fills && time >= solid && !video.error && video.videoWidth > 0 && video.readyState > (marked ? 0 : 1));
+      }
+      const hidden = currentVideos.some(({ video }) => video.hasAttribute("data-minecodex-wall"));
+      if (hidden === wallpaperHidden) return;
+      wallpaperHidden = hidden;
+      doc.dispatchEvent(new view.Event("minecodex-wall"));
+    }
+    const parts = view.ResizeObserver && new view.ResizeObserver(markWalls);
     function update(next, { carry = false, restartReaction = false } = {}) {
       if (disposed || updating) throw new Error("Static layer mount is unavailable");
       if (!plans.has(next)) throw new TypeError("Expected a plan from planLayers");
       updating = true;
       const budget = {
-        pixels: 16 * 1024 * 1024,
         canvases: [],
         particles: 300,
         particleLayers: 4,
         videos: [],
+        companions: /* @__PURE__ */ new Set(),
         events: new AbortController(),
-        buddies: 4,
         mountCompanion: renderer && next.scene !== "launch" ? mountCompanion2 : null
       };
       shareCanvases(next.layers, resolveBitmap, budget);
@@ -2241,8 +2264,11 @@ var MineCodexRenderer = (() => {
         for (const entry of budget.videos) {
           entry.previous = currentVideos.find((item) => item.layer.dataset.minecodexLayer === entry.layer.dataset.minecodexLayer && item.assetId === entry.assetId && item.blob === entry.blob);
           entry.entered = Boolean(entry.previous && (!carry || entry.previous.entered));
-          const actor = entry.entered && actors.find(({ node }) => node === entry.layer);
-          if (actor) actor.track.motion = { ...actor.track.motion, enter: "none" };
+          const actor = actors.find(({ node }) => node === entry.layer);
+          if (actor && entry.entered) actor.track.motion = { ...actor.track.motion, enter: "none" };
+          const layer = next.layers.find(({ id: id2 }) => id2 === entry.layer.dataset.minecodexLayer);
+          entry.solid = entry.blob.type === "video/mp4" ? (animation?.launch ? actor.track.start : 0) + solidFrom(layer, actor?.track, animation?.reactions.get(layer.id)) : Infinity;
+          for (const type of ["timeupdate", "emptied", "error"]) entry.video.addEventListener(type, markWalls);
         }
         if (actors.length) {
           const animationRun = animateScene(doc, view, animation, actors, onLaunchEnd, clock, quality);
@@ -2289,7 +2315,10 @@ var MineCodexRenderer = (() => {
         playback?.stop();
         playback = nextVideos;
         currentVideos = budget.videos;
+        parts?.disconnect();
+        for (const { layer } of currentVideos) parts?.observe(layer.parentElement);
         nextVideos.sync();
+        markWalls();
         releaseCanvases(currentCanvases);
         currentCanvases = budget.canvases;
         for (const [key, entry] of todoCards) if (!nextCards.has(key)) entry.dispose();
@@ -2313,6 +2342,7 @@ var MineCodexRenderer = (() => {
       currentEvents?.abort();
       playback?.stop();
       stopClock();
+      parts?.disconnect();
       currentVideos = [];
       if (renderer && root.hasAttribute("popover")) {
         if (root.matches(":popover-open")) root.hidePopover();
@@ -2320,6 +2350,7 @@ var MineCodexRenderer = (() => {
       }
       for (const container of current) container.remove();
       current = [];
+      markWalls();
       releaseCanvases(currentCanvases);
       currentCanvases = [];
       for (const entry of todoCards.values()) entry.dispose();
@@ -5900,10 +5931,6 @@ var MineCodexRenderer = (() => {
   function mountCompanion(body, layer, bitmap, scene, budget, positions = /* @__PURE__ */ new Map()) {
     const doc = body.ownerDocument;
     const view = doc.defaultView;
-    const pixels = bitmap?.width * bitmap?.height;
-    if (!pixels || pixels > 2048 * 2048 || pixels > budget.pixels || !budget.buddies) return null;
-    budget.pixels -= pixels;
-    budget.buddies--;
     const button = doc.createElement("button");
     button.type = "button";
     button.setAttribute("data-minecodex-buddy", "");
@@ -5925,8 +5952,6 @@ var MineCodexRenderer = (() => {
     if (!actor.ready) {
       actor.dispose();
       button.remove();
-      budget.pixels += pixels;
-      budget.buddies++;
       return null;
     }
     if (!positions.has(layer.id)) positions.set(layer.id, {});
@@ -6596,21 +6621,22 @@ var MineCodexRenderer = (() => {
 
   // engine/minecodex/renderer-work.mjs
   var MAX_PIXELS = 16 * 1024 * 1024;
-  var MIN_PIXELS = 512 * 512;
   var MAX_EDGE = 2048;
-  async function shrink(view, bitmap, ratio) {
+  async function shrink(view, bitmap, ratio, [cols, rows] = [1, 1]) {
+    const cells = (edge, count) => count * Math.floor(edge / count) || Math.max(1, Math.floor(edge));
+    const width = cells(bitmap.width * ratio, cols), height = cells(bitmap.height * ratio, rows);
     while (ratio < 1) {
-      const step = ratio > 0.5 ? ratio : 0.5, larger = bitmap;
+      const last = ratio >= 0.5, larger = bitmap;
       try {
         bitmap = await view.createImageBitmap(larger, {
-          resizeWidth: Math.max(1, Math.floor(larger.width * step)),
-          resizeHeight: Math.max(1, Math.floor(larger.height * step)),
-          resizeQuality: step === 0.5 ? "medium" : "high"
+          resizeWidth: last ? width : cells(larger.width / 2, cols),
+          resizeHeight: last ? height : cells(larger.height / 2, rows),
+          resizeQuality: ratio > 0.5 ? "high" : "medium"
         });
       } finally {
         larger.close();
       }
-      ratio /= step;
+      ratio = last ? 1 : ratio * 2;
     }
     return bitmap;
   }
@@ -6650,9 +6676,25 @@ var MineCodexRenderer = (() => {
     if (options.playOpening !== false && work.launch.when !== "never") {
       for (const id2 of openingOnly) referenced.add(id2);
     }
-    const sheetIds = (layers) => layers.filter((l) => l.visible && l.type === "sprite" && l.props.cols * l.props.rows > 1).map((l) => l.props.asset);
-    const sheets = new Set(sheetIds(work.layers));
-    const smaller = /* @__PURE__ */ new Set();
+    function gridOf(layers) {
+      const multiple = (a, b) => {
+        let n = a;
+        while (n % b) n += a;
+        return n;
+      };
+      const cuts = /* @__PURE__ */ new Map();
+      for (const layer of layers) {
+        if (!layer.visible || layer.type !== "sprite") continue;
+        const { asset, cols, rows, live } = layer.props;
+        const single = cols * rows === 1;
+        if (!asset || single && !live) continue;
+        const [x, y, whole] = cuts.get(asset) ?? [1, 1, false];
+        cuts.set(asset, [multiple(x, cols), multiple(y, rows), whole || single]);
+      }
+      return cuts;
+    }
+    const grids = gridOf(work.layers);
+    const smaller = /* @__PURE__ */ new Map();
     const pictures = /* @__PURE__ */ new Map();
     let remainingBytes = 384 * 1024 * 1024;
     const { signal } = options;
@@ -6670,42 +6712,36 @@ var MineCodexRenderer = (() => {
       openingOnly.clear();
     }
     function share() {
-      let fixed = 0, flexible = 0;
-      for (const { sheet, pixels } of pictures.values()) {
-        if (sheet) fixed += pixels;
-        else flexible += pixels;
-      }
-      return { fixed, part: fixed + flexible <= MAX_PIXELS ? 1 : Math.min(1, Math.sqrt(Math.max(MIN_PIXELS, MAX_PIXELS - fixed) / flexible)) };
+      const need = { fixed: 0, sheet: 0, other: 0 };
+      for (const { kind, pixels } of pictures.values()) need[kind] += pixels;
+      const room = MAX_PIXELS - need.fixed, kept = Math.min(room / 4, need.other);
+      const part = (kind, pixels) => Math.min(1, Math.sqrt(pixels / need[kind]));
+      return { fixed: 1, sheet: part("sheet", room - kept), other: part("other", Math.max(kept, room - need.sheet)) };
     }
-    async function keep(id2, source) {
-      const bitmap = await view.createImageBitmap(source), sheet = sheets.has(id2);
-      const ratio = sheet ? 1 : Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-      pictures.set(id2, { source, sheet, ratio, pixels: bitmap.width * bitmap.height * ratio ** 2 });
-      const { fixed, part } = share();
-      if (sheet && fixed > MAX_PIXELS) {
-        pictures.delete(id2);
-        bitmap.close();
-        throw new RangeError("Decoded work image budget exceeded");
-      }
-      if (sheet || part === 1) {
-        if (ratio < 1) smaller.add(id2);
-        bitmaps.set(id2, await shrink(view, bitmap, ratio));
-      } else bitmap.close();
-      if (part === 1) return;
+    async function keep({ id: id2, eyes }, source) {
+      const bitmap = await view.createImageBitmap(source), { width, height } = bitmap;
+      const grid = grids.get(id2), kind = grid?.[2] && view.MineCodexArt?.identify(width, height, eyes) ? "fixed" : grid && grid[0] * grid[1] > 1 ? "sheet" : "other";
+      const ratio = kind === "other" ? Math.min(1, MAX_EDGE / Math.max(width, height)) : 1;
+      pictures.set(id2, { source, kind, grid, ratio, pixels: width * height * ratio ** 2 });
+      const parts = share();
       for (const [key, picture] of pictures) {
-        if (picture.sheet) continue;
+        if (parts[picture.kind] === 1) continue;
         bitmaps.get(key)?.close();
         bitmaps.delete(key);
       }
+      if (parts[kind] === 1) {
+        if (ratio < 1) smaller.set(id2, String(grid));
+        bitmaps.set(id2, await shrink(view, bitmap, ratio));
+      } else bitmap.close();
     }
     async function keepWaiting() {
-      const { part } = share();
-      if (part < 1) for (const [id2, { source, sheet, ratio }] of pictures) {
-        if (sheet) continue;
+      const parts = share();
+      for (const [id2, { source, kind, grid, ratio }] of pictures) {
+        if (parts[kind] === 1) continue;
         signal?.throwIfAborted();
         try {
-          smaller.add(id2);
-          bitmaps.set(id2, await shrink(view, await view.createImageBitmap(source), ratio * part));
+          smaller.set(id2, String(grid));
+          bitmaps.set(id2, await shrink(view, await view.createImageBitmap(source), ratio * parts[kind], grid));
         } catch (error) {
           options.onError?.(error);
         }
@@ -6729,7 +6765,7 @@ var MineCodexRenderer = (() => {
       }, update = function(input2) {
         const { ok, work: next } = validateWork(input2);
         if (!ok || signal?.aborted || options.canMount && !options.canMount()) return false;
-        if (sheetIds(next.layers).some((id2) => smaller.has(id2))) return false;
+        for (const [id2, grid] of gridOf(next.layers)) if (smaller.has(id2) && smaller.get(id2) !== String(grid)) return false;
         const key = hostKey(next);
         if (signature === key) return host.updateLayers(next);
         const animation = createAnimationQuality(view, next, quality.status());
@@ -6767,7 +6803,7 @@ var MineCodexRenderer = (() => {
             videos.set(asset.id, source);
             continue;
           }
-          await keep(asset.id, source);
+          await keep(asset, source);
         } catch (error) {
           signal?.throwIfAborted();
           options.onError?.(error);

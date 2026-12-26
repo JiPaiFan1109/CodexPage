@@ -61,12 +61,14 @@ try {
   try { $currentCodex = Get-DreamSkinCodexInstall } catch { Write-Warning $_.Exception.Message }
   $savedPathCandidate = Get-DreamSkinCodexStatePathCandidate -State $state
   $savedCodex = Get-DreamSkinCodexInstallFromState -State $state -PreferredInstall $currentCodex
+  # Use the same owner table for package checks, process selection and browser verification.
+  $listeners = @(if ($null -ne $currentCodex -or $null -ne $state) { Get-DreamSkinWallpaperPortListeners -Port $Port })
   $candidateMatchesCurrent = [bool]($null -ne $savedPathCandidate -and $null -ne $currentCodex -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.PackageRoot -Right $currentCodex.PackageRoot) -and
     (Test-DreamSkinPathEqual -Left $savedPathCandidate.Executable -Right $currentCodex.Executable))
   if ($null -ne $savedPathCandidate -and $null -eq $savedCodex -and -not $candidateMatchesCurrent) {
     $unverifiedSavedRunning = @(Get-DreamSkinCodexProcesses -Codex $savedPathCandidate).Count -gt 0
-    $unverifiedSavedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedPathCandidate
+    $unverifiedSavedOwnsPort = Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedPathCandidate -Listeners $listeners
     if ($unverifiedSavedRunning -or $unverifiedSavedOwnsPort) {
       throw 'The saved Codex path is still active but no longer matches a registered OpenAI.Codex package. Close it manually; state and configuration were preserved.'
     }
@@ -75,7 +77,7 @@ try {
     -not (Test-DreamSkinPathEqual -Left $savedCodex.Executable -Right $currentCodex.Executable))
   $currentRunning = $null -ne $currentCodex -and @(Get-DreamSkinCodexProcesses -Codex $currentCodex).Count -gt 0
   $savedRunning = $null -ne $savedCodex -and @(Get-DreamSkinCodexProcesses -Codex $savedCodex).Count -gt 0
-  $savedOwnsPort = $null -ne $savedCodex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedCodex)
+  $savedOwnsPort = $null -ne $savedCodex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $savedCodex -Listeners $listeners)
   if ($savedIsDifferent -and $currentRunning -and ($savedRunning -or $savedOwnsPort)) {
     throw 'Multiple Codex package versions are active. Close them manually before restore; state and configuration were preserved.'
   }
@@ -92,15 +94,33 @@ try {
   $relaunchCodex = if ($null -ne $currentCodex) { $currentCodex } else { $codex }
   $allProcesses = @(if ($null -ne $codex) { Get-DreamSkinCodexProcesses -Codex $codex })
   $sessionPort = if ($PortExplicit -or ($null -ne $state -and $state.port)) { $Port } else { 0 }
-  $restoreProcesses = @(Select-DreamSkinWallpaperProcesses -Processes $allProcesses -StateRoot $StateRoot -SessionPort $sessionPort -AllowSingle)
+  # A stale record can outlive the wallpaper window. Another tool's port is no evidence for this session.
+  $ownsRecordedPort = $null -ne $codex -and $state.port -and $sessionPort -eq $state.port -and
+    (Test-DreamSkinCodexPortOwner -Port $sessionPort -Codex $codex -Listeners $listeners)
+  $restoreProcesses = @(Select-DreamSkinWallpaperProcesses -Processes $allProcesses -StateRoot $StateRoot -SessionPort $sessionPort `
+    -Listeners $listeners -AllowSingle:$ownsRecordedPort -AllowUnreadableSingle:($null -ne $state))
+  # Only the installed program and the recorded one were looked at so far. No other Codex may be closed in place of
+  # the one with the wallpaper, and as long as that is open, nothing is restored.
+  $found = @($restoreProcesses | ForEach-Object { [int]$_.ProcessId })
+  $wallpaper = @(Get-DreamSkinWallpaperCodex -StateRoot $StateRoot)
+  if (@($wallpaper | Where-Object { $found -notcontains [int]$_.ProcessId }).Count) {
+    throw 'The Codex with the wallpaper runs from another folder than the installed one. Close it manually; state and configuration were preserved.'
+  }
   # The other Codex keeps running. It is not closed, not waited for and not taken for the reopened one.
   $keptIds = @($allProcesses | Where-Object { $restoreProcesses -notcontains $_ } | ForEach-Object { [int]$_.ProcessId })
   $codexRunning = $restoreProcesses.Count -gt 0
-  $portOwnedByCodex = $null -ne $codex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $codex -PreserveProcessIds $keptIds)
+  $portOwnedByCodex = $null -ne $codex -and (Test-DreamSkinCodexPortOwner -Port $Port -Codex $codex -PreserveProcessIds $keptIds -Listeners $listeners)
+  # Another tool can reuse a saved port after the original browser exits.
+  if ($portOwnedByCodex -and !$wallpaper.Count -and $state.browserId -and $sessionPort -eq $state.port) {
+    $browser = Get-DreamSkinCdpBrowserIdentity -Port $Port
+    if (!$browser -or $browser.BrowserId -cne $state.browserId) {
+      throw 'The saved port no longer identifies the original Codex. Close it manually; state was preserved.'
+    }
+  }
   if ($portOwnedByCodex -and -not $codexRunning) {
     throw 'A Codex-owned listener exists without a manageable Codex process; state was preserved.'
   }
-  if ($null -ne $state -and $null -eq $codex -and -not (Test-DreamSkinPortAvailable -Port $Port)) {
+  if ($null -ne $state -and $null -eq $codex -and $listeners.Count) {
     throw "Port $Port is still active, but Codex ownership cannot be verified. State and configuration were preserved."
   }
 

@@ -66,10 +66,50 @@ function Show-DynamicManagerFailure {
   }
 }
 
+# The manager itself uses ShowDialog until the editor first hides it, so IsThreadModal
+# cannot distinguish a child dialog. Track just the nested WPF and file dialogs.
+function Show-DynamicManagerDialog {
+  param($Dialog,[switch]$FilePicker)
+  $ui=$script:SkinManager
+  $previous=$ui.DialogOpen
+  $ui.DialogOpen=$true
+  try{
+    if($FilePicker){return $Dialog.ShowDialog($ui.Window)}
+    return $Dialog.ShowDialog()
+  }finally{$ui.DialogOpen=$previous}
+}
+
+function Test-DynamicDialogReady {
+  $ui=$script:SkinManager
+  if(!$ui.Busy -and !$ui.UpdateClosing){return $true}
+  Show-DynamicManagerToast '正在处理上一项操作，请稍后再试一次。' Info
+  return $false
+}
+
 function New-DynamicRenameWindow {
   param($Owner,[string]$Name)
+  New-DynamicTextDialog $Owner $Name Wallpaper
+}
+
+function Test-DynamicMultipleImportCodes {
+  param([string]$Text)
+  # An offline payload can itself contain what looks like a cloud code.
+  $pattern='(?<![0-9A-Za-z])MC[01]\.[A-Za-z0-9_-]+'
+  $legacy=$null
+  foreach($item in [regex]::Matches($Text,$pattern)){
+    if($legacy -and $item.Value -cne $legacy){return $true}
+    $legacy=$item.Value
+  }
+  $multiple=$false
+  $cloud=Get-MineCodexCloudCode ($Text -creplace $pattern,' ') ([ref]$multiple)
+  return $multiple -or ($legacy -and $cloud)
+}
+
+function New-DynamicTextDialog {
+  param($Owner,[string]$Text,[ValidateSet('Wallpaper','Work','Code')][string]$Kind)
+  $code=$Kind -eq 'Code'
   $dialog=[Windows.Window]::new()
-  $dialog.Title='重命名壁纸'
+  $dialog.Title=switch($Kind){Wallpaper{'重命名壁纸'} Work{'重命名作品'} Code{'导入 CodexPage 码'}}
   $dialog.Width=496
   $dialog.SizeToContent='Height'
   $dialog.ResizeMode='NoResize'
@@ -77,6 +117,7 @@ function New-DynamicRenameWindow {
   $dialog.Background=[Windows.Media.Brushes]::White
   if($Owner){$dialog.Resources=$Owner.Resources
   $dialog.FontFamily=$Owner.FontFamily
+  $dialog.Icon=$Owner.Icon
   if($Owner.IsVisible){$dialog.Owner=$Owner}}
   $dialog.FontSize=15
   $dialog.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'ThemeSurface')
@@ -85,19 +126,37 @@ function New-DynamicRenameWindow {
   $panel.Margin='32'
   $dialog.Content=$panel
   $heading=[Windows.Controls.TextBlock]::new()
-  $heading.Text='重命名壁纸'
+  $heading.Text=$dialog.Title
   $heading.FontSize=22
   $heading.FontWeight='SemiBold'
   $heading.Margin='0,0,0,12'
   $label=[Windows.Controls.Label]::new()
-  $label.Content='壁纸名称'
+  $label.Content=switch($Kind){Wallpaper{'壁纸名称'} Work{'作品名称'} Code{'粘贴朋友发来的码，作品会保存到「我的创作」。'}}
   $label.Padding='0'
   $label.Margin='0,0,0,10'
   $label.Foreground=[Windows.Media.BrushConverter]::new().ConvertFromString('#526B89')
   $field=[Windows.Controls.TextBox]::new()
-  $field.Name='RenameInput'
-  $field.Text=$Name
-  $field.MaxLength=120
+  $field.Name=if($code){'CodeInput'}else{'RenameInput'}
+  $field.MaxLength=switch($Kind){Wallpaper{120} Work{60} Code{65536}}
+  if($code){
+    $dialog.ShowInTaskbar=$false
+    $field.TextWrapping='Wrap'
+    $field.VerticalScrollBarVisibility='Auto'
+    $field.HorizontalScrollBarVisibility='Disabled'
+    $field.Height=112
+    [Windows.Automation.AutomationProperties]::SetName($field,'CodexPage 码')
+    # Replace the paste data before a single-line TextBox discards everything after the first newline.
+    [Windows.DataObject]::AddPastingHandler($field,{
+      param($sender,$eventArgs)
+      try{
+        $text=[string]$eventArgs.DataObject.GetData([Windows.DataFormats]::UnicodeText)
+        $value=Get-DynamicImportCode $text
+        if(!$value){$value=$text -replace '\r\n|[\r\n]',' '}
+        $eventArgs.DataObject=[Windows.DataObject]::new([Windows.DataFormats]::UnicodeText,$value)
+      }catch{$eventArgs.CancelCommand()}
+    })
+  }
+  $field.Text=$Text
   $field.Padding='12,10'
   $field.Margin='0,0,0,24'
   $field.BorderBrush=[Windows.Media.BrushConverter]::new().ConvertFromString('#BCCCE0')
@@ -119,16 +178,33 @@ function New-DynamicRenameWindow {
   $field.SetResourceReference([Windows.Controls.Primitives.TextBoxBase]::CaretBrushProperty,'ThemeText')
   $cancel.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'ThemeSecondary')
   $save=[Windows.Controls.Button]::new()
-  $save.Content='保存名称'
+  $save.Content=if($code){$dialog.Title}else{'保存名称'}
   $save.IsDefault=$true
   $save.MinWidth=132
   $save.Height=46
-  $save.Style=$dialog.Resources['PrimaryButton']
+  if($code){
+    $save.Name='ConfirmImportCodeButton'
+    $save.Style=$dialog.Resources['CodeTicketButton']
+    $save.ToolTip='把这件作品保存到「我的创作」。'
+    [Windows.Automation.AutomationProperties]::SetName($save,$dialog.Title)
+    [DynamicSkin.CodeTicket]::Attach($save)
+    Set-DynamicButtonMotion $save
+  }else{$save.Style=$dialog.Resources['PrimaryButton']}
   foreach($button in @($cancel,$save)){$button.FontSize=14
   $button.FontWeight='SemiBold'}
   $save.IsEnabled=-not [string]::IsNullOrWhiteSpace($field.Text)
-  $field.Add_TextChanged({$save.IsEnabled=-not [string]::IsNullOrWhiteSpace($field.Text)}.GetNewClosure())
-  $save.Add_Click({$dialog.DialogResult=$true}.GetNewClosure())
+  $hint=$label.Content
+  $field.Add_TextChanged({
+    $save.IsEnabled=-not [string]::IsNullOrWhiteSpace($field.Text)
+    if($code){$label.Content=$hint}
+  }.GetNewClosure())
+  $save.Add_Click({
+    if($code -and (Test-DynamicMultipleImportCodes $field.Text)){
+      $label.Content='有好几个码，请只留下一个。'
+      return
+    }
+    $dialog.DialogResult=$true
+  }.GetNewClosure())
   $cancel.Add_Click({$dialog.DialogResult=$false}.GetNewClosure())
   foreach($child in @($heading,$label,$field,$row)){[void]$panel.Children.Add($child)}
   [void]$row.Children.Add($cancel)
@@ -142,7 +218,7 @@ function New-DynamicRenameWindow {
 function Show-DynamicWallpaperRename {
   $ui=$script:SkinManager
   $dialog=New-DynamicRenameWindow -Owner $ui.Window -Name $ui.Selected.Name
-  if($dialog.ShowDialog()){Start-DynamicManagerWork Rename $ui.Selected.Id $dialog.Tag.Text}
+  if((Show-DynamicManagerDialog $dialog) -and (Test-DynamicDialogReady)){Start-DynamicManagerWork Rename $ui.Selected.Id $dialog.Tag.Text}
 }
 
 function Select-DynamicWallpaperContextTarget {

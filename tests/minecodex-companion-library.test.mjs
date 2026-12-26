@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { createAssetStore } from '../engine/minecodex/asset-store.mjs';
 import { createWorkStore } from '../engine/minecodex/work-store.mjs';
 import { createEditorSession } from '../engine/minecodex/editor-session.mjs';
-import { companionNames, importCompanion, listCompanions } from '../engine/minecodex/companion-library.mjs';
+import { importCompanion, listCompanions } from '../engine/minecodex/companion-library.mjs';
 import { cloudShareSize, createCloudClient, uploadWork } from '../engine/minecodex/cloud-share.mjs';
 import { installPreset } from '../engine/minecodex/preset-library.mjs';
 import { validateWork } from '../engine/minecodex/schema.mjs';
@@ -95,22 +95,16 @@ test('successful imports persist independently of the work and duplicate bytes h
   assert.deepEqual(await listCompanions(root, media, store), []);
 });
 
-test('a sprite sheet that is imported again under another name keeps the earlier name off shared works', async t => {
+test('a sprite sheet that is imported again goes by its new name', async t => {
   const root = await getRoot(t), assets = createAssetStore(root), store = createWorkStore(root);
   const { asset } = await importCompanion(root, assets, await save(root, '某某的玩偶.png'));
-  // Entries of earlier versions know one name only.
+  // Entries of version 4.3.0 also list the earlier names.
   const file = join(root, 'minecodex', 'companions', asset.id + '.json');
-  const { names, ...older } = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(names, ['某某的玩偶']);
-  await writeFile(file, JSON.stringify(older));
-  assert.deepEqual(await companionNames(root), ['某某的玩偶']);
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), names: ['某某的玩偶', '更早的名字'] }));
+  assert.deepEqual((await listCompanions(root, assets, store)).map(row => row.asset.name), ['某某的玩偶']);
   await importCompanion(root, assets, await save(root, '新名字.png'));
-  await importCompanion(root, assets, await save(root, '新名字.png'));
-  assert.deepEqual(await companionNames(root), ['新名字', '某某的玩偶']);
   assert.deepEqual((await listCompanions(root, assets, store)).map(row => row.asset.name), ['新名字']);
-  // However often that happens, the entry stays readable.
-  for (let i = 0; i < 8; i++) await importCompanion(root, assets, await save(root, '某'.repeat(70) + i + '.png'));
-  assert.equal((await companionNames(root)).length, 5);
+  assert.doesNotMatch(await readFile(file, 'utf8'), /某某|更早/);
 });
 
 test('old and received works preserve their own sprite layout and exclude decorations and openings', async t => {

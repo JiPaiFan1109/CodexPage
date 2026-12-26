@@ -25,6 +25,11 @@ function Wait-Released([string]$Message,[string[]]$Paths=@(),$Players=$videos){
   }while($watch.Elapsed.TotalSeconds -lt 25)
   throw ($Message+' did not happen: '+(($held|Select-Object -Unique|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ', '))
 }
+function Show-Cover($Window){
+  $cover=[Windows.Window]::new();$cover.WindowStyle='None';$cover.ResizeMode='NoResize';$cover.ShowActivated=$false;$cover.ShowInTaskbar=$false;$cover.WindowStartupLocation='Manual'
+  $cover.Left=$Window.Left-20;$cover.Top=$Window.Top-20;$cover.Width=$Window.ActualWidth+40;$cover.Height=$Window.ActualHeight+40
+  $cover.Show();$cover
+}
 function Videos($element){
   if($element -is [Windows.Controls.MediaElement] -and $element.Name -eq 'ThumbnailVideo'){$element}
   for($i=0;$i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($element);$i++){Videos ([Windows.Media.VisualTreeHelper]::GetChild($element,$i))}
@@ -118,6 +123,32 @@ try{
     Wait-VideoState { $null -eq $loop.Source -and $loop.Opacity -eq 0 } 'Failed video fell back to poster'
     $loop.Tag=$originalTag
     Wait-VideoState { $null -ne $loop.Source -and $loop.Source.LocalPath -eq $originalTag -and $loop.Opacity -eq 1 } 'Reused card reopened valid media'
+    # Behind another window nobody sees the videos. A card that shows again plays again.
+    $cover=Show-Cover $window
+    try{
+      Pump 1500
+      Assert (@($videos|Where-Object Source).Count -eq 3) 'A window that only passes by stopped the videos'
+      Wait-Released 'Covered window released its decoders' $items.MediaPath
+      $corner=$videos[0].PointToScreen([Windows.Point]::new(0,0));$scale=[Windows.PresentationSource]::FromVisual($window).CompositionTarget.TransformFromDevice.M11
+      $cover.Left=$corner.X*$scale+$videos[0].ActualWidth/2+10
+      Wait-VideoState { @($videos|Where-Object {$null -eq $_.Source -or $_.Opacity -ne 1}).Count -eq 0 } 'Partly shown window played again'
+      # A dialog disables the window it belongs to. The videos around it are still in sight, also with other windows behind.
+      $native=Add-Type -PassThru -Namespace CodexPageTest -Name WindowInput -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnableWindow(System.IntPtr window,bool enable);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr window,System.IntPtr after,int x,int y,int width,int height,uint flags);
+'@
+      $handle=[Windows.Interop.WindowInteropHelper]::new($window).Handle
+      $null=$native::SetWindowPos([Windows.Interop.WindowInteropHelper]::new($cover).Handle,$handle,0,0,0,0,0x13);$cover.Left=$window.Left-20
+      $null=$native::EnableWindow($handle,$false)
+      try{Pump 4500;Assert (@($videos|Where-Object Source).Count -eq 3) 'The videos stopped behind the dialog of their own window'}finally{$null=$native::EnableWindow($handle,$true)}
+      # Dragged almost off the screen: only a corner is left, and no card.
+      $place=$window.Left,$window.Top
+      $screen=([Windows.Forms.Screen]::AllScreens|Sort-Object {$_.Bounds.Left}|Select-Object -First 1).Bounds
+      $window.Left=$screen.Left*$scale-$window.ActualWidth+2;$window.Top=$screen.Top*$scale-$window.ActualHeight+2
+      Wait-Released 'Cards outside the screen released their decoders' $items.MediaPath
+      $window.Left,$window.Top=$place
+      Wait-VideoState { @($videos|Where-Object {$null -eq $_.Source -or $_.Opacity -ne 1}).Count -eq 0 } 'Cards played again after the way back'
+    }finally{if($cover){$cover.Close()}}
   }else{foreach($video in $videos){Assert ($null -eq $video.Source) 'Reduced motion started autoplay'}}
   $window.WindowState='Minimized'
   Wait-Released 'Minimized window released its decoders' $items.MediaPath
@@ -160,13 +191,25 @@ try{
   Stop-DynamicManagerPreview
   Update-DynamicManagerList $items[0].Id
   Wait-VideoState { $ui.Playing -and $focus.Source -eq $opened -and $focus.Position.TotalMilliseconds -gt 0 } 'Reopened preview after releasing a file for a write'
+  # The large preview follows the same rule. A refresh behind another window leaves it closed.
+  $cover=Show-Cover $window
+  try{
+    Wait-Released 'Covered preview released its decoder' @($items[0].MediaPath) $focus
+    Update-DynamicManagerList $items[0].Id;Pump 1000
+    Assert ($ui.Playing -and !$focus.Source) 'A refresh behind another window opened the preview again'
+  }finally{$cover.Close()}
+  Wait-VideoState { $focus.Source -eq $opened -and $focus.Position.TotalMilliseconds -gt 0 } 'Preview played again once it showed'
+  $window.WindowState='Minimized'
+  Wait-Released 'Minimized preview released its decoder' @($items[0].MediaPath) $focus
+  $window.WindowState='Normal'
+  Wait-VideoState { $focus.Source -eq $opened -and $focus.Position.TotalMilliseconds -gt 0 } 'Restored preview played again'
   Close-DynamicCodexPreview;Pump 1000
   Assert (!$focus.Source -and !$ui.Playing) 'Focused decoder did not close'
   # Leave the preview, or browse on, before its video has opened. Closing a player at
   # that moment can lock the file until the manager exits.
   $script:loaded=@()
   $focus.Add_MediaOpened({$script:loaded+=$focus.Source.LocalPath})
-  $early=@(foreach($n in 1..3){$file=Join-Path $fixture "early-$n.mp4";Copy-Item -LiteralPath (Join-Path $repo 'docs/media/earth-demo.mp4') -Destination $file;$file})
+  $early=@(foreach($n in 1..4){$file=Join-Path $fixture "early-$n.mp4";Copy-Item -LiteralPath (Join-Path $repo 'docs/media/earth-demo.mp4') -Destination $file;$file})
   $original=$ui.Selected.MediaPath;$ui.Selected.MediaPath=$early[0]
   Show-DynamicCodexPreview
   Assert ($ui.Playing -and $focus.Source.LocalPath -eq $early[0]) 'Preview did not start'
@@ -176,6 +219,17 @@ try{
   Stop-DynamicManagerPreview;$ui.Selected.MediaPath=$early[2];Start-DynamicManagerVideoPreview
   Wait-VideoState { $focus.Source -and $focus.Source.LocalPath -eq $early[2] -and $focus.Position.TotalMilliseconds -gt 0 } 'Preview continued with the last requested video'
   Assert (($script:loaded -join '|') -eq $early[2]) ('The preview reported a video nobody asked for any more: '+($script:loaded -join ', '))
+  # Minimized before the video has opened: it opens first, then it closes and lets go of its file.
+  $script:loaded=@();$ui.Selected.MediaPath=$early[3];Close-DynamicCodexPreview;Show-DynamicCodexPreview
+  $window.WindowState='Minimized'
+  $private=[Reflection.BindingFlags]'Static,Instance,NonPublic';$player=$focus.GetValue([DynamicSkin.PreviewPlayback].GetField('ControllerProperty',$private).GetValue($null))
+  $null=[DynamicSkin.PreviewPlayback].GetMethod('Look',$private).Invoke($player,@())
+  Assert ($focus.Source -and !$script:loaded.Count) 'A preview that was still opening was closed at once by the minimized window'
+  Wait-Released 'Preview minimized while opening released its file' @($early[3]) $focus
+  Assert (!$script:loaded.Count -and $controls.PreviewLoading.Visibility -eq 'Visible') 'A video nobody can see was reported as shown'
+  $window.WindowState='Normal'
+  Wait-VideoState { $focus.Source -and $focus.Position.TotalMilliseconds -gt 0 } 'Preview minimized while opening played later'
+  Assert ($controls.PreviewLoading.Visibility -eq 'Collapsed') 'The preview kept its loading mark'
   Close-DynamicCodexPreview;$ui.Selected.MediaPath=$original
   Wait-Released 'Preview released every requested video' $early $focus
   if($ui.ProgressDismiss){$ui.ProgressDismiss.Stop()}

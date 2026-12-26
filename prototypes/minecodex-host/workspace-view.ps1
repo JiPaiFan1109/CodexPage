@@ -18,7 +18,7 @@ function Request-MineCodexConfirmation {
 function New-MineCodexShareDialog {
   param($Owner,[string]$Name,[string]$Author,[string[]]$MissingAssets,$Cloud)
   $dialog=[Windows.Window]::new()
-  $dialog.Title='生成 CodexPage 码'
+  $dialog.Title='分享 CodexPage 码'
   $dialog.Width=520
   $dialog.SizeToContent='Height'
   $dialog.ResizeMode='NoResize'
@@ -27,6 +27,7 @@ function New-MineCodexShareDialog {
   if($Owner){
     $dialog.Resources=$Owner.Resources
     $dialog.FontFamily=$Owner.FontFamily
+    $dialog.Icon=$Owner.Icon
     if($Owner.IsVisible){$dialog.Owner=$Owner}
   }
   $dialog.FontSize=15
@@ -46,15 +47,13 @@ function New-MineCodexShareDialog {
     $block
   }
   $heading=[Windows.Controls.TextBlock]::new()
-  $heading.Text='生成 CodexPage 码'
+  $heading.Text=$dialog.Title
   $heading.FontSize=22
   $heading.FontWeight='SemiBold'
   $heading.Margin='0,0,0,4'
   $null=$panel.Children.Add($heading)
-  $subtitle=& $muted ('“'+$Name+'”') 13 '0,0,0,20'
-  $subtitle.TextWrapping='NoWrap'
-  $subtitle.TextTrimming='CharacterEllipsis'
-  $null=$panel.Children.Add($subtitle)
+  # The name goes along with the code. It can come from a file of this computer, so all of it can be read here.
+  $null=$panel.Children.Add((& $muted ('「'+$Name+'」') 13 '0,0,0,20'))
   $authorLabel=[Windows.Controls.Label]::new()
   $authorLabel.Content='作者署名'
   $authorLabel.Padding='0'
@@ -139,7 +138,14 @@ function New-MineCodexShareDialog {
   $copy.MinWidth=200
   $copy.Height=46
   $copy.IsEnabled=$available -and !$names.Count
-  $copy.Style=$dialog.Resources['PrimaryButton']
+  $copy.Name='ConfirmShareCodeButton'
+  $copy.ToolTip='上传作品和素材，把 CodexPage 码复制到剪贴板。'
+  [Windows.Automation.AutomationProperties]::SetName($copy,$copy.Content)
+  if($dialog.Resources['ShareTicketButton']){
+    $copy.Style=$dialog.Resources['ShareTicketButton']
+    [DynamicSkin.CodeTicket]::Attach($copy)
+    Set-DynamicButtonMotion $copy
+  }else{$copy.Style=$dialog.Resources['PrimaryButton']}
   foreach($button in @($cancel,$copy)){$button.FontSize=14;$button.FontWeight='SemiBold'}
   $cancel.Add_Click({$dialog.DialogResult=$false}.GetNewClosure())
   $copy.Add_Click({
@@ -261,16 +267,25 @@ function Remove-MineCodexPartialFiles {
 # Cloud codes look like CP-7K2QX9M4ABCDEF; the manager sends them to the cloud import path.
 # Finds the only code in a pasted message, by the rules of normalizeCloudCode in cloud-share.mjs.
 function Get-MineCodexCloudCode {
-  param([string]$Text)
+  param([string]$Text,[ref]$Multiple)
+  if($Multiple){$Multiple.Value=$false}
   $raw=$Text.ToUpperInvariant()
   $found=[regex]::Matches(($raw -creplace '\s+',''),'\ACP-?([0-9A-Z]{14})\z')
   if(!$found.Count){
     if($raw -cmatch '(?<![0-9A-Z])MC[01]\.'){return}
     $found=[regex]::Matches($raw,'(?<![0-9A-Z])CP-?([0-9A-Z]{14})(?![0-9A-Z])')
   }
-  $codes=@($found|ForEach-Object {'CP-'+($_.Groups[1].Value -creplace 'O','0' -creplace '[IL]','1')}|
-    Where-Object {$_ -cmatch '\ACP-[0-9A-HJKMNP-TV-Z]{14}\z'}|Select-Object -Unique)
-  if($codes.Count -eq 1){return $codes[0]}
+  $code=$null
+  foreach($item in $found){
+    $candidate='CP-'+($item.Groups[1].Value -creplace 'O','0' -creplace '[IL]','1')
+    if($candidate -cnotmatch '\ACP-[0-9A-HJKMNP-TV-Z]{14}\z'){continue}
+    if($code -and $candidate -cne $code){
+      if($Multiple){$Multiple.Value=$true}
+      return
+    }
+    $code=$candidate
+  }
+  if($code){return $code}
 }
 
 function Test-MineCodexCloudCode {

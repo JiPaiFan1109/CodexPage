@@ -6,23 +6,25 @@
 
 ## Open the film’s theme
 
-Open **导入 → 导入 CodexPage 码** (Import → Import code) at the top right. Paste the code below and choose **导入作品** (Import project).
+Copy the code below. Click the **导入 CodexPage 码** (Import CodexPage code) in the title bar. Check the prefilled code or paste it if the box is empty. Select **导入 CodexPage 码** to save a copy in 我的创作 (My projects).
 
-![Import options for images, videos and codes](../images/import-4.1.png)
+You can also open 导入 (Import) and choose 导入 CodexPage 码 at the top of the menu.
 
 ```text
 CP-B9HJX2999QGZDG
 ```
 
+![Import a CodexPage code from the title bar or the first row of the Import menu](../images/import-4.4.png)
+
 Double-click *A Letter from the Sea*. Drag the clock, change the greeting under 模块 → 问候, and select 预览 (Preview). To use the design in your own Codex, choose 应用到 Codex. Save your work before accepting any restart prompt.
 
-![Choose a project to edit or apply in My projects](../images/creations-4.1.png)
+![Choose a project to edit or apply in My projects](../images/creations-4.4.png)
 
 ## Choose a starting point
 
 Open 全部主题 (All themes) and select 主题 (Themes) to see all 13 presets. Select a card and click 下载主题 (Download theme). Double-click it after verification. The installer includes the catalog and covers. Covers marked 示意封面 are illustrations. Downloading the original again after deleting your copy will not recover your edits.
 
-![Filter and download themes in the MineCodex library](../images/library-4.1.png)
+![Filter and download themes in the MineCodex library](../images/library-4.4.png)
 
 Choose 新建作品 (New work) to start from scratch. Raise the slider on the right to reveal more controls.
 
@@ -59,7 +61,7 @@ For the sunrise reply shown at the end, import `CP-KR29ACVZ3D7QMQ`.
 
 ## Send a copy
 
-1. Return to 我的创作 (My projects), right-click your local project and choose 分享作品 (Share project).
+1. Select a local project in 我的创作 (My projects). Click 分享 CodexPage 码 (Share CodexPage code) at the top right of the preview or choose it from the right-click menu.
 2. Check the design, media, and optional author credit. Choose 上传并复制 CodexPage 码 (Upload and copy).
 3. Send the code to a friend. They can import and edit their own copy. Generate a new code to share further changes.
 

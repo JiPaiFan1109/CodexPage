@@ -162,7 +162,7 @@ const layerTypes = {
     color: color('#ffffff'), color2: color('#ff5fa2'), glass: num(.6, 0, 1) }],
 };
 
-function matchesMediaHeader(mime, payload) {
+export function matchesMediaHeader(mime, payload) {
   const bytes = atob(payload.slice(0, 48));
   switch (mime) {
     case 'image/png': return bytes.startsWith('\x89PNG\r\n\x1a\n');
@@ -275,7 +275,8 @@ function normalizeLayers(value, context) {
       props: fields(own(source, 'props'), rules, context),
       motion: fields(own(source, 'motion'), motionRules), react: fields(own(source, 'react'), reactRules) };
     layer.end = Math.max(layer.start, layer.end);
-    // Whose words the name is: of the file that the layer was made from, or of the user. Older works do not tell.
+    // Whose words the name is: of the file that the layer was made from, or of the user or a published work. Older
+    // works do not tell.
     const named = own(source, 'named');
     if (named === 'file' || named === 'user') layer.named = named;
     if (type === 'sprite') {

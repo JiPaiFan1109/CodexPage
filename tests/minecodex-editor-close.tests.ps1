@@ -29,7 +29,7 @@ $sent=[Collections.Generic.List[string]]::new()
 [CloseQuestion]::Messages=[Func[int]]{$sent.Count}
 
 # The manager calls the script with &, so its variables are not global. They must not be found by chance here either.
-function Invoke-WindowClose([string]$Answer,[bool]$Saved,[bool]$Unconfirmed,[bool]$Importing,[bool]$Crashed,[string[]]$Waiting=@()){
+function Invoke-WindowClose([string]$Answer,[bool]$Saved,[bool]$Unconfirmed,[bool]$Importing,[bool]$Crashed,[string[]]$Waiting=@(),[string]$SaveId){
   $dispatcher=[Windows.Threading.Dispatcher]::CurrentDispatcher
   $sentMessages=$sent
   $layout=[pscustomobject]@{Dispatcher=$dispatcher;closed=0}
@@ -38,7 +38,7 @@ function Invoke-WindowClose([string]$Answer,[bool]$Saved,[bool]$Unconfirmed,[boo
   $core|Add-Member ScriptMethod PostWebMessageAsJson {param($json) $this.sent.Add($json)}
   $report=@{processFailed=$Crashed;workerFailed=$false;editorClosed=$false}
   $windowClose=@{token='close-1';renderer=$null;showingFailure=$false;failures=0;elapsedMs=$null}
-  $replies=@{queue=[Collections.Generic.Queue[string]]::new()}
+  $replies=@{queue=[Collections.Generic.Queue[string]]::new();saveId=$SaveId}
   foreach($type in $Waiting){
     $message=@{v=1;id="waiting-$($replies.queue.Count)";type=$type;payload=@{}}|ConvertTo-Json -Compress
     $replies.queue.Enqueue((@{kind='web';message=$message}|ConvertTo-Json -Compress))
@@ -53,7 +53,7 @@ function Invoke-WindowClose([string]$Answer,[bool]$Saved,[bool]$Unconfirmed,[boo
   [CloseQuestion]::Answer=$Answer
   [CloseQuestion]::Asked=0
   & $finishWindowClose $Saved $Unconfirmed $Importing
-  return @{layout=$layout;report=$report;state=$windowClose;watched=$watched;queue=$replies.queue}
+  return @{layout=$layout;report=$report;state=$windowClose;watched=$watched;queue=$replies.queue;saveId=$replies.saveId}
 }
 function Assert-WindowClose([string]$Name,[hashtable]$Scene,[bool]$Closed,[int]$Asked){
   try{[Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ApplicationIdle)}
@@ -91,6 +91,12 @@ $refused=@($sent|ForEach-Object {ConvertFrom-Json -InputObject $_})
 if("$($refused.re)" -cne 'waiting-1 waiting-3' -or @($refused|Where-Object {$_.ok -or $_.error.code -cne 'busy'}).Count){throw 'The page did not hear that a waiting save was held back.'}
 [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ApplicationIdle)
 if([CloseQuestion]::Asked -ne 1 -or !$covered.layout.closed){throw 'The question was not asked behind a waiting save.'}
+# The next attempt to close waits for a save that is being written, but not for one that was held back.
+foreach($case in @('waiting-1',$null),@('written','written')){
+  $next=Invoke-WindowClose 'No' $false $true $false $false @('editor.dirty','work.save') $case[0]
+  if($next.saveId -cne $case[1]){throw "After the question the window still waits for: $($next.saveId)"}
+  [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ApplicationIdle)
+}
 # Saved work closes without a question, so nothing is held back.
 if((Invoke-WindowClose 'No' $true $false $false $false @('work.save')).queue.Count -ne 1){throw 'A save was held back without a question.'}
 [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{},[Windows.Threading.DispatcherPriority]::ApplicationIdle)

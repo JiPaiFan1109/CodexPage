@@ -41,7 +41,8 @@ for (const { key, name, distribution, download } of themes) {
   if (layers.length) openingTimings[key] = { duration: work.launch.duration, layers };
   if (distribution === 'download') {
     // Reproduce cloud adoption: only referenced assets, with content-derived
-    // local IDs and decoded lengths. Check the exact schema used by preset-library.
+    // local IDs and decoded lengths, and layers that do not tell whose words their
+    // names are. Check the exact schema used by preset-library.
     const adopted = structuredClone(work);
     const used = new Set(adopted.layers.map(layer => layer.props.asset));
     const ids = new Map();
@@ -55,7 +56,10 @@ for (const { key, name, distribution, download } of themes) {
       asset.id = id;
       asset.size = bytes.length;
     }
-    for (const { props } of adopted.layers) if (ids.has(props.asset)) props.asset = ids.get(props.asset);
+    for (const layer of adopted.layers) {
+      delete layer.named;
+      if (ids.has(layer.props.asset)) layer.props.asset = ids.get(layer.props.asset);
+    }
     if (sha(JSON.stringify(validateWork(adopted).work)) !== download.workHash)
       throw new Error('Downloaded workHash differs under the current schema: ' + key);
     const preview = key + '.jpg';

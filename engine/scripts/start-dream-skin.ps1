@@ -40,12 +40,15 @@ function Request-DreamSkinRollbackClose {
   $running = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
   $targets = @(Select-DreamSkinWallpaperProcesses -Processes $running -StateRoot $StateRoot -SessionPort $Port)
   if (-not $targets.Count) { return }
-  if ($LaunchGuard -or $AutomaticConnection -or -not (Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。如果取消，请稍后右键点击任务栏右下角的 Codex 图标，选择菜单最后一项退出。')) {
-    throw 'Rollback restart declined.'
-  }
+  if ($LaunchGuard -or $AutomaticConnection) { throw 'Rollback restart declined.' }
+  $confirmed = Confirm-DreamSkinRestart -Message '壁纸没加载成功，需要重启 Codex 以关闭调试端口。请先保存工作，确认后再重启。如果取消，请稍后右键点击任务栏右下角的 Codex 图标，选择菜单最后一项退出。'
+  # A refused or failed rollback must not prompt for a second restart when the manager restores the old files.
+  $script:rollbackClosePending = $true
+  if (-not $confirmed) { throw 'Rollback restart declined.' }
   $Preserve += @($running | Where-Object { $targets -notcontains $_ } | ForEach-Object { [int]$_.ProcessId })
   # This compares what is running now with $targets before it closes anything.
   Stop-DreamSkinCodex -Codex $codex -PreserveProcessIds $Preserve -ExpectedProcesses $targets -AllowForceWhenHidden
+  $script:rollbackClosePending = $false
 }
 
 # Closing can end Codex and still fail, for example when one of its helpers does not
@@ -138,7 +141,9 @@ $BackupPath = Join-Path $StateRoot 'config.before-dream-skin.toml'
 $operationLock = $null
 $updateEntryGate = $null
 $startFailureCategory = 'internal-start-failure'
+$script:rollbackClosePending = $false
 $startupPending = $false
+$signInPending = $false
 $appearanceTransaction = $null
 $appearanceRecovery = 'not-needed'
 try {
@@ -201,6 +206,10 @@ try {
       exit 0
     }
     if ($shortcutPaused) {
+      # Paused or not, the icon stands for this window.
+      if ($openingManaged.Count -eq 1 -and -not $WindowOpened) {
+        Show-DreamSkinWallpaperWindow $StateRoot $currentCodex $openingManaged[0].Port $openingProfile $forwardArguments
+      }
       Write-Host 'Wallpaper paused. Existing profile preserved.'
       exit 0
     }
@@ -219,8 +228,7 @@ try {
     $fastState = Get-DreamSkinFastResumeCandidate -StateRoot $StateRoot -Codex $currentCodex -AllowAttachedExisting:([bool]$ResultToken)
   }
   if ($null -ne $fastState) {
-    $fastArguments = @('--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$($fastState.port)", "--user-data-dir=$($fastState.profilePath)")
-    if(-not $ResultToken -and -not $WindowOpened){$null = Start-DreamSkinCodex -Codex $currentCodex -Arguments (@($fastArguments) + $forwardArguments)}
+    if(-not $ResultToken -and -not $WindowOpened){Show-DreamSkinWallpaperWindow $StateRoot $currentCodex $fastState.port $fastState.profilePath $forwardArguments}
     Write-Host ('Existing window opened after {0:N2} seconds; checking playback...' -f $startupTimer.Elapsed.TotalSeconds)
   } elseif (-not $PortExplicit -and -not $ProfilePathExplicit -and -not $ForegroundInjector -and
             -not $RestartExisting -and -not $ResultToken -and -not $WindowOpened -and -not $coexistingProfiles) {
@@ -228,9 +236,7 @@ try {
       Test-DreamSkinBackgroundWindowProcess -Process $_ -Port $openingPort -ProfilePath $openingProfile
     })
     if ($backgroundApp.Count -eq 1) {
-      $null = Start-DreamSkinCodex -Codex $currentCodex -Arguments (@(
-        '--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$openingPort", "--user-data-dir=$openingProfile"
-      ) + $forwardArguments)
+      Show-DreamSkinWallpaperWindow $StateRoot $currentCodex $openingPort $openingProfile $forwardArguments
       Write-Host ('Existing window opened after {0:N2} seconds; preparing its background...' -f $startupTimer.Elapsed.TotalSeconds)
     }
   }
@@ -247,7 +253,9 @@ try {
       if($ResultToken){$fastArguments += '--silent-ui'}
       $fastVerify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $fastArguments
       $stillRunning=Get-DreamSkinFastResumeCandidate -StateRoot $StateRoot -Codex $currentCodex -AllowAttachedExisting:([bool]$ResultToken)
-      $fastPending = $ConnectionOnly -and (Test-DreamSkinPendingVerificationOutput -Output $fastVerify.Output)
+      # Nobody can sign in in a window that is out of sight. The full checks bring it forward.
+      $fastSignIn = (Test-DreamSkinSignInVerificationOutput -Output $fastVerify.Output) -and -not (Test-DreamSkinHiddenVerificationOutput -Output $fastVerify.Output)
+      $fastPending = $fastSignIn -or ($ConnectionOnly -and (Test-DreamSkinPendingVerificationOutput -Output $fastVerify.Output))
       if (($fastVerify.ExitCode -eq 0 -or $fastPending) -and $null -ne $stillRunning -and
           $stillRunning.browserId -ceq $fastState.browserId) {
         Write-DreamSkinVerifyLog -Path (Join-Path $StateRoot 'verify.log') -Output $fastVerify.Output
@@ -257,7 +265,8 @@ try {
         }
         $fastOutcome = if($fastPending){'pending'}else{'success'}
         Write-Host ('Existing connection check: ' + $fastOutcome + '. Existing services were preserved.')
-        if($ResultToken){Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome $fastOutcome -Category none -AppearanceRecovery retained}
+        $fastCategory = if($fastSignIn){'sign-in-required'}else{'none'}
+        if($ResultToken){Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome $fastOutcome -Category $fastCategory -AppearanceRecovery retained}
         Write-DreamSkinRecoveryIntent -StateRoot $StateRoot -State $fastState
         Start-DreamSkinInstanceMonitor -StateRoot $StateRoot
         exit 0
@@ -313,7 +322,10 @@ try {
   $currentInstances = Get-DreamSkinCodexInstanceStatus `
     -Processes $currentProcesses -Port $Port -ProfilePath $ProfilePath
   $attachExisting=$false
+  # The connection is that of the wallpaper profile. An ordinary Codex can be open beside it.
+  $attachOwn=$false
   $existingEndpoint=$null
+  $applyConnection=$null
   if(-not $RestartExisting){
     # Codex shows its first page 8 s or more after it started. A window opened a
     # moment ago gets that time instead of the offer to restart it. An older one
@@ -323,6 +335,14 @@ try {
     $endpointWait = if ($WindowOpened -or $LaunchGuard -or $starting) { 45000 } else { 4000 }
     $existingEndpoint=Wait-DreamSkinExistingEndpoint -Codex $currentCodex -Processes $currentProcesses -PreferredPort $Port -RequirePreferred:$PortExplicit -WaitMilliseconds $endpointWait
     if($null -ne $existingEndpoint){
+      $attachOwn=@($currentInstances.Managed).Count -eq 1 -and $existingEndpoint.Port -eq $Port
+      # Applying a wallpaper must not reopen a window the user just closed.
+      if ($attachOwn -and $ResultToken -and !$ConnectionOnly) {
+        $applyConnection = @{
+          Codex = $currentCodex; Port = $Port
+          ProcessId = $currentInstances.Managed[0].ProcessId; BrowserId = $existingEndpoint.Identity.BrowserId
+        }
+      }
       $Port=$existingEndpoint.Port
       $attachExisting= -not ($currentInstances.IsExclusive -and $currentInstances.Managed.Count -eq 1)
       Write-Host "Verified existing Codex connection on port $Port; preserving its process and profile."
@@ -396,6 +416,7 @@ try {
     # Do not reuse its live session: the locked restart path closes Codex first,
     # then the pending appearance transaction is recovered before relaunch.
     $appearanceRecovery = 'blocked'
+    $applyConnection = $null
     $cdpIdentity = $null
   }
   # A managed process can exist before its first page exposes CDP. Give that
@@ -409,12 +430,17 @@ try {
     } while($null -eq $cdpIdentity -and [datetime]::UtcNow -lt $endpointDeadline)
   }
   $debugReady = $null -ne $cdpIdentity
+  if ($debugReady -and $existingEndpoint -and $existingEndpoint.Identity.BrowserId -cne $cdpIdentity.BrowserId) {
+    throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' -Message 'Codex 刚刚重新打开过，已保留窗口；请重试。')
+  }
   $codexProcesses = @(if (Test-DreamSkinPathEqual -Left $codexToStop.Executable -Right $currentCodex.Executable) {
     $currentProcesses
   } else {
     Get-DreamSkinCodexProcesses -Codex $codexToStop
   })
-  if($attachExisting -and -not $debugReady){throw '现有 Codex 连接暂时不可用，已保留窗口；请稍后重试。'}
+  if($attachExisting -and -not $debugReady){
+    throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' -Message '现有 Codex 连接暂时不可用，已保留窗口；请稍后重试。')
+  }
   if (-not $debugReady -and $codexProcesses.Count -gt 0) {
     Write-Host ('Restart check: ' + ([pscustomobject]@{
       time = (Get-Date).ToString('o'); port = $Port; pendingAppearance = $pendingAppearanceTransaction
@@ -470,8 +496,11 @@ try {
         throw 'Interrupted startup appearance could not be recovered safely; config was preserved.'
       }
     }
-    if ($null -eq (Wait-DreamSkinKnownEndpoint -Port $Port -Codex $codex -WaitMilliseconds $(if ($debugReady) { 4000 } else { 0 }))) {
-      if($attachExisting -or $WindowOpened){throw '现有 Codex 连接已关闭，已保留窗口；请稍后重试。'}
+    if ($null -eq (Wait-DreamSkinKnownEndpoint -Port $Port -Codex $codex -BrowserId "$($cdpIdentity.BrowserId)" -WaitMilliseconds $(if ($debugReady) { 4000 } else { 0 }))) {
+      # A busy, previously verified browser may still own this port. Starting again can open the ordinary profile.
+      if($attachExisting -or $WindowOpened -or ($debugReady -and !(Test-DreamSkinPortAvailable -Port $Port))){
+        throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' -Message '现有 Codex 连接已关闭，已保留窗口；请稍后重试。')
+      }
       # Backgrounds are session-only; never rewrite the user's global theme,
       # fonts, model, account or plugin configuration during startup.
       $startFailureCategory = 'port-unavailable'
@@ -499,16 +528,19 @@ try {
       if ($debugLaunch.Strategy -eq 'direct-store-executable') {
         Write-Warning 'Codex package activation did not preserve the CDP arguments; using the validated Store executable fallback for this session.'
       }
-    } elseif(-not $attachExisting -and -not $WindowOpened -and -not $AutomaticConnection) {
+    } elseif((-not $attachExisting -or ($attachOwn -and $FromShortcut)) -and -not $WindowOpened -and -not $AutomaticConnection) {
       # Opening the manager must not bring Codex in front of it.
       # Closing the window can leave the verified CDP process alive. Reuse its
-      # profile through package activation so the main window is shown again.
+      # profile so the main window is shown again. Whoever clicked the icon
+      # means this window, whatever else is open.
       Write-Host 'Opening the existing Earth background window...'
-      $resumeArguments = @('--remote-debugging-address=127.0.0.1', "--remote-debugging-port=$Port", "--user-data-dir=$ProfilePath")
-      $null = Start-DreamSkinCodex -Codex $codex -Arguments ($resumeArguments + $forwardArguments)
+      # A click is about nothing but the window. A wallpaper can also be applied when it is on the screen already.
+      try { Show-DreamSkinWallpaperWindow $StateRoot $codex $Port $ProfilePath $forwardArguments }
+      catch { if ($FromShortcut) { throw }; Write-Warning "Codex did not take the request for its window: $($_.Exception.Message)" }
     }
 
     $startFailureCategory = 'cdp-endpoint-unavailable'
+    $reusedBrowserId = if (!$launchedWithCdp) { $cdpIdentity.BrowserId }
     $deadline = (Get-Date).AddSeconds(45)
     $cdpIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex
     while ($null -eq $cdpIdentity) {
@@ -525,6 +557,9 @@ try {
       }
       Start-Sleep -Milliseconds 400
       $cdpIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex
+    }
+    if ($reusedBrowserId -and $reusedBrowserId -cne $cdpIdentity.BrowserId) {
+      throw (New-DreamSkinStartException -Category 'cdp-endpoint-unavailable' -Message 'Codex 刚刚重新打开过，已保留窗口；请重试。')
     }
   } catch {
     $launchError = $_
@@ -822,13 +857,23 @@ try {
         # erase proof that a complete skin was already visible on screen.
         $skinLooksRendered = $true
       }
+      $signInPending = Test-DreamSkinSignInVerificationOutput -Output $verify.Output
       if (-not $forceInjectedAfterVerifyFailure) {
         $forceInjectedAfterVerifyFailure = $true
         # Never pull a window forward that opened by itself a while ago.
-        if (-not $WindowOpened -and -not $LaunchGuard -and -not $AutomaticConnection) { try { [void](Invoke-DreamSkinCodexWindowActivation -Codex $codex -Port $Port) } catch {} }
+        if (-not $WindowOpened -and -not $LaunchGuard -and -not $AutomaticConnection -and
+            (!$applyConnection -or (Test-DreamSkinWindowConnection @applyConnection))) {
+          $cameForward = $false
+          try { $cameForward = Invoke-DreamSkinCodexWindowActivation -Codex $codex -Port $Port } catch {}
+          # Activation may show a pet or fail as Codex exits. Only a click should reopen it.
+          if ($attachOwn -and (-not $cameForward -or (Test-DreamSkinHiddenVerificationOutput -Output $verify.Output)) -and
+              (!$applyConnection -or (Test-DreamSkinWindowConnection @applyConnection))) {
+            try { Show-DreamSkinWallpaperWindow $StateRoot $codex $Port $ProfilePath } catch {}
+          }
+        }
         # The video watcher retries failed transfers itself. A concurrent
         # --once replaces the live renderer and discards all received chunks.
-        if (-not $injectorVideoArgs) {
+        if (-not $injectorVideoArgs -and -not $signInPending) {
           $onceArguments = @(
             $Injector, '--once', '--port', "$Port",
             '--browser-id', $cdpIdentity.BrowserId, '--theme-dir', $themePaths.Active,
@@ -844,6 +889,13 @@ try {
         }
       }
       if ($daemon.HasExited) { throw "The injector exited during startup. See $StderrPath" }
+      if ($signInPending) {
+        # Signing in takes as long as it takes, and closing this window would interrupt it. The watcher
+        # stays and shows the wallpaper in the main window that follows.
+        $startupPending = $true
+        Write-Host 'Codex waits for somebody to sign in; the wallpaper follows in its main window.'
+        break
+      }
       # Keep a progressing transfer alive, never a frozen one. A progress
       # report can extend the wait but can never replace playback verification.
       if ($videoServer -and $verifyDeadline -lt $videoLimit) {
@@ -999,12 +1051,13 @@ try {
   }
   Write-DreamSkinRecoveryIntent -StateRoot $StateRoot -State $state
   Start-DreamSkinInstanceMonitor -StateRoot $StateRoot
-  if ($startupPending) { Write-Host 'Wallpaper is waiting for window visibility; rendering has not yet been verified.' }
+  if ($signInPending) { Write-Host 'Wallpaper is waiting for the main window; rendering has not yet been verified.' }
+  elseif ($startupPending) { Write-Host 'Wallpaper is waiting for window visibility; rendering has not yet been verified.' }
   else { Write-Host "Codex Dream Skin is active on verified loopback port $Port." }
   if ($ResultToken) {
     $outcome = if($startupPending){'pending'}else{'success'}
     Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken `
-      -Outcome $outcome -Category 'none' -AppearanceRecovery $appearanceRecovery
+      -Outcome $outcome -Category $(if($signInPending){'sign-in-required'}else{'none'}) -AppearanceRecovery $appearanceRecovery
   }
 } catch {
   $startError = $_
@@ -1019,6 +1072,7 @@ try {
     try {
       $reportedCategory = Get-DreamSkinStartFailureCategory `
         -Exception $startError.Exception -FallbackCategory $startFailureCategory
+      if ($script:rollbackClosePending) { $reportedCategory = 'codex-close-failed' }
       Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken `
         -Outcome 'failure' -Category $reportedCategory -AppearanceRecovery $appearanceRecovery
     } catch {

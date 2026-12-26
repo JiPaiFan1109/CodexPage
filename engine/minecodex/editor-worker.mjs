@@ -1,6 +1,6 @@
 import { createWorkStore } from './work-store.mjs';
 import { createEditorSession, backgroundLane } from './editor-session.mjs';
-import { companionNames, importCompanion, listCompanions } from './companion-library.mjs';
+import { importCompanion, listCompanions } from './companion-library.mjs';
 import { createAssetStore } from './asset-store.mjs';
 import { decodeWork } from './share-code.mjs';
 import { clearCloudKey, cloudShareSize, createCloudClient, downloadWork, isCloudCode, readCloudConfig, rememberCloudShare,
@@ -121,7 +121,7 @@ async function dispatch(command, emit = () => {}) {
       const client = createCloudClient({ urls: config.urls, key: typed || config.key });
       const publicNames = await presetAssetNames(root, (await readReferences()).entries ?? [], assets);
       let result;
-      try { result = await uploadWork({ client, work, store: assets, publicNames, fileNames: await companionNames(root), onProgress: emit,
+      try { result = await uploadWork({ client, work, store: assets, publicNames, onProgress: emit,
         onCreated: entry => rememberCloudShare(root, { ...entry, workId: command.id, name: work.meta.name, at: Date.now() }) }); }
       catch (error) {
         // A saved key that the service refuses is forgotten, so the next share asks for a new one.

@@ -143,6 +143,24 @@ try {
       }
       await page.screenshot({ path: join(output, 'dots.png') });
       await page.evaluate(() => entry.dispose());
+      // Six sheets do not fit, so they become smaller, cut between their cells. With other cells a sheet has to be read again.
+      const answers = await page.evaluate(async contract => {
+        window.entry = MineCodexRenderer.createRendererEntry(document, contract);
+        const source = new OffscreenCanvas(1536, 1872);
+        source.getContext('2d').fillRect(0, 0, 1536, 1872);
+        const sheet = await source.convertToBlob(), found = [];
+        const pets = (count, cols) => ({ v: 1, meta: {}, theme: {}, assets: Array.from({ length: count }, (_, i) => ({ id: 'as' + i, kind: 'image' })),
+          layers: Array.from({ length: count }, (_, i) => ({ id: 'pet' + i, type: 'sprite', x: i * 10, y: 10, w: 8, h: 30,
+            props: { asset: 'as' + i, cols: i ? 8 : cols, rows: 9, frames: 4 } })) });
+        for (const count of [2, 6]) {
+          if (!await entry.apply(pets(count, 8), { playOpening: false, loadAsset: async () => sheet })) throw Error('Not applied');
+          found.push([document.querySelectorAll('[data-minecodex-layer^="pet"] canvas').length, entry.update(pets(count, 8)), entry.update(pets(count, 4))]);
+        }
+        entry.dispose();
+        return found;
+      }, contract);
+      assert.deepEqual(answers, [[2, true, true], [6, true, false]]);
+      checks.recut = 'a smaller sheet is read again for other cells';
     }
     await page.close();
   }

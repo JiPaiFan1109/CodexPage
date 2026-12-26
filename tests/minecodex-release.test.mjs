@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -64,6 +65,21 @@ test('recompute all 13 downloaded work hashes, stage only previews and detect ch
   await rm(extra);
   await writeFile(catalog, JSON.stringify({ schema: 1, themes: expected.slice(1) }));
   await assert.rejects(run('verify', source, out), /catalog mismatch/);
+});
+
+test('the hash of a theme does not depend on whose words its layers say their names are', async t => {
+  const input = await scratch(t), out = await scratch(t);
+  for (const folder of ['themes', 'previews']) await mkdir(join(input, folder));
+  const row = (await readCatalog()).find(({ key }) => key === 'fortune');
+  const work = JSON.parse(await readFile(join(source, 'themes', 'fortune.minecodex'), 'utf8'));
+  work.layers.forEach((layer, i) => { layer.named = i % 2 ? 'user' : 'file'; });
+  const bytes = Buffer.from(JSON.stringify(work));
+  const sourceHash = createHash('sha256').update(bytes).digest('hex');
+  await writeFile(join(input, 'themes', 'fortune.minecodex'), bytes);
+  await copyFile(join(source, 'previews', 'fortune.jpg'), join(input, 'previews', 'fortune.jpg'));
+  await writeFile(join(input, 'theme-catalog.json'), JSON.stringify({ schema: 1, themes: [{ ...row, download: { ...row.download, sourceHash } }] }));
+  await run('stage', input, out);
+  assert.deepEqual(await readdir(join(out, 'previews')), ['fortune.jpg']);
 });
 
 test('reject accidental release of local artwork and packages with the wrong identity', async t => {

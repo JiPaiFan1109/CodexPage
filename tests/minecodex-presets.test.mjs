@@ -44,7 +44,7 @@ test('offline failure, retry, integrity check, local editing, and restoration of
   // As published: with the particles that are left out since. The hash covers them.
   const {work} = validateWork({v:1, meta:{name:'北理工'},theme:{look:'bit'},launch:{style:'bit'},palette:[{id:'gold',v:'#f5d995'}],
     assets:[{id:assetId, name:'图', kind:'image', data:'data:image/png;base64,'+png.toString('base64'), size:png.length}],
-    layers:[{id:'wall',type:'media',props:{asset:assetId}},
+    layers:[{id:'wall',type:'media',region:'launch',scenes:['launch'],name:'星盘归位',props:{asset:assetId}},
       {id:'ember',type:'particles',name:'星火',scenes:['home','chat'],y:8,h:65,opacity:.75,react:{thinking:'speed',done:'glow',error:'hide'},props:{kind:'firefly',count:16,speed:.31,size:.53,wind:.1,color:'@gold'}}]});
   const {code,bytes} = await uploadWork({client,work,store:assets,publicNames:{has:()=>true}});
   const expected = structuredClone(work);
@@ -65,7 +65,7 @@ test('offline failure, retry, integrity check, local editing, and restoration of
   assert.equal(track.at(-1),bytes);
   assert.equal(saved.id,presetId('bit'));
   // The names of the theme's own pictures are public, so a shared copy keeps them.
-  assert.deepEqual([...await presetAssetNames(root,[row,{key:'other'}],assets)],[assetId+' 图']);
+  assert.deepEqual([...await presetAssetNames(root,[row,{key:'other'}],assets)],[assetId+' 图','layer 星盘归位']);
   const template = await loadPreset(root,row,assets);
   for (const copy of [saved.work, template, (await store.load(saved.id)).work]) assert.deepEqual(copy.layers.map(l=>l.id),['wall']);
   await store.renameWork(saved.id,1,'本机编辑');

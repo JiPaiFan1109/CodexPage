@@ -104,6 +104,13 @@ function Set-DreamSkinLaunchEntries {
   [IO.Directory]::CreateDirectory($backupRoot)|Out-Null
   $journalPath=Join-Path $backupRoot 'entries.json'
   $entries=@();if(Test-Path -LiteralPath $journalPath){$entries=@((Read-DreamSkinUtf8File $journalPath)|ConvertFrom-Json|ForEach-Object {$_})}
+  # Left by an uninstall. People are told to delete such a link and may have made another one in its place. Only one
+  # that still leads here is the same link. The others are new to this installation.
+  if(@($entries|Where-Object {$_.Left}).Count){
+    $entries=@($entries|Where-Object {-not $_.Left -or ((Test-Path -LiteralPath $_.Path -PathType Leaf) -and
+      (Test-DreamSkinPathEqual (New-DreamSkinUnicodeShortcut $_.Path).TargetPath $launcher))}|Select-Object Path,Backup,Created,ManagedHash)
+    Write-DreamSkinUtf8FileAtomically $journalPath (ConvertTo-Json -InputObject @($entries) -Depth 4)
+  }
   $icon=Get-DreamSkinLaunchIcon $StateRoot $Installs
   # Earlier versions used the versioned icon. Repair links the user has not changed since.
   foreach($entry in $entries){
@@ -165,17 +172,39 @@ function Set-DreamSkinLaunchEntries {
   return @($entries)
 }
 
+function Get-DreamSkinShortcutDriveType {
+  param([string]$Drive)
+  return [IO.DriveInfo]::new($Drive).DriveType
+}
+
 function Restore-DreamSkinLaunchEntries {
   param([string]$StateRoot)
   $backupRoot=Join-Path $StateRoot 'backups/launch-entries';$journalPath=Join-Path $backupRoot 'entries.json'
   if(-not (Test-Path -LiteralPath $journalPath)){return}
   $entries=@((Read-DreamSkinUtf8File $journalPath)|ConvertFrom-Json|ForEach-Object {$_})
-  $failed=@()
+  $failed=@();$launcher=Join-Path $StateRoot 'engine/launcher/CodexDynamicSkinLauncher.exe'
   foreach($entry in $entries){
     # One link that cannot be written must not keep the others from being restored.
     try{
       if(-not (Test-Path -LiteralPath $entry.Path -PathType Leaf)){continue}
-      if((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256 -ErrorAction Stop).Hash -cne $entry.ManagedHash){continue}
+      if((Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256 -ErrorAction Stop).Hash -cne $entry.ManagedHash){
+        # The user has changed this one, so it stays as it is. Only the copy of the icon goes with
+        # this program: a link that leads elsewhere by now gets the picture of its own target.
+        # One that still leads to this program counts as left, because it will not work any more.
+        try{
+          $link=New-DreamSkinUnicodeShortcut $entry.Path
+          # An icon repair must not contact a share. Check only the drive root.
+          if($link.TargetPath -notmatch '^[A-Za-z]:[\\/]'){continue}
+          $drive=Get-DreamSkinShortcutDriveType ($link.TargetPath.Substring(0,2)+'\')
+          if($drive -notin 'Fixed','Removable','CDRom','Ram'){continue}
+          if(Test-DreamSkinPathEqual $link.TargetPath $launcher){$failed+=,$entry}
+          elseif((Test-DreamSkinPathEqual ($link.IconLocation -replace ',0$','') (Join-Path $StateRoot 'icons/chatgpt-app-light.ico')) -and
+              [IO.File]::Exists($link.TargetPath)){
+            $link.IconLocation=$link.TargetPath+',0';$link.Save()
+          }
+        }catch{}
+        continue
+      }
       if($entry.Created){Remove-Item -LiteralPath $entry.Path -Force -ErrorAction Stop}
       elseif($entry.Backup -cmatch '^[a-f0-9]{32}\.lnk$'){
         Copy-Item -LiteralPath (Join-Path $backupRoot $entry.Backup) -Destination $entry.Path -Force -ErrorAction Stop
@@ -185,6 +214,7 @@ function Restore-DreamSkinLaunchEntries {
   # Keep backups for inspection. A future opt-in gets a fresh journal.
   Move-Item -LiteralPath $journalPath -Destination (Join-Path $backupRoot ('restored-'+[guid]::NewGuid().ToString('N')+'.json'))
   # A later attempt still has to know what is left.
+  foreach($entry in $failed){$entry|Add-Member -NotePropertyName Left -NotePropertyValue $true -Force}
   if($failed.Count){Write-DreamSkinUtf8FileAtomically $journalPath (ConvertTo-Json -InputObject @($failed) -Depth 4)}
   return $failed.Count
 }

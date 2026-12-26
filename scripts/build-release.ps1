@@ -38,7 +38,7 @@ try {
     'VERSION','LICENSE','THIRD_PARTY_NOTICES.md','README.md','README.en.md','CHANGELOG.md','SECURITY.md','docs/earth-background.md','docs/images/wechat-donation.jpg','Install.cmd',
     'docs/images/app-icon.png','docs/windows-application.md','docs/windows-application-validation.md','docs/pre-release-audit.md',
     # ZIP readers get both guides and the screenshots. Inno only installs runtime files.
-    'docs/images/codexpage-wordmark-night.png','docs/images/library-4.1.png','docs/images/import-4.1.png','docs/images/creations-4.1.png',
+    'docs/images/codexpage-wordmark-night.png','docs/images/library-4.4.png','docs/images/import-4.4.png','docs/images/creations-4.4.png',
     'docs/media/codexpage-4.en.vtt','docs/media/codexpage-4.zh-CN.vtt',"docs/releases/v$version.md","docs/releases/v$version.en.md",
     'docs/minecodex/quick-start.md','docs/minecodex/quick-start.en.md',
     'scripts/install.ps1','scripts/manage-background.ps1','scripts/media.ps1','scripts/media-tools.ps1','scripts/ffmpeg-runtime.json','scripts/prepare-media-tools.ps1','scripts/node-runtime.json',

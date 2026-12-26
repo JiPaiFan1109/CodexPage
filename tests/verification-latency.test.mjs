@@ -153,6 +153,24 @@ for (const [playingAfter, expectedLastSample] of [[300,300],[750,750],[1300,1350
   });
 }
 
+for (const [state, covered] of [['paused', true], ['loading', true], ['paused', false], ['loading', false]]) {
+  test(`a ${state} wallpaper video ${covered ? 'behind the video of a work is ready' : 'in sight is not ready'}`, async () => {
+    const session = createFixture(true, true, 'home', ({document,window}) => {
+      const runtime = window.__CODEX_DREAM_SKIN_STATE__;
+      Object.assign(runtime, {themeId:'custom',revision:'new',videoBlobUrl:'blob:wallpaper'});
+      const video = {isConnected:true,readyState:4,videoWidth:1280,videoHeight:720,currentTime:0,paused:true,src:'blob:wallpaper'};
+      runtime.videoFrame = video;
+      const byId = document.getElementById, first = document.querySelector;
+      document.getElementById = id => id === 'codex-dream-skin-video-frame' ? video : byId(id);
+      document.querySelector = selector => selector === 'video[data-minecodex-wall]' ? (covered ? {} : null) : first(selector);
+      document.documentElement.getAttribute = name => name === 'data-dream-video-state' ? state : 'active';
+    });
+    const result = await verifySession(session, 'test-target', 'custom', 'new', true);
+    assert.equal(result.pass, covered);
+    assert.deepEqual(Array.from(result.failedChecks), covered ? [] : ['videoPass']);
+  });
+}
+
 test('a final sample error retains the latest result and reports only its kind', async () => {
   const {result} = await poll(async time => {
     if (time >= 500) throw Error('CDP session is closed');
@@ -209,6 +227,22 @@ test('one-shot target failures retain the error and add a classification, with c
     assert.equal(printed.targets[0].errorKind, 'evaluate-failed');
     assert.equal(context.process.exitCode, 2);
   }
+});
+
+test('the report is plain ASCII, because PowerShell reads it in the code page of the computer', async () => {
+  const body = source.slice(source.indexOf('async function runOneShot(options)'), source.indexOf('\nexport async function externalSourceUnavailable('));
+  const text = '审查代码并提出修改建议 \u{1f600}', lines = [];
+  const context = vm.createContext({
+    oneShotSucceeded,console:{log:line=>lines.push(line)}, process:{exitCode:0},
+    connectCodexTargets:async()=>[{target:{id:'fixture'},session:{close(){}},probe:{markers:{}}}],
+    shouldShowOperationUi:()=>false, loadPayload:async()=>({theme:{id:'custom'},revision:'new'}),
+    waitForVerifiedSession:async()=>({...hidden,suggestionLabels:[{text}]}),
+  });
+  vm.runInContext(body,context);
+  await context.runOneShot({mode:'verify',timeoutMs:2500});
+  assert.equal(lines.length,1);
+  assert.match(lines[0],/^[\n -~]+$/);
+  assert.equal(JSON.parse(lines[0]).targets[0].result.suggestionLabels[0].text,text);
 });
 
 test('only standalone verify can skip script construction, reload still installs a verified payload', async () => {

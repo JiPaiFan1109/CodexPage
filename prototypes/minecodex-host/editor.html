@@ -333,6 +333,7 @@ dialog[open]{animation:dlgIn .22s cubic-bezier(.2,.7,.2,1)}
 .hdl{display:none;position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border-radius:3px;background:#fff;border:1.5px solid #5b8cff;cursor:nwse-resize;z-index:5}
 .stage.edit .ly.sel:not(.locked) .hdl{display:block}
 .stage.edit.is-launch .ly.sel{z-index:50}
+[data-host-unseen] *,[data-host-unseen] *::before,[data-host-unseen] *::after{animation-play-state:paused!important}
 [data-host-reduced-motion] *:not(#stage *),
 [data-host-reduced-motion] *:not(#stage *)::before,
 [data-host-reduced-motion] *:not(#stage *)::after,
@@ -2363,8 +2364,10 @@ class PSys{
     x.globalAlpha=1;
   }
 }
-let lastT=performance.now();
+let lastT=performance.now(),frameId=0,unseen=false;
 const STAGES=new Set();
+// A redraw can remove paused clips long before the window returns.
+let resting=new WeakSet();
 function applyDyn(n,l,t,el){
   if(hasKf(l)&&!n._movingBuddy){const v=k=>kfEval(l,k,t),s=n.style;s.left=v('x')+'%';s.top=v('y')+'%';s.width=v('w')+'%';s.height=v('h')+'%';s.opacity=v('opacity');s.transform=`rotate(${v('rotate')}deg) scale(${v('scale')})`;const b=v('kblur');s.filter=b?`blur(${codexPx(b)})`:''}
   if(n._buddy){
@@ -2387,8 +2390,24 @@ function frame(now){const dt=Math.min(.05,(now-lastT)/1000);lastT=now;
   if(!document.hidden&&!document.documentElement.hasAttribute('data-work-capture')){for(const s of PSYS.values()){if(s.c.isConnected)s.step(dt)}
     if(typeof tickLoop==='function')tickLoop(dt);
     for(const el of STAGES){if(!el.isConnected){STAGES.delete(el);continue}if(!el._dyn||!el._dyn.length)continue;const t=el._ctx.timeFn();for(const n of el._dyn)applyDyn(n,n._l,t,el)}}
-  requestAnimationFrame(frame)}
-requestAnimationFrame(frame);
+  frameId=requestAnimationFrame(frame)}
+frameId=requestAnimationFrame(frame);
+// document.hidden stays false in a minimized or covered window, so the host reports those.
+// The picture holds still until somebody can see it again.
+function setUnseen(on){
+  if(on===unseen)return;
+  unseen=on;document.documentElement.toggleAttribute('data-host-unseen',on);
+  if(on){
+    cancelAnimationFrame(frameId);cancelAnimationFrame(raf);
+    for(const v of $$('video'))if(!v.paused){v.pause();resting.add(v)}
+    return;
+  }
+  for(const v of $$('video'))if(resting.has(v)&&v.isConnected&&v.autoplay)v.play().catch(()=>{});
+  resting=new WeakSet();lastT=performance.now();frameId=requestAnimationFrame(frame);
+  if(S.playing){playedAt=lastT;raf=requestAnimationFrame(playFrame)}
+}
+// A theme or a file that arrives meanwhile redraws the stage, which starts its videos.
+document.addEventListener('play',({target})=>{if(unseen&&target.tagName==='VIDEO'){target.pause();resting.add(target)}},true);
 const VIDS=new Map(),IMGS=new Map();
 let lastMotionPreference;
 function syncReducedMotion(){
@@ -3103,12 +3122,15 @@ function renderLeft(){
 function renameRow(e,l,byKey=false){
   e.stopPropagation();
   if(S.inline)S.inline(true);
-  const inp=h('input',{class:'field',value:l.name,style:{height:'26px',padding:'0 6px'}});
+  // A saved name ends after 40 characters, and what is typed after that would be lost.
+  const inp=h('input',{class:'field',maxlength:'40',value:l.name,style:{height:'26px',padding:'0 6px'}});
+  // Ignore pasted direction marks and other controls stripped by schema.text.
+  const saved=s=>s.slice(0,40).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').toWellFormed().trim();
   e.currentTarget.replaceWith(inp);
   bindInlineEditor(inp,keep=>{
-    const v=inp.value.trim();
-    // A file name that was cut off can end with a space. Leaving the field as it was changes nothing.
-    if(keep&&v&&v!==l.name.trim())edit(()=>{l.name=v;l.named='user'},null,{insp:true});
+    const v=saved(inp.value);
+    // Leaving the field as it was changes nothing. The name of a file only becomes the user's own when another one is saved.
+    if(keep&&v&&v!==l.name.trim()&&inp.value!==l.name)edit(()=>{if(v!==saved(l.name))l.named='user';l.name=v},null,{insp:true});
     else renderLeft();
     if(byKey)setTimeout(()=>{if(document.activeElement===document.body)focusLeft(l.id)},0);
   });
@@ -3448,38 +3470,38 @@ function barDrag(e,l,bar,row,dur){
     bar.style.left=(l.start/dur*100)+'%';bar.style.width=((l.end-l.start)/dur*100)+'%';bar.textContent=`${l.start.toFixed(1)}–${l.end.toFixed(1)}s`;setLaunchT(stage,W(),S.t)};
   bar.onpointerup=()=>{bar.onpointermove=null;if(moved)save()};
 }
-let raf=null;
+let raf=null,playFrame=null,playedAt=0;
 function togglePlay(){if(S.playing){stopPlay();renderTL();return}
   if(!W().layers.some(isLaunchL))return;
   if(!S.openingTarget)setManualMotion(true);
   if(reduceStageMotion(stage)){finishLaunchPreview();return}
   if(S.handoff||S.t>=W().launch.duration-.05)S.t=0;S.handoff=false;S.playing=true;draw({list:false});
   const dur=W().launch.duration;
-  let last=performance.now();
+  playedAt=performance.now();
   // Start the clock when a cold clip has a frame. A slow or broken file must
   // never trap the user in the opening, and Skip must remain usable throughout.
   const clips=S.t===0?[...stage.querySelectorAll('.launch video')]:[];
-  const readyUntil=last+2500;
+  const readyUntil=playedAt+2500;
   let warming=clips.length>0;
   for(const clip of clips){
     clip.currentTime=0;
     // Reused video elements may have been detached and paused during draw().
     clip.play().catch(()=>{});
   }
-  const tick=now=>{
+  playFrame=now=>{
     if(!S.playing)return;
     if(reduceStageMotion(stage)){finishLaunchPreview();return}
     if(warming){
-      last=now;
+      playedAt=now;
       if(now<readyUntil&&clips.some(v=>v.isConnected&&!v.error&&v.readyState<2)){
-        raf=requestAnimationFrame(tick);return;
+        raf=requestAnimationFrame(playFrame);return;
       }
       warming=false;
     }
-    S.t+=Math.max(0,now-last)/1000;last=now;
+    S.t+=Math.max(0,now-playedAt)/1000;playedAt=now;
     if(S.t>=dur){finishLaunchPreview();return}
-    setLaunchT(stage,W(),S.t);const t=$('.tlhead .t');if(t)t.textContent=`${S.t.toFixed(1)} / ${dur.toFixed(1)} 秒`;$('#tl')._place?.();raf=requestAnimationFrame(tick)};
-  raf=requestAnimationFrame(tick);
+    setLaunchT(stage,W(),S.t);const t=$('.tlhead .t');if(t)t.textContent=`${S.t.toFixed(1)} / ${dur.toFixed(1)} 秒`;$('#tl')._place?.();raf=requestAnimationFrame(playFrame)};
+  if(!unseen)raf=requestAnimationFrame(playFrame);
 }
 function finishLaunchPreview(){
   const target=S.openingTarget;
@@ -3494,7 +3516,8 @@ function finishLaunchPreview(){
   }
   S.t=W().launch.duration;stopPlay();S.handoff=true;stage.classList.add('handoff');renderTL();
 }
-function stopPlay(){S.playing=false;cancelAnimationFrame(raf);stage.classList.remove('playing');const skip=$('.skip',stage);if(skip)skip.hidden=true;setManualMotion(false)}
+// The next step of an opening keeps its videos in memory, so it goes together with the opening.
+function stopPlay(){S.playing=false;cancelAnimationFrame(raf);raf=playFrame=null;stage.classList.remove('playing');const skip=$('.skip',stage);if(skip)skip.hidden=true;setManualMotion(false)}
 stage.addEventListener('click',e=>{if(e.target.closest('.skip')&&S.playing&&W().launch.skip)finishLaunchPreview()});
 
 /* ================= top bar ================= */

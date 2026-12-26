@@ -5,18 +5,21 @@ import { createTodoStore } from './todo-card.mjs';
 import { createAnimationQuality } from './animation-quality.mjs';
 
 const MAX_PIXELS = 16 * 1024 * 1024;
-const MIN_PIXELS = 512 * 512; // For all pictures together that sprite sheets leave no room for.
 const MAX_EDGE = 2048; // No picture layer is ever drawn larger than this.
 
 // 'high' only looks at the nearest pixels. It breaks up fine lines unless a much smaller picture is halved first.
-async function shrink(view, bitmap, ratio) {
+// The cells of a sprite sheet keep whole pixels, so nothing of one can get into the next.
+async function shrink(view, bitmap, ratio, [cols, rows] = [1, 1]) {
+  // An exotic combination of grids may not fit even one pixel per cell. Never enlarge the picture to fit it.
+  const cells = (edge, count) => count * Math.floor(edge / count) || Math.max(1, Math.floor(edge));
+  const width = cells(bitmap.width * ratio, cols), height = cells(bitmap.height * ratio, rows);
   while (ratio < 1) {
-    const step = ratio > .5 ? ratio : .5, larger = bitmap;
+    const last = ratio >= .5, larger = bitmap;
     try {
-      bitmap = await view.createImageBitmap(larger, { resizeWidth: Math.max(1, Math.floor(larger.width * step)),
-        resizeHeight: Math.max(1, Math.floor(larger.height * step)), resizeQuality: step === .5 ? 'medium' : 'high' });
+      bitmap = await view.createImageBitmap(larger, { resizeWidth: last ? width : cells(larger.width / 2, cols),
+        resizeHeight: last ? height : cells(larger.height / 2, rows), resizeQuality: ratio > .5 ? 'high' : 'medium' });
     } finally { larger.close(); }
-    ratio /= step;
+    ratio = last ? 1 : ratio * 2;
   }
   return bitmap;
 }
@@ -63,11 +66,25 @@ export async function openRendererWork(input, root, contract, options = {}) {
   if (options.playOpening !== false && work.launch.when !== 'never') {
     for (const id of openingOnly) referenced.add(id);
   }
-  // A sprite sheet is cut along its pixels. Other pictures may become smaller, also one that is a whole companion.
-  const sheetIds = layers => layers.filter(l => l.visible && l.type === 'sprite' && l.props.cols * l.props.rows > 1).map(l => l.props.asset);
-  const sheets = new Set(sheetIds(work.layers));
-  const smaller = new Set();
-  // While loading: where every picture came from, with its ratio and pixels at the size it is drawn.
+  // How companions are cut, by picture: a sprite sheet into its cells. A live one can also be a single picture.
+  function gridOf(layers) {
+    // A copy can use another grid. The shared bitmap must divide evenly for both, in either layer order.
+    const multiple = (a, b) => { let n = a; while (n % b) n += a; return n; };
+    const cuts = new Map();
+    for (const layer of layers) {
+      if (!layer.visible || layer.type !== 'sprite') continue;
+      const { asset, cols, rows, live } = layer.props;
+      const single = cols * rows === 1;
+      if (!asset || single && !live) continue;
+      const [x, y, whole] = cuts.get(asset) ?? [1, 1, false];
+      cuts.set(asset, [multiple(x, cols), multiple(y, rows), whole || single]);
+    }
+    return cuts;
+  }
+  const grids = gridOf(work.layers);
+  // The pictures that became smaller, and the cells that was done for.
+  const smaller = new Map();
+  // While loading: where every picture came from, what it is, with its ratio and pixels at the size it is drawn.
   const pictures = new Map();
   let remainingBytes = 384 * 1024 * 1024;
   const { signal } = options;
@@ -87,48 +104,45 @@ export async function openRendererWork(input, root, contract, options = {}) {
     openingOnly.clear();
   }
 
-  // The decoded pictures share one budget. Sprite sheets come first. All others share what is left evenly,
-  // and at least a little, instead of losing the last ones.
+  // The decoded pictures share one budget, and none is left out. The companions of buddy-art.js are cut at fixed
+  // places, so they keep their size. They are small. Of the rest, a quarter is for photos and wallpapers, which often
+  // fill the window, or all that they need. Sprite sheets only become smaller when they do not fit beside that. What
+  // they leave goes to the others again.
   function share() {
-    let fixed = 0, flexible = 0;
-    for (const { sheet, pixels } of pictures.values()) {
-      if (sheet) fixed += pixels;
-      else flexible += pixels;
-    }
-    return { fixed, part: fixed + flexible <= MAX_PIXELS ? 1 : Math.min(1, Math.sqrt(Math.max(MIN_PIXELS, MAX_PIXELS - fixed) / flexible)) };
+    const need = { fixed: 0, sheet: 0, other: 0 };
+    for (const { kind, pixels } of pictures.values()) need[kind] += pixels;
+    const room = MAX_PIXELS - need.fixed, kept = Math.min(room / 4, need.other);
+    const part = (kind, pixels) => Math.min(1, Math.sqrt(pixels / need[kind]));
+    return { fixed: 1, sheet: part('sheet', room - kept), other: part('other', Math.max(kept, room - need.sheet)) };
   }
 
-  async function keep(id, source) {
-    const bitmap = await view.createImageBitmap(source), sheet = sheets.has(id);
-    const ratio = sheet ? 1 : Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-    pictures.set(id, { source, sheet, ratio, pixels: bitmap.width * bitmap.height * ratio ** 2 });
-    const { fixed, part } = share();
-    if (sheet && fixed > MAX_PIXELS) {
-      pictures.delete(id);
-      bitmap.close();
-      throw new RangeError('Decoded work image budget exceeded');
-    }
-    if (sheet || part === 1) {
-      if (ratio < 1) smaller.add(id);
-      bitmaps.set(id, await shrink(view, bitmap, ratio));
-    } else bitmap.close();
-    if (part === 1) return;
+  async function keep({ id, eyes }, source) {
+    const bitmap = await view.createImageBitmap(source), { width, height } = bitmap;
+    const grid = grids.get(id), kind = grid?.[2] && view.MineCodexArt?.identify(width, height, eyes) ? 'fixed' :
+      grid && grid[0] * grid[1] > 1 ? 'sheet' : 'other';
+    const ratio = kind === 'other' ? Math.min(1, MAX_EDGE / Math.max(width, height)) : 1;
+    pictures.set(id, { source, kind, grid, ratio, pixels: width * height * ratio ** 2 });
+    const parts = share();
     // Resizing the first ones again for every later one would blur them. They wait until all sizes are known.
     for (const [key, picture] of pictures) {
-      if (picture.sheet) continue;
+      if (parts[picture.kind] === 1) continue;
       bitmaps.get(key)?.close();
       bitmaps.delete(key);
     }
+    if (parts[kind] === 1) {
+      if (ratio < 1) smaller.set(id, String(grid));
+      bitmaps.set(id, await shrink(view, bitmap, ratio));
+    } else bitmap.close();
   }
 
   async function keepWaiting() {
-    const { part } = share();
-    if (part < 1) for (const [id, { source, sheet, ratio }] of pictures) {
-      if (sheet) continue;
+    const parts = share();
+    for (const [id, { source, kind, grid, ratio }] of pictures) {
+      if (parts[kind] === 1) continue;
       signal?.throwIfAborted();
       try {
-        smaller.add(id);
-        bitmaps.set(id, await shrink(view, await view.createImageBitmap(source), ratio * part));
+        smaller.set(id, String(grid));
+        bitmaps.set(id, await shrink(view, await view.createImageBitmap(source), ratio * parts[kind], grid));
       } catch (error) { options.onError?.(error); }
     }
     pictures.clear();
@@ -157,7 +171,7 @@ export async function openRendererWork(input, root, contract, options = {}) {
           videos.set(asset.id, source);
           continue;
         }
-        await keep(asset.id, source);
+        await keep(asset, source);
       } catch (error) {
         signal?.throwIfAborted();
         options.onError?.(error);
@@ -188,8 +202,8 @@ export async function openRendererWork(input, root, contract, options = {}) {
     function update(input) {
       const { ok, work: next } = validateWork(input);
       if (!ok || signal?.aborted || (options.canMount && !options.canMount())) return false;
-      // A picture that is used as a sprite sheet now has to be read again in its full size.
-      if (sheetIds(next.layers).some(id => smaller.has(id))) return false;
+      // A picture that became smaller has to be read again when a companion cuts it in another way now.
+      for (const [id, grid] of gridOf(next.layers)) if (smaller.has(id) && smaller.get(id) !== String(grid)) return false;
       const key = hostKey(next);
       if (signature === key) return host.updateLayers(next);
       // A different host control needs new listeners, not another media transfer.

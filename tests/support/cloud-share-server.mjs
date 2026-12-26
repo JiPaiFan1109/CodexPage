@@ -1,6 +1,7 @@
 // A local stand-in for the CodexPage cloud: the real Worker code over an in-memory R2 bucket.
 import { createServer } from 'node:http';
 import worker from '../../cloud/minecodex-share/src/worker.mjs';
+import { listenOnLoopback } from '../../engine/scripts/video-server.mjs';
 import { createHash } from 'node:crypto';
 
 export function createMemoryBucket() {
@@ -47,7 +48,7 @@ export async function startCloudServer({ keys = [uploadKey().hash], maxTotal } =
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(bytes);
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenOnLoopback(server);
   const url = `http://127.0.0.1:${server.address().port}`;
   return { url, bucket, env, get requests() { return requests; }, close: () => new Promise(resolve => server.close(resolve)) };
 }

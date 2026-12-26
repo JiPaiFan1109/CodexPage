@@ -50,6 +50,8 @@ export function libraryRows(rows, entries) {
 
 function validatePreset(entry, input) {
   const { work, ok } = validateWork(input);
+  // The hash covers the theme as it was made. Sharing adds to the layers whose words their names are.
+  if (ok) for (const layer of work.layers) delete layer.named;
   if (!ok || work.theme.look !== entry.key || work.launch.style !== entry.key ||
       work.meta.name !== entry.name || sha(JSON.stringify(work)) !== entry.download.workHash) {
     throw fail('主题文件与原作不一致，请重新下载。');
@@ -71,7 +73,11 @@ export async function loadPreset(root, entry, assets) {
 // The names of the pictures in downloaded themes were published with them, unlike the names of the user's own files.
 export async function presetAssetNames(root, entries, assets) {
   const works = await Promise.all(entries.filter(isDownload).map(entry => loadPreset(root, entry, assets)));
-  return new Set(works.flatMap(work => work?.assets ?? []).map(asset => `${asset.id} ${asset.name}`));
+  const names = new Set(works.flatMap(work => work?.assets ?? []).map(asset => `${asset.id} ${asset.name}`));
+  for (const work of works) for (const layer of work?.layers ?? []) {
+    if (layer.type === 'media' || layer.type === 'sprite') names.add('layer ' + layer.name);
+  }
+  return names;
 }
 
 export async function removePresetIndex(root, id, entries) {

@@ -8,9 +8,29 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 
 namespace DynamicSkin {
+ // Loose XAML has no code-behind. Give each template its own vector cutout
+ // in layout units, shared by the paper, the shadow and the focus outline.
+ public static class CodeTicket {
+  public static void Attach(ContentControl ticket) {
+   ticket.SizeChanged += delegate {
+    double w=ticket.ActualWidth,h=ticket.ActualHeight;
+    if (w<=0 || h<=0) return;
+    var stub=(FrameworkElement)ticket.Template.FindName("TicketStub",ticket);
+    double x=stub.ActualWidth, r=h<20 ? 1.5 : Math.Min(5,h/8), corner=Math.Min(12,h/4);
+    var cuts=new GeometryGroup();
+    cuts.Children.Add(new EllipseGeometry(new Point(x,0),r,r));
+    cuts.Children.Add(new EllipseGeometry(new Point(x,h),r,r));
+    var outline=new CombinedGeometry(GeometryCombineMode.Exclude,
+     new RectangleGeometry(new Rect(0,0,w,h),corner,corner),cuts);
+    outline.Freeze();
+    ticket.Resources["TicketOutline"]=outline;
+   };
+  }
+ }
+
  public sealed class ThemeController {
   private sealed class ColorTarget {
-   public Animatable Target; public DependencyProperty Property; public Color Day; public Color Night;
+   public Animatable Target; public DependencyProperty Property; public Color Day; public Color Night; public bool CrossFade;
   }
   private readonly List<ColorTarget> colors=new List<ColorTarget>();
   private readonly List<AnimationClock> clocks=new List<AnimationClock>();
@@ -30,8 +50,8 @@ namespace DynamicSkin {
    slide=(TranslateTransform)toggle.Template.FindName("ThemeThumbTransform",toggle);
    toggle.Checked+=OnChanged; toggle.Unchecked+=OnChanged;
   }
-  public void Add(Animatable target,DependencyProperty property,string day,string night) {
-   colors.Add(new ColorTarget {Target=target,Property=property,Day=(Color)ColorConverter.ConvertFromString(day),Night=(Color)ColorConverter.ConvertFromString(night)});
+  public void Add(Animatable target,DependencyProperty property,string day,string night,bool crossFade) {
+   colors.Add(new ColorTarget {Target=target,Property=property,CrossFade=crossFade,Day=(Color)ColorConverter.ConvertFromString(day),Night=(Color)ColorConverter.ConvertFromString(night)});
   }
   public void AddBrand(UIElement light, UIElement dark) {brands.Add(new UIElement[] {light,dark});}
   private void OnChanged(object sender,RoutedEventArgs e) { Apply(toggle.IsChecked==true,true);if(ThemeChanged!=null) ThemeChanged(this,EventArgs.Empty); }
@@ -56,7 +76,7 @@ namespace DynamicSkin {
    foreach(var entry in colors) {
     Color current=(Color)entry.Target.GetValue(entry.Property),destination=night?entry.Night:entry.Day;
     entry.Target.SetValue(entry.Property,destination);
-    if(animate) {
+    if(animate && entry.CrossFade) {
      var animation=new ColorAnimation(current,destination,TimeSpan.FromMilliseconds(300)) {EasingFunction=new CubicEase {EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop};
      entry.Target.ApplyAnimationClock(entry.Property,Clock(animation),HandoffBehavior.SnapshotAndReplace);
     } else {

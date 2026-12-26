@@ -123,6 +123,20 @@ test('damaged and mismatched packages are skipped while valid built-ins and user
     ['gallery-paddock', 'term', loaded[1].key]);
 });
 
+test("a theme of the user's own remembers which of its names came from files", async t => {
+  const root = await temporaryRoot(t), local = join(root, 'minecodex', 'themes');
+  await mkdir(local, { recursive: true });
+  const layers = [['theme', 'media'], ['mine', 'media'], ['mine', 'media', 'user'], ['mine', 'text']].map(([part, type, named], i) => ({ id: 'l' + i, part, type, named, name: '图层', props: {} }));
+  await writeFile(join(local, '01.minecodex'), JSON.stringify({ v: 1, meta: { name: '我的' }, theme: {}, layers }));
+  const store = createAssetStore(root), folder = join(root, 'themes'), [row] = await readCatalog();
+  const named = theme => theme.work.layers.map(layer => layer.named);
+  assert.deepEqual((await loadThemes(root, store, folder)).map(named), [['file', 'file', 'user', undefined]]);
+  // The names of an official theme were published with it.
+  await mkdir(folder);
+  await writeFile(join(folder, row.key + '.minecodex'), JSON.stringify({ ...sample(row), assets: [], layers }));
+  assert.deepEqual(named((await loadThemes(root, store, folder))[0]), [undefined, 'file', 'user', undefined]);
+});
+
 test('the last referenced asset survives at 64 and a 65th is rejected before normalization', () => {
   assert.equal(MAX_ASSETS, 64);
   const work = sample({ key: 'term', name: '边界' });

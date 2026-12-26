@@ -15,6 +15,7 @@ $script:DreamSkinStartResultCategories = @(
   'state-reconciliation-failed',
   'injector-start-failed',
   'renderer-verification-failed',
+  'sign-in-required',
   'superseded',
   'restart-required',
   'cancelled',
@@ -89,6 +90,14 @@ function Get-DreamSkinStartResultPath {
   return Join-Path $root ('.start-result-' + $Token + '.json')
 }
 
+# A failure has a reason, a success has none. A wallpaper that is still to come waits for its window, or for
+# somebody to sign in.
+function Test-DreamSkinStartResultPair {
+  param([string]$Outcome, [string]$Category)
+  if ($Category -ceq 'sign-in-required') { return $Outcome -ceq 'pending' }
+  return ($Outcome -ceq 'failure') -eq ($Category -cne 'none')
+}
+
 function Write-DreamSkinStartResult {
   param(
     [Parameter(Mandatory = $true)][string]$StateRoot,
@@ -99,8 +108,7 @@ function Write-DreamSkinStartResult {
   )
   if ($script:DreamSkinStartResultCategories -cnotcontains $Category -or
     $script:DreamSkinStartAppearanceRecoveryStates -cnotcontains $AppearanceRecovery -or
-    ($Outcome -cin @('success','pending') -and $Category -cne 'none') -or
-    ($Outcome -ceq 'failure' -and $Category -ceq 'none')) {
+    -not (Test-DreamSkinStartResultPair $Outcome $Category)) {
     throw 'Dream Skin start result fields are invalid.'
   }
   $path = Get-DreamSkinStartResultPath -StateRoot $StateRoot -Token $Token
@@ -185,8 +193,7 @@ function Read-DreamSkinStartResult {
     $script:DreamSkinStartResultCategories -cnotcontains "$($result.category)" -or
     $result.appearanceRecovery -isnot [string] -or
     $script:DreamSkinStartAppearanceRecoveryStates -cnotcontains "$($result.appearanceRecovery)" -or
-    ("$($result.outcome)" -cin @('success','pending') -and "$($result.category)" -cne 'none') -or
-    ("$($result.outcome)" -ceq 'failure' -and "$($result.category)" -ceq 'none')) {
+    -not (Test-DreamSkinStartResultPair $result.outcome $result.category)) {
     throw 'Dream Skin start returned invalid structured result values.'
   }
   return $result
@@ -217,6 +224,25 @@ function Test-DreamSkinPendingVerificationOutput {
           $r.readiness.structurePass -ne $true -or $r.readiness.viewportPass -ne $true) { return $false }
     }
     return $true
+  } catch { return $false }
+}
+
+# Whether Codex shows the page on which somebody has to sign in. The wallpaper belongs to the main window, which
+# comes after that.
+function Test-DreamSkinSignInVerificationOutput {
+  param([AllowEmptyCollection()][object[]]$Output)
+  try { return (($Output -join "`n") | ConvertFrom-Json -ErrorAction Stop).signIn -eq $true } catch { return $false }
+}
+
+# Whether every window that was checked is out of sight, however far the wallpaper has got in there.
+function Test-DreamSkinHiddenVerificationOutput {
+  param([AllowEmptyCollection()][object[]]$Output)
+  try {
+    $targets = @((($Output -join "`n") | ConvertFrom-Json -ErrorAction Stop).targets)
+    foreach ($target in $targets) {
+      if ($target.result.documentHidden -ne $true -and $target.result.nativeWindow.state -cne 'minimized') { return $false }
+    }
+    return $targets.Count -gt 0
   } catch { return $false }
 }
 
@@ -297,7 +323,8 @@ function Test-DreamSkinPathEqual {
   param([string]$Left, [string]$Right)
   if (-not $Left -or -not $Right) { return $false }
   try {
-    return ([System.IO.Path]::GetFullPath($Left).TrimEnd('\') -ieq [System.IO.Path]::GetFullPath($Right).TrimEnd('\'))
+    # As Windows compares names of files. -ieq follows the rules of languages, where ss and the German sharp s are one.
+    return [string]::Equals([System.IO.Path]::GetFullPath($Left).TrimEnd('\'), [System.IO.Path]::GetFullPath($Right).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
   } catch {
     return $false
   }
@@ -306,20 +333,35 @@ function Test-DreamSkinPathEqual {
 function Test-DreamSkinCommandLineToken {
   param([string]$CommandLine, [string]$Token)
   if (-not $CommandLine -or -not $Token) { return $false }
+  if ($Token.StartsWith('--user-data-dir=')) { return Test-DreamSkinCodexSwitch $CommandLine $Token }
   $pattern = '(?i)(?:^|[\s"])' + [regex]::Escape($Token) + '(?=$|[\s"])'
   return [regex]::IsMatch($CommandLine, $pattern)
 }
 
 function Get-DreamSkinCodexMainProcesses {
   param([AllowEmptyCollection()][object[]]$Processes = @())
-  $processIds = @{}
+  $since = @{}
   foreach ($process in $Processes) {
     $processId = [int]$process.ProcessId
-    if ($processId -gt 0) { $processIds[$processId] = $true }
+    if ($processId -gt 0) { $since[$processId] = $process.CreationDate }
   }
   return @($Processes | Where-Object {
-    -not $processIds.ContainsKey([int]$_.ParentProcessId)
+    $parent = $since[[int]$_.ParentProcessId]
+    # Older than its parent: that was another process with the same number. A helper also looks
+    # older when the clock was set back after its Codex had started.
+    -not $since.ContainsKey([int]$_.ParentProcessId) -or
+      ($parent -is [datetime] -and $_.CreationDate -is [datetime] -and $_.CreationDate -lt $parent -and
+        !(Test-DreamSkinHelperCommandLine $_.CommandLine))
   })
+}
+
+# Codex starts its helpers from its own program and tells each of them its type. Text within
+# quotes, such as the name of a folder, does not count.
+# Known: only the types that end together with their Codex. One that restarts it is none of them.
+function Test-DreamSkinHelperCommandLine {
+  param([string]$CommandLine, [switch]$Known)
+  $type = if ($Known) { '(?:renderer|gpu-process|utility|crashpad-handler)(?=[\s"]|$)' }
+  return $CommandLine -cmatch ('^(?:(?:[^"]*"[^"]*")*[^"]*\s)?"?--type=' + $type)
 }
 
 function Get-DreamSkinCodexInstanceStatus {
@@ -354,7 +396,7 @@ function Get-DreamSkinManagedMain {
   $profile = [IO.Path]::GetFullPath((Join-Path $StateRoot 'cdp-profile'))
   foreach ($process in @(Get-DreamSkinCodexMainProcesses $Processes)) {
     $line = "$($process.CommandLine)"
-    if ($line -match '(?:^|\s)"?--type=') { continue }
+    if (Test-DreamSkinHelperCommandLine $line) { continue }
     $match = [regex]::Match($line, '(?:^|[\s"])--remote-debugging-port=(\d{4,5})(?=$|[\s"])')
     if (!$match.Success -or !(Test-DreamSkinCommandLineToken $line '--remote-debugging-address=127.0.0.1') -or
         !(Test-DreamSkinCommandLineToken $line "--user-data-dir=$profile")) { continue }
@@ -876,8 +918,8 @@ function Start-DreamSkinCodexDirect {
   )
   Assert-DreamSkinCodexDirectLaunchTarget -Codex $Codex
   $argumentLine = ConvertTo-DreamSkinArgumentLine -Arguments $Arguments
-  $process = Start-Process -FilePath "$($Codex.Executable)" -ArgumentList $argumentLine `
-    -PassThru -ErrorAction Stop
+  # Start-Process would not tell that Windows refused it, as Windows 10 does with a program of the Store.
+  $process = [Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]::new("$($Codex.Executable)", $argumentLine))
   try {
     if ($process.Id -le 0) { throw 'Windows did not return a Codex process ID after direct launch.' }
     return $process.Id
@@ -976,8 +1018,9 @@ function Start-DreamSkinCodexForDebugging {
       $lastInput = Get-DreamSkinLastInputUtc
       # The launch guard rechecks handles, creation times, input and visibility
       # immediately before acting. An uncertain result never authorizes a retry.
+      # It gets all of them: a child that is no helper keeps it from acting.
       $replaced = !$visible -and $lastInput -and $lastInput -lt $created -and
-        (Stop-DreamSkinUnconnectedCodex -Process $main[0] -Processes $targets)
+        (Stop-DreamSkinUnconnectedCodex -Process $main[0] -Processes $new)
       if (!$replaced) {
         if (!$InteractiveRetry) {
           throw (New-DreamSkinStartException -Category 'restart-required' -Message 'The existing window needs a manual restart.')
@@ -1246,15 +1289,18 @@ function Test-DreamSkinPortAvailable {
 }
 
 function Test-DreamSkinCodexPortOwner {
-  param([int]$Port, [Parameter(Mandatory = $true)][object]$Codex, [AllowEmptyCollection()][int[]]$PreserveProcessIds = @())
-  $listeners = Get-DreamSkinPortListeners -Port $Port
-  if ($listeners.Count -eq 0) { return $false }
-  foreach ($listener in $listeners) {
+  param([int]$Port, [Parameter(Mandatory = $true)][object]$Codex, [AllowEmptyCollection()][int[]]$PreserveProcessIds = @(),
+    # The listeners that were read already, for a caller that goes on with exactly these.
+    [AllowEmptyCollection()][object[]]$Listeners)
+  if (-not $PSBoundParameters.ContainsKey('Listeners')) { $Listeners = @(Get-DreamSkinPortListeners -Port $Port) }
+  if ($Listeners.Count -eq 0) { return $false }
+  foreach ($listener in $Listeners) {
     if ($listener.LocalAddress -notin @('127.0.0.1', '::1') -or $PreserveProcessIds -contains [int]$listener.OwningProcess) { return $false }
     $process = $null
     $processPath = $null
     try {
       $process = Get-Process -Id ([int]$listener.OwningProcess) -ErrorAction Stop
+      if ($process.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId) { return $false }
       $processPath = $process.Path
     } catch {
       return $false
@@ -1714,7 +1760,9 @@ function Stop-DreamSkinRecordedInjector {
 
 function Get-DreamSkinCodexProcesses {
   param([Parameter(Mandatory = $true)][object]$Codex)
-  return @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction Stop |
+  # Other people signed in to this computer have a Codex of their own. An administrator could close it.
+  $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  return @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe' AND SessionId = $session" -ErrorAction Stop |
     Where-Object {
       $processPath = Get-DreamSkinProcessExecutablePath -ProcessInfo $_
       Test-DreamSkinPathEqual -Left $processPath -Right $Codex.Executable
@@ -1734,7 +1782,7 @@ function Get-DreamSkinCodexProcessesExcept {
     Get-DreamSkinCodexProcesses -Codex $Codex | Where-Object {
       -not $preserved.ContainsKey([int]$_.ProcessId) -and
       # A preserved Codex starts another helper every now and then.
-      -not ($preserved.ContainsKey([int]$_.ParentProcessId) -and "$($_.CommandLine)" -match '(?:^|\s)--type=')
+      -not ($preserved.ContainsKey([int]$_.ParentProcessId) -and (Test-DreamSkinHelperCommandLine $_.CommandLine -Known))
     }
   )
 }
@@ -1746,11 +1794,20 @@ function Test-DreamSkinCodexInTray {
   param([AllowEmptyCollection()][object[]]$Processes = @())
   try {
     $main = @(Get-DreamSkinCodexMainProcesses -Processes $Processes)
-    foreach ($item in $main) {
-      if ((Test-DreamSkinProcessHasVisibleWindow $item.ProcessId) -or !(Test-DreamSkinProcessOwnsWindow $item.ProcessId -Unknown $false)) { return $false }
-    }
+    foreach ($item in $main) { if (!(Test-DreamSkinProcessOwnsWindow $item.ProcessId -Unknown $false)) { return $false } }
     return $main.Count -gt 0
   } catch { return $false }
+}
+
+# Only a window on screen can be waiting for an answer. Every process that is no helper is
+# asked, whoever its parent is, and one that cannot be asked counts as a window.
+function Test-DreamSkinCodexOnScreen {
+  param([AllowEmptyCollection()][object[]]$Processes = @())
+  foreach ($item in $Processes) {
+    if (Test-DreamSkinHelperCommandLine $item.CommandLine -Known) { continue }
+    try { if (Test-DreamSkinProcessHasVisibleWindow $item.ProcessId) { return $true } } catch { return $true }
+  }
+  return $false
 }
 
 # A renderer or another helper that an approved Codex started afterwards. It was never
@@ -1759,7 +1816,7 @@ function Test-DreamSkinCodexHelper {
   param([object]$Process, [hashtable]$Approved)
   $started = $Approved[[int]$Process.ParentProcessId]
   return $started -is [datetime] -and $Process.CreationDate -is [datetime] -and $Process.CreationDate -ge $started -and
-    !$Approved.ContainsKey([int]$Process.ProcessId) -and "$($Process.CommandLine)" -match '(?:^|\s)--type=[\w-]+(?:\s|$)'
+    !$Approved.ContainsKey([int]$Process.ProcessId) -and (Test-DreamSkinHelperCommandLine $Process.CommandLine -Known)
 }
 
 # What an approval covers: the processes it was given for and their helpers. A Codex that was
@@ -1779,28 +1836,102 @@ function Test-DreamSkinCodexStillOpen {
   $approved = @{}
   foreach ($item in $Processes) { $approved[[int]$item.ProcessId] = $item.CreationDate }
   return @(Select-DreamSkinApprovedProcesses -Processes @(Get-DreamSkinCodexProcesses -Codex $Codex) -Approved $approved |
-      Where-Object { "$($_.CommandLine)" -notmatch '(?:^|\s)--type=' }).Count -gt 0
+      Where-Object { !(Test-DreamSkinHelperCommandLine $_.CommandLine) }).Count -gt 0
+}
+
+# Compare whole arguments before removing quotes. A different profile can start with the same path and a space.
+function Test-DreamSkinCodexSwitch {
+  param([string]$CommandLine, [string]$Token)
+  foreach ($part in [regex]::Matches($CommandLine, '(?:[^ \t"]+|"(?:[^"\\]|\\.)*")+')) {
+    $argument = $part.Value.Replace('"', '')
+    if ($argument -ceq '--') { break }
+    if ([string]::Equals($argument, $Token, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  }
+  return $false
+}
+
+# An empty table means the session ended. A failed lookup must stop both restore and rollback.
+function Get-DreamSkinWallpaperPortListeners {
+  param([int]$Port)
+  try { Get-DreamSkinPortListeners -Port $Port }
+  catch { throw 'Windows does not tell which Codex owns the wallpaper port. Nothing was closed; state was preserved.' }
 }
 
 # Only what belongs to the Codex with the wallpaper, when there is another one beside it: its
 # main process, by the wallpaper profile or the port of the session, and its helpers.
-# AllowSingle: the only Codex there is counts in any case.
+# A recorded session retains the old fallback for a lone main process Windows cannot describe.
 function Select-DreamSkinWallpaperProcesses {
-  param([AllowEmptyCollection()][object[]]$Processes = @(), [string]$StateRoot, [int]$SessionPort, [switch]$AllowSingle)
+  param([AllowEmptyCollection()][object[]]$Processes = @(), [string]$StateRoot, [int]$SessionPort,
+    [switch]$AllowSingle, [switch]$AllowUnreadableSingle, [AllowEmptyCollection()][object[]]$Listeners)
   $main = @($Processes | Where-Object {
-      if ($_.CommandLine) { $_.CommandLine -notmatch '(?:^|\s)--type=' } else { $Processes.ProcessId -notcontains $_.ParentProcessId }
+      $item = $_
+      if ($item.CommandLine) { return !(Test-DreamSkinHelperCommandLine $item.CommandLine) }
+      # Windows does not tell what this one is. It is a helper only if its parent was there before it.
+      !@($Processes | Where-Object { $_.ProcessId -eq $item.ParentProcessId -and $_.CreationDate -is [datetime] -and
+          $item.CreationDate -is [datetime] -and $_.CreationDate -le $item.CreationDate }).Count
     })
-  if ($AllowSingle -and $main.Count -lt 2) { return $Processes }
-  if (@($main | Where-Object { -not $_.CommandLine }).Count) {
-    throw 'Several Codex windows are open and Windows does not tell which one has the wallpaper. Nothing was closed; state was preserved.'
+  if ($AllowUnreadableSingle -and $main.Count -eq 1 -and !$main[0].CommandLine) { return $Processes }
+  $unknown = 'Several Codex windows are open and Windows does not tell which one has the wallpaper. Nothing was closed; state was preserved.'
+  if (@($main | Where-Object { -not $_.CommandLine }).Count) { throw $unknown }
+  $profile = [IO.Path]::GetFullPath((Join-Path $StateRoot 'cdp-profile'))
+  $byProfile = @($main | Where-Object { Test-DreamSkinCodexSwitch $_.CommandLine "--user-data-dir=$profile" })
+  $byPort = @(if ($SessionPort) { $main | Where-Object { Test-DreamSkinCodexSwitch $_.CommandLine "--remote-debugging-port=$SessionPort" } })
+  # The port is only what was written down last. When it leads to another one than the profile, nobody can tell which one is meant.
+  if ($byProfile.Count -and @($byPort | Where-Object { $byProfile -notcontains $_ }).Count) { throw $unknown }
+  if (!$byProfile.Count -and $SessionPort) {
+    # A verified lone Codex may omit the switch, but its main process must still own the port.
+    if ($AllowSingle -and $main.Count -eq 1) { $byPort = $main }
+    if (!$byPort.Count) { return }
+    if (!$PSBoundParameters.ContainsKey('Listeners')) { $Listeners = @(Get-DreamSkinWallpaperPortListeners -Port $SessionPort) }
+    $byPort = @($byPort | Where-Object { $Listeners.OwningProcess -contains [int]$_.ProcessId })
+    if ($byPort.Count -gt 1) { throw $unknown }
   }
-  $ours = '--user-data-dir=' + [regex]::Escape([IO.Path]::GetFullPath((Join-Path $StateRoot 'cdp-profile')))
-  if ($SessionPort) { $ours += "|--remote-debugging-port=$SessionPort" }
   $approved = @{}
-  foreach ($item in $main) {
-    if ($item.CommandLine.Replace('"', '') -match "(?:^|\s)(?:$ours)(?:\s|$)") { $approved[[int]$item.ProcessId] = $item.CreationDate }
-  }
+  foreach ($item in $(if ($byProfile.Count) { $byProfile } else { $byPort })) { $approved[[int]$item.ProcessId] = $item.CreationDate }
   return Select-DreamSkinApprovedProcesses -Processes $Processes -Approved $approved
+}
+
+# The Codex with the wallpaper profile that is open, whatever the records say and wherever its program
+# is. A start that failed and was not allowed to close it again leaves no record of it, and the Store can
+# replace the installed version while it runs. An unreadable main process can still own the profile.
+function Get-DreamSkinWallpaperCodex {
+  param([Parameter(Mandatory = $true)][string]$StateRoot)
+  $profile = [IO.Path]::GetFullPath((Join-Path $StateRoot 'cdp-profile'))
+  $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $unknown = '恢复未完成：restore-inspection-failed'
+  $codexPath = '\\OpenAI\.Codex_[^\\]+\\app\\ChatGPT\.exe$'
+  try {
+    $all = @(Get-CimInstance Win32_Process -Filter "Name = 'ChatGPT.exe'" -ErrorAction Stop)
+  } catch {
+    # Standalone ChatGPT shares the name. A missing path proves nothing.
+    foreach ($item in @(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue)) {
+      if ($item.SessionId -ne $session) { continue }
+      $path = try { $item.Path } catch { $null }
+      if (!$path -or $path -match $codexPath) { throw $unknown }
+    }
+    return
+  }
+  # A shared profile can belong to another login. Never close a local window in its place.
+  foreach ($item in $all) {
+    if ($item.SessionId -ne $session -and (Test-DreamSkinCodexSwitch $item.CommandLine "--user-data-dir=$profile")) {
+      throw (New-DreamSkinStartException -Category 'restore-inspection-failed' -Message $unknown)
+    }
+  }
+  $running = @($all | Where-Object { $_.SessionId -eq $session })
+  if ([IO.Directory]::Exists($profile)) {
+    foreach ($item in @(Get-DreamSkinCodexMainProcesses $running)) {
+      if (!$item.CommandLine -and (!$item.ExecutablePath -or $item.ExecutablePath -match $codexPath)) { throw $unknown }
+    }
+  }
+  return $running | Where-Object {
+    $_.CommandLine -and !(Test-DreamSkinHelperCommandLine $_.CommandLine) -and
+      (Test-DreamSkinCodexSwitch $_.CommandLine "--user-data-dir=$profile")
+  }
+}
+
+function Test-DreamSkinWallpaperCodexOpen {
+  param([Parameter(Mandatory = $true)][string]$StateRoot)
+  return @(Get-DreamSkinWallpaperCodex -StateRoot $StateRoot).Count -gt 0
 }
 
 function Stop-DreamSkinCodex {
@@ -1836,14 +1967,23 @@ function Stop-DreamSkinCodex {
       if ([Math]::Abs(($live.StartTime.ToUniversalTime() - $item.CreationDate.ToUniversalTime()).TotalMilliseconds) -gt 1 -or
           !(Test-DreamSkinPathEqual -Left $live.Path -Right $Codex.Executable)) { throw $changed }
     }
+    # Windows may not list a process for a moment. It has not ended before its handle says so.
+    $left = {
+      $listed = @(Select-DreamSkinApprovedProcesses -Processes @(Get-DreamSkinCodexProcesses -Codex $Codex) -Approved $expected)
+      $listed
+      foreach ($item in $processes) {
+        $live = $pinned[[int]$item.ProcessId]
+        if ($live -and !$live.HasExited -and $listed.ProcessId -notcontains $item.ProcessId) { $item }
+      }
+    }
     $asked = @{}
     $deadline = (Get-Date).AddSeconds(15)
-    $hiddenSince = $null
-    do {
+    $unseenSince = $hiddenSince = $null
+    while ($true) {
       # Codex can have several windows, and its pet is one. Ask each of them once, and only
       # when the one before is gone: Codex goes to the tray with the last one.
       foreach ($item in $processes) {
-        if ("$($item.CommandLine)" -match '(?:^|\s)--type=') { continue }
+        if (Test-DreamSkinHelperCommandLine $item.CommandLine) { continue }
         try {
           $live = $pinned[[int]$item.ProcessId]
           $live.Refresh()
@@ -1851,23 +1991,24 @@ function Stop-DreamSkinCodex {
           if ($window -ne '0' -and !$asked[$window]) { $asked[$window] = $live.CloseMainWindow() }
         } catch { }
       }
-      $remaining = @(Select-DreamSkinApprovedProcesses -Processes @(Get-DreamSkinCodexProcesses -Codex $Codex) -Approved $expected)
+      $remaining = @(& $left)
       if (!$remaining.Count) { return }
       $now = Get-Date
-      if (($AllowForce -or $AllowForceWhenHidden) -and (Test-DreamSkinCodexInTray -Processes $remaining)) {
-        if (!$hiddenSince) { $hiddenSince = $now }
-        if (($now - $hiddenSince).TotalSeconds -ge 1.5) { $AllowForce = $true; break }
-      } else { $hiddenSince = $null }
-      if ($now -ge $deadline -and !$hiddenSince) { break }
+      # Either sighting cancels both timers, including the one used after the deadline.
+      $visible = Test-DreamSkinCodexOnScreen -Processes $remaining
+      if ($visible -or !(Test-DreamSkinCodexInTray -Processes $remaining)) { $hiddenSince = $null } elseif (!$hiddenSince) { $hiddenSince = $now }
+      if ($visible -or (Test-DreamSkinCodexOnScreen -Processes $remaining)) { $unseenSince = $hiddenSince = $null } elseif (!$unseenSince) { $unseenSince = $now }
+      if (($AllowForce -or $AllowForceWhenHidden) -and $hiddenSince -and ($now - $hiddenSince).TotalSeconds -ge 1.5) { break }
+      if ($now -ge $deadline) {
+        if ($AllowForce) { break }
+        if (!$AllowForceWhenHidden -or !$unseenSince) {
+          throw (New-DreamSkinStartException -Category 'codex-close-failed' -Message 'Codex did not close within 15 seconds. Close it manually or explicitly authorize a forced restart.')
+        }
+        # Without a window, the approval covers whatever is left: helpers, a Codex that only goes on
+        # with a queued task, or one that takes long to exit or start.
+        if (($now - $unseenSince).TotalSeconds -ge 1.5) { break }
+      }
       Start-Sleep -Milliseconds 250
-    } while ($true)
-    # Only a window on screen can be waiting for an answer. Without one, the approval covers whatever is
-    # left: helpers, a Codex that only goes on with a queued task, or one that takes long to exit or start.
-    if ($AllowForceWhenHidden -and !@($remaining | Where-Object {
-          "$($_.CommandLine)" -notmatch '(?:^|\s)--type=' -and $(try { Test-DreamSkinProcessHasVisibleWindow $_.ProcessId } catch { $true })
-        }).Count) { $AllowForce = $true }
-    if (!$AllowForce) {
-      throw (New-DreamSkinStartException -Category 'codex-close-failed' -Message 'Codex did not close within 15 seconds. Close it manually or explicitly authorize a forced restart.')
     }
     # Use the handles that were checked above. No other process can take their numbers.
     foreach ($item in $remaining) {
@@ -1878,7 +2019,7 @@ function Stop-DreamSkinCodex {
     $deadline = (Get-Date).AddSeconds(5)
     do {
       Start-Sleep -Milliseconds 250
-      if (!@(Select-DreamSkinApprovedProcesses -Processes @(Get-DreamSkinCodexProcesses -Codex $Codex) -Approved $expected).Count) { return }
+      if (!@(& $left).Count) { return }
     } while ((Get-Date) -lt $deadline)
     throw (New-DreamSkinStartException -Category 'codex-close-failed' -Message 'Codex could not be stopped safely.')
   } finally {
@@ -1972,12 +2113,29 @@ function Confirm-DreamSkinRestart {
   }
 }
 
+# The watcher can outlive the browser. Check both sides of the handshake for port reuse.
+function Test-DreamSkinWindowConnection {
+  param($Codex, [int]$Port, [int]$ProcessId, [string]$BrowserId)
+  if ($ProcessId -le 0 -or !$BrowserId) { return $false }
+  $ownsPort = {
+    $listeners = @(Get-DreamSkinPortListeners -Port $Port)
+    if (!$listeners.Count -or @($listeners | Where-Object { $_.OwningProcess -ne $ProcessId }).Count) { return $false }
+    return Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex -Listeners $listeners
+  }
+  try {
+    if (!(& $ownsPort)) { return $false }
+    $browser = Get-DreamSkinCdpBrowserIdentity -Port $Port
+    return $browser.BrowserId -ceq $BrowserId -and (& $ownsPort)
+  } catch { return $false }
+}
+
 # Only the Codex with this connection. Another one may be open beside it.
 function Invoke-DreamSkinCodexWindowActivation {
   param([Parameter(Mandatory = $true)][object]$Codex, [Parameter(Mandatory = $true)][int]$Port)
-  if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $false }
+  $listeners = @(Get-DreamSkinPortListeners -Port $Port)
+  if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex -Listeners $listeners)) { return $false }
   $shell = New-Object -ComObject WScript.Shell
-  foreach ($processId in @(Get-DreamSkinPortListeners -Port $Port | ForEach-Object { [int]$_.OwningProcess } | Select-Object -Unique)) {
+  foreach ($processId in @($listeners | ForEach-Object { [int]$_.OwningProcess } | Select-Object -Unique)) {
     try {
       if ($shell.AppActivate($processId)) { return $true }
     } catch {}
