@@ -306,6 +306,8 @@ function Start-DynamicUpdateHandoff {
   param([string]$Stage)
   $ui=$script:SkinManager
   if(!$Stage -or $ui.UpdateHandoff -or $ui.UpdateClosing){return}
+  # A queued handoff also supersedes a slow background task lookup.
+  if($ui.MonitorRequest){$ui.MonitorRequest.Active=$false}
   if($ui.Busy -or $ui.UpdateWorker -or $ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){
     $ui.PendingHandoff=$Stage
     if($ui.Controls.UpdateBanner.Visibility -eq 'Visible'){Close-DynamicUpdateDialog}

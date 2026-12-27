@@ -43,7 +43,6 @@ function Assert-TicketColors($button,$paper,$stub,$ink){
  $arrow=$button.Template.FindName('TicketArrow',$button)
  $direction=$button.Template.FindName('Direction',$button)
  $mini=$button.Tag -eq 'Mini'
- $menu=$button.Tag -eq 'Menu'
  $cover=$button.Tag -eq 'Cover'
  $sign=if($mini -or $button.Name -in 'HeroShareButton','ConfirmShareCodeButton'){-1}else{1}
  $matrix=$direction.RenderTransform.Value
@@ -52,7 +51,7 @@ function Assert-TicketColors($button,$paper,$stub,$ink){
  $stars=$button.Template.FindName('Stars',$button)
  $shadow=$button.Template.FindName('CodeShadow',$button)
  $checks=[Collections.ArrayList]::new()
- if($cover -or $menu -or $mini){
+ if($cover -or $mini){
    Assert ($tab.Background -is [Windows.Media.LinearGradientBrush] -and $tab.Background.GradientStops.Count -eq 3 -and
      (ColorHex $arrow.Stroke.Color) -eq '#FFFFFFFF') 'Missing blue arrow medallion'
    foreach($stop in $tab.Background.GradientStops){[void]$checks.Add(@($arrow.Stroke.Color,$stop.Color,3.0))}
@@ -66,12 +65,7 @@ function Assert-TicketColors($button,$paper,$stub,$ink){
  }else{
    Assert ($dots.OpacityMask -and $stars.OpacityMask -and $dots.ActualWidth -eq 18 -and
      $tab.ActualWidth -eq $tab.ActualHeight -and $tab.ActualWidth -ge 30 -and $button.ActualHeight -ge 42) ('Incomplete code face: '+$button.Name)
-   Assert (($shadow.Visibility -eq 'Collapsed') -eq $menu) 'Menu should not cast a second shadow'
-   if($menu){
-     $paper=ColorHex $window.Resources['TicketMenu'].Color
-     $ink=ColorHex $window.Resources['TicketMenuInk'].Color
-     [void]$checks.Add(@($button.Content.Children[1].Foreground.Color,$face.Background.Color,4.5))
-   }
+   Assert ($shadow.Visibility -eq 'Visible') 'Missing code button shadow'
    Assert ((ColorHex $face.Background.Color) -eq $paper -and (ColorHex $button.Foreground.Color) -eq $ink) ('Code colors: '+$button.Name+' '+(ColorHex $face.Background.Color)+' '+(ColorHex $button.Foreground.Color))
    [void]$checks.Add(@($button.Foreground.Color,$face.Background.Color,4.5))
  }
@@ -102,6 +96,7 @@ function Test-TicketDialog($dialog,$ok,$caption,$name,$colors){
  Assert ($ok.IsDefault -and $ok.IsEnabled -and $ok.ToolTip -and $ok.Content -ceq $caption -and
    [Windows.Automation.AutomationProperties]::GetName($ok) -ceq $caption) ('Missing confirmation: '+$name)
  Render $window $name $width $height $frame
+ if($name -eq 'ticket-dialog-day'){Render $window 'import-4.4' $width $height $frame -directory $DocumentationDirectory}
 }
 function Initialize-TicketScene {
  $c=$window.Resources['ManagerControls']
@@ -181,9 +176,9 @@ function Test-TicketScene([string]$mode){
  Switch-DynamicStudioMenu Import
  $c.ImportPanel.BeginAnimation([Windows.UIElement]::OpacityProperty,$null)
  $window.UpdateLayout()
- Assert-TicketColors $c.ImportCodeButton @colors
+ Assert ($c.ImportImageButton.IsVisible -and $c.ImportVideoButton.IsVisible -and $c.ImportDropNote.IsVisible) 'Missing media import actions or drop hint'
+ Assert-TicketColors $c.HeaderImportCodeButton @colors
  Render $window "ticket-menu-$mode"
- if($mode -eq 'day'){Render $window 'import-4.4' -directory $DocumentationDirectory}
  Close-DynamicStudioMenus
  # Measure the real menu without opening a system popup on the user's monitor.
  $menu=$c.WallpaperList.ContextMenu
@@ -200,7 +195,7 @@ function Test-TicketScene([string]$mode){
  Assert (($centers[0]-$centers[1]).Length -le 0.5) 'Share icon not centered with edit icon'
  Assert ($c.ContextShareButton.Header -ceq '分享 CodexPage 码' -and $c.ContextShareButton.Foreground.Color -eq $window.Resources['ThemeBrush70'].Color) 'Share menu label or foreground'
  Render $window "ticket-context-$mode" $menu.ActualWidth $menu.ActualHeight $menu
- $dialog=New-DynamicWorkDialog Adopt $null 'CP-7K2QX9M4ABCDEF'
+ $dialog=New-DynamicWorkDialog Adopt $null 'CP-B9HJX2999QGZDG'
  try{
    Test-TicketDialog $dialog $dialog.Content.Children[3].Children[1] '导入 CodexPage 码' "ticket-dialog-$mode" $colors
  }finally{$dialog.Close()}

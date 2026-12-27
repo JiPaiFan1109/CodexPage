@@ -15,7 +15,8 @@ try{
   }
   # Only discovery, gallery and child activation are fake. Run the real job, locking,
   # result bridge, inactive marker and WPF completion without showing the window.
-  [IO.File]::WriteAllText((Join-Path $fixture 'skin-manager.ps1'),@'
+  $workHelpers=". '"+(Join-Path $repo 'scripts/manager/work.ps1').Replace("'","''")+"'"+[Environment]::NewLine
+  [IO.File]::WriteAllText((Join-Path $fixture 'skin-manager.ps1'),$workHelpers+@'
 function Get-DynamicCodexConnection {
   param($StateRoot)
   if(-not (Test-Path -LiteralPath (Join-Path $StateRoot 'called'))){throw 'Restore depended on a connection probe'}
@@ -23,7 +24,7 @@ function Get-DynamicCodexConnection {
 }
 function Get-DynamicWallpaperItems {param($StateRoot)}
 function Get-DynamicWallpaperStatus {param($StateRoot);[pscustomobject]@{Paused=(Test-DreamSkinPaused $StateRoot);Error=$null;CurrentId=$null}}
-'@)
+'@,[Text.UTF8Encoding]::new($true))
   $engine=Join-Path $fixture 'engine/scripts'
   $null=[IO.Directory]::CreateDirectory($engine)
   $null=[IO.Directory]::CreateDirectory((Join-Path $fixture 'active-theme'))

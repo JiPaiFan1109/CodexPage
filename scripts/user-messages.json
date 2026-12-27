@@ -150,6 +150,66 @@
     "Message": "另一项壁纸操作正在进行。请等它结束后再试。"
   },
   {
+    "Code": "B15-check",
+    "Pattern": "",
+    "Message": "检查 Codex 窗口用时过长，操作已停止。请确认 Codex 能正常打开后重试。"
+  },
+  {
+    "Code": "B15-refresh",
+    "Pattern": "",
+    "Message": "操作后的状态检查超时。请先查看 Codex 当前外观，再回到壁纸库重新检查连接。"
+  },
+  {
+    "Code": "B15-connect",
+    "Pattern": "",
+    "Message": "连接 Codex 超时。请等 Codex 主界面打开，再点击左下角的 Codex 图标重新连接。"
+  },
+  {
+    "Code": "B15-media",
+    "Pattern": "",
+    "Message": "壁纸加载或显示验证超时。请检查原文件是否可用，再重新应用。"
+  },
+  {
+    "Code": "B15-restore",
+    "Pattern": "",
+    "Message": "恢复外观超时。请先检查 Codex 的当前外观，仍需恢复时再试一次。"
+  },
+  {
+    "Code": "B15-prompt",
+    "Pattern": "",
+    "Message": "确认窗口长时间没有响应，操作已停止。请返回 CodexPage 重试。"
+  },
+  {
+    "Code": "B15-total",
+    "Pattern": "",
+    "Message": "本次操作等待时间过长，已停止继续尝试。请检查 Codex 当前外观后重试。"
+  },
+  {
+    "Code": "B15-recovery",
+    "Pattern": "",
+    "Message": "已恢复原壁纸设置，但重新显示时超时了。请检查 Codex 当前外观，必要时再应用一次原壁纸。"
+  },
+  {
+    "Code": "B15-running",
+    "Pattern": "",
+    "Message": "后台操作超时，暂时无法确认是否结束。为避免覆盖文件，已保留恢复资料。请先检查 Codex 当前外观，稍后重试。"
+  },
+  {
+    "Code": "B16-timeout",
+    "Pattern": "",
+    "Message": "壁纸未能加载，等待重启确认已超时。如需重试，请先保存工作，在任务栏右下角右键单击 Codex 图标，选择最后一项退出，再重新连接。"
+  },
+  {
+    "Code": "B16-recovery",
+    "Pattern": "",
+    "Message": "已恢复原壁纸设置，但重新显示时等待确认超时了。请先检查 Codex 当前外观，必要时再应用一次原壁纸。"
+  },
+  {
+    "Code": "B16-prompt",
+    "Pattern": "",
+    "Message": "壁纸未能加载，重启确认窗口暂时不可用。如需重试，请先保存工作，在任务栏右下角右键单击 Codex 图标，选择最后一项退出，再重新连接。"
+  },
+  {
     "Code": "B08",
     "Pattern": "旧配置已恢复，但重新应用失败",
     "Message": "新壁纸未能应用，之前的壁纸也未能重新显示。请先打开 Codex 查看当前外观，再返回 CodexPage 重新应用壁纸或恢复原始外观。"

@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe"><strong>Windows installer</strong></a>
   · <a href="README.md">中文</a>
+  · <a href="docs/minecodex/quick-start.en.md">User guide</a>
   · <a href="CHANGELOG.md">Changelog</a>
 </p>
 <p align="center">
@@ -69,7 +70,7 @@ Requires **Windows x64** and **Codex from the Microsoft Store**. The app takes a
 
 <p align="center">
   <a href="docs/images/creations-4.4.png"><img src="docs/images/creations-4.4.png" width="49%" alt="Share a CodexPage code from the preview in My projects"></a>
-  <a href="docs/images/import-4.4.png"><img src="docs/images/import-4.4.png" width="49%" alt="Import a CodexPage code from the first row of the Import menu"></a>
+  <a href="docs/images/import-4.4.png"><img src="docs/images/import-4.4.png" width="49%" alt="Check the code in the dialog opened from the title bar and confirm the import"></a>
 </p>
 
 Generating a code uploads the theme and its media. **Anyone with the code can download them.** Check for private details before sharing. Your to-do items stay on your PC.
@@ -80,6 +81,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 
 | Date | Version | Highlights |
 | --- | --- | --- |
+| 2026-12-27 | [4.4.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.1) | Improved automatic reconnection and restart prompts, cancellation before switching, and a simpler Import menu. |
 | 2026-12-26 | [4.4.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.0) | New CodexPage code buttons, refreshed light and dark controls, more reliable window switching and lower idle CPU use. |
 | 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | Support for Codex 26.1218, wallpapers from more ways of opening Codex, automatic saving in the editor, and imports and shares you can cancel |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | Codex opens faster, support for Codex 26.1215, clearer wallpapers in light mode, and drag-and-drop import |
@@ -96,7 +98,7 @@ Generating a code uploads the theme and its media. **Anyone with the code can do
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | Clearer messages, retry actions and copyable error details |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | Animated thumbnails and three video wallpapers |
 
-[4.4.0 release notes](docs/releases/v4.4.0.en.md) · [Full changelog](CHANGELOG.md)
+[4.4.1 release notes](docs/releases/v4.4.1.en.md) · [Full changelog](CHANGELOG.md)
 
 ## Media and troubleshooting
 

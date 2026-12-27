@@ -29,10 +29,14 @@ try{
   function Get-DreamSkinVerifiedCdpIdentityForAnyRegistered {
     param($Port,$PreferredInstall)
     $script:identityCalls++
+    if($script:verifyFault -eq 'identity' -and $script:identityCalls -gt 1){throw 'identity check failed'}
     $id=if($script:changeSession -and $script:identityCalls -gt 1){'different'}else{'expected'}
     [pscustomobject]@{Identity=[pscustomobject]@{BrowserId=$id};Codex=[pscustomobject]@{Version='fixture'}}
   }
-  function Get-DreamSkinPortListeners {param($Port);[pscustomobject]@{OwningProcess=[uint32]77}}
+  function Get-DreamSkinPortListeners {param($Port)
+    if($script:verifyFault -eq 'port'){throw 'listener check failed'}
+    [pscustomobject]@{OwningProcess=[uint32]77}
+  }
   $script:trustedCalls=0
   function Get-DreamSkinNodeRuntime {$script:trustedCalls++;[pscustomobject]@{Path='trusted-node'}}
   $r=@{installed=$true;stylePresent=$true;version='1';expectedVersion='1';themeId='custom';expectedThemeId='custom';revision='abc';expectedRevision='abc';documentVisibility='hidden';documentHidden=$true;businessClassPollution=0;readiness=@{structurePass=$true;viewportPass=$true};video=@{playing=$false}}
@@ -75,6 +79,17 @@ try{
   $script:identityCalls=0;$script:changeSession=$true;$script:probeExit=0
   $changed=Get-DynamicCodexConnection -StateRoot $fixture
   Assert (-not $changed.Connected -and $changed.Reason -eq 'session-changed') 'Browser replaced during probe was reported successful'
+  $script:changeSession=$false
+  foreach($script:verifyFault in 'identity','port'){
+    $script:identityCalls=0
+    $fault=Get-DynamicCodexConnection -StateRoot $fixture
+    Assert (!$fault.Connected -and $fault.Reason -eq 'rendering-unverified' -and $fault.Error -and !$fault.RenderingVerified) "Failed $script:verifyFault recheck confirmed a wallpaper"
+    $script:identityCalls=0
+    $attempt=Connect-DynamicCodex -StateRoot $fixture -Automatic
+    Assert (!$attempt.Error -and !$attempt.Connection.Connected -and $attempt.Connection.Reason -eq 'rendering-unverified') 'An uncertain session was taken as permission to reconnect'
+  }
+  $script:verifyFault=$null
+  Assert ($live.RenderingVerified -and !$waiting.RenderingVerified) 'Only a visible, twice verified result can confirm rendering'
   $tokens=$null;$errors=$null
   $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../scripts/skin-manager.ps1'),[ref]$tokens,[ref]$errors)
   $binding=$ast.Find({param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Expression.Extent.Text -eq '$sourceTimer' -and $n.Member.Value -eq 'Add_Tick'},$true)
@@ -161,7 +176,7 @@ try{
   $ui.Connection=@{Reason='waiting-sign-in'}
   function Complete-FixtureProbe([string]$Reason,[switch]$Paused,[switch]$Manual) {
     $script:prompt='';$script:toast='';$ui.ProbeFeedback=[bool]$Manual
-    $ui.ProbeWorker=[PowerShell]::Create().AddScript('param($reason,$paused) @{Connection=@{Reason=$reason;Connected=$true;Message="look: $reason"};Paused=$paused}').AddArgument($Reason).AddArgument([bool]$Paused);$ui.ProbeRunspace=$ui.ProbeWorker.Runspace
+    $ui.ProbeWorker=[PowerShell]::Create().AddScript('param($reason,$paused) @{Connection=@{Reason=$reason;Connected=$true;RenderingVerified=($reason -eq "connected");Message="look: $reason"};Paused=$paused}').AddArgument($Reason).AddArgument([bool]$Paused);$ui.ProbeRunspace=$ui.ProbeWorker.Runspace
     $ui.ProbeAsync=$ui.ProbeWorker.BeginInvoke();$null=$ui.ProbeAsync.AsyncWaitHandle.WaitOne(15000)
     Complete-DynamicConnectionProbe
   }

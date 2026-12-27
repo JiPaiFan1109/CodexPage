@@ -60,6 +60,28 @@ try{
   $c.WallpaperList.Add_SelectionChanged({Update-DynamicManagerSelection})
   $window.Show();Update-DynamicManagerList;Pump
 
+  # Use the real menu and file filters without opening a native picker.
+  $showDialog=${function:Show-DynamicManagerDialog}
+  $seenPickers=[Collections.Generic.List[string]]::new()
+  function Show-DynamicManagerDialog {
+    param($Dialog,[switch]$FilePicker)
+    Assert ($FilePicker -and $Dialog.Multiselect -and !$c.ImportPanel.IsVisible) 'The import menu must close before the file picker'
+    $seenPickers.Add($Dialog.Title+'|'+$Dialog.Filter)
+    return $false
+  }
+  try{
+    foreach($kind in 'Image','Video'){
+      $c.ImportButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+      $window.UpdateLayout()
+      $button=$c['Import'+$kind+'Button']
+      Assert ($button.IsVisible -and $button.IsEnabled -and $button.IsTabStop -and $button.Focusable) "Missing keyboard action: $kind"
+      $button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+      $title=if($kind -eq 'Image'){'导入图片'}else{'导入视频'}
+      Assert ($seenPickers.Count -eq 1 -and $seenPickers[0] -ceq ($title+'|'+(Get-DynamicStudioImportFilter $kind))) "Wrong picker: $kind"
+      $seenPickers.Clear()
+    }
+  }finally{${function:Show-DynamicManagerDialog}=$showDialog}
+
   # A drag shows what would happen and starts nothing by itself.
   $drop=[Windows.DataObject]::new([Windows.DataFormats]::FileDrop,[string[]]@($one,$two,$note))
   Assert ((Update-DynamicDropHint $drop) -eq [Windows.DragDropEffects]::Copy -and $c.DropHint.IsVisible -and $c.DropHintTitle.Text -match '2 个') ('Wrong drop hint: '+$c.DropHintTitle.Text)
@@ -191,15 +213,14 @@ try{
         $field.VerticalScrollBarVisibility -eq 'Auto' -and $field.ActualHeight -eq 112 -and $ok.IsEnabled -and $ok.IsDefault) 'Long code field or default action'
     }finally{$dialog.Close()}
 
-    # Exercise both entry points through routed keys, without accessing the system clipboard.
+    # Exercise title-bar import and cover sharing without accessing the system clipboard.
     $readCode=${function:Get-DynamicClipboardCode}
     function Get-DynamicClipboardCode {return 'CP-7K2QX9M4ABCDEF'}
     try{
       $ui.Selected=@{Kind='Theme';Work=@{Id='ticket'};IsAvailable=$true}
       Update-DynamicManagerButtons
-      Switch-DynamicStudioMenu Import
       $window.UpdateLayout()
-      foreach($button in $c.HeaderImportCodeButton,$c.ImportCodeButton,$c.HeroShareButton){
+      foreach($button in $c.HeaderImportCodeButton,$c.HeroShareButton){
         Assert ($button.IsTabStop -and $button.Focusable -and $button.IsEnabled -and $button.IsVisible -and $button.ToolTip) ('Inaccessible ticket '+$button.Name)
         $expect=if($button -eq $c.HeroShareButton){'Share||'}else{'Adopt||CP-7K2QX9M4ABCDEF'}
         foreach($key in 'Return','Space'){

@@ -123,7 +123,7 @@ function New-DynamicSkinManagerWindow {
   $window.Resources['ManagerControls']=$controls
   $window.Resources['GalleryCover']=[DynamicSkin.GalleryCover]::new($window,$controls.HeroImage)
 
-  foreach($name in 'ImportButton','ApplyButton','NewWorkButton','EditWorkButton','DownloadButton','PreviewButton','FavoriteButton','HeaderImportCodeButton','ImportCodeButton','HeroShareButton'){
+  foreach($name in 'ImportButton','ApplyButton','NewWorkButton','EditWorkButton','DownloadButton','PreviewButton','FavoriteButton','HeaderImportCodeButton','HeroShareButton'){
     Set-DynamicButtonMotion $controls[$name]
   }
   $window.FindName('AboutWordmark').Source=$window.FindName('BrandWordmark').Source
@@ -167,6 +167,7 @@ function Show-DynamicSkinManager {
   StateRoot=$StateRoot
   ModuleRoot=$PSScriptRoot
   PrepareOnly=[bool]$PrepareOnly
+  MonitorCheckAfter=[datetime]::UtcNow.AddMinutes(3)
   Items=@()
   Status=[pscustomobject]@{CurrentId=$null
   Paused=$false
@@ -204,6 +205,49 @@ function Show-DynamicSkinManager {
       Invoke-DynamicManagerPending
       if($ui.Busy -or $ui.UpdateClosing){return}
     }
+    # Coalesce invalidated samples on a later tick. A new user operation
+    # supersedes the retry, and a second click can also satisfy it sooner.
+    if($null -ne $ui.ProbeRetryGeneration){
+      $retry=$ui.ProbeRetryGeneration -eq $ui.WorkGeneration
+      $ui.ProbeRetryGeneration=$null
+      if($retry -and !$ui.ProbeWorker -and !$ui.PrepareOnly){
+        Start-DynamicManagerWork ConnectionProbe Observe
+        return
+      }
+    }
+    # The launch monitor can replace a session while the library stays open.
+    # Only ask for a read-only probe. Never run Open or disturb a preview here.
+    if(!$ui.PrepareOnly -and !$ui.ProbeWorker -and $ui.ConnectionProbeAfter -and $ui.Connection.Signal -and
+       (!$ui.ObserveAfter -or [datetime]::UtcNow -ge $ui.ObserveAfter)){
+      $signal=Get-DynamicConnectionSignal $ui.StateRoot
+      $waiting=$ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')
+      # A stopped supervisor can only be woken by a dedicated job, once per
+      # three minutes at most. A prompt, preview or new session takes priority.
+      if($signal.Late -and !$waiting -and $ui.MonitorCheckAfter -and [datetime]::UtcNow -ge $ui.MonitorCheckAfter -and
+          $signal.Files -ceq $ui.Connection.Signal.Files -and !$ui.Status.Paused -and !$ui.Status.Error -and
+          !$ui.PendingHandoff -and !$ui.UpdateHandoff -and !$ui.UpdateWorker -and
+          $ui.Controls.ConfirmationOverlay.Visibility -ne 'Visible' -and $ui.Controls.PreviewOverlay.Visibility -ne 'Visible'){
+        $ui.MonitorCheckAfter=[datetime]::UtcNow.AddMinutes(3)
+        $ui.ObserveAfter=[datetime]::UtcNow.AddSeconds(2)
+        Start-DynamicManagerWork MonitorHealth Observe
+        return
+      }
+      # After a monitor stops even the file timestamps stop changing. Keep
+      # checking the actual browser quietly, without the normal busy overlay.
+      # An old launch decision can expire before the next heartbeat.
+      $expires=$ui.Connection.Signal.HintUntil
+      $expired=$expires -and $expires -le [datetime]::UtcNow
+      $checked=$ui.Connection.Signal.Checked
+      $due=$signal.Enabled -and (!$signal.Monitor -or !$ui.Connection.Signal.Summary) -and
+        (!$checked -or $checked -le [datetime]::UtcNow.AddMinutes(-3) -or $checked -gt [datetime]::UtcNow)
+      if($signal -and ($signal.Files -cne $ui.Connection.Signal.Files -or
+          (!$waiting -and ($expired -or $due -or $signal.Monitor -ne $ui.Connection.Signal.Monitor)))){
+        $ui.ObserveAfter=[datetime]::UtcNow.AddSeconds(2)
+        $ui.ProbePause=0
+        Start-DynamicManagerWork ConnectionProbe Observe
+        return
+      }
+    }
     if(-not $ui.PrepareOnly -and ($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in') -or ($ui.Connection.Reason -eq 'rendering-unverified' -and $ui.LookUntil -gt [datetime]::UtcNow)) -and $ui.ConnectionProbeAfter -and -not $ui.ProbeWorker){
       # Codex can stay hidden for hours, so the pauses between two full checks grow. Such a pause is over as soon as
       # a window of Codex comes into view, when Codex has ended, or when something else recorded a connection.
@@ -240,7 +284,7 @@ function Show-DynamicSkinManager {
   . (Join-Path $PSScriptRoot 'update-ui.ps1')
   Initialize-DynamicUpdateUI
   Initialize-DynamicCloudUI
-  if(-not $PrepareOnly -and (Test-Path -LiteralPath (Join-Path $StateRoot 'state.json'))){
+  if(-not $PrepareOnly -and (Get-DynamicConnectionSignal $StateRoot).Enabled){
     . (Join-Path $InstallRoot 'engine/scripts/multi-instance.ps1') -StateRoot $script:SkinManager.StateRoot
     Start-DreamSkinInstanceMonitor -StateRoot $script:SkinManager.StateRoot
   }
@@ -330,6 +374,8 @@ function Show-DynamicSkinManager {
         $eventArgs.Handled=$true
       }elseif($script:SkinManager.Controls.ConfirmationOverlay.Visibility -eq 'Visible'){
         Complete-DynamicManagerConfirmation $false
+      }elseif(Request-DynamicEngineCancel){
+        $eventArgs.Handled=$true
       }else{
         Close-DynamicCodexPreview
         $script:SkinManager.Controls.SettingsPanel.Visibility='Collapsed'

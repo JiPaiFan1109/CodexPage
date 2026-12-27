@@ -8,17 +8,28 @@ try{
   $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'engine/scripts/start-dream-skin.ps1'),[ref]$tokens,[ref]$errors)
   $guard=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq 'Test-DreamSkinExternalSourceMissing -StateRoot $StateRoot'},$true))[0]
   if(-not $guard){throw 'Startup must check external source before starting the engine'}
-  $script:opened=0;$script:results=0
+  $script:opened=0;$script:results=0;$script:deferred=0
   function Get-DreamSkinCodexInstall {return @{Executable='fixture'}}
   function Start-DreamSkinCodex {param($Codex);$script:opened++}
-  function Write-DreamSkinStartResult {param($StateRoot,$Token,$Outcome,$Category,$AppearanceRecovery);if($Outcome -ne 'success' -or $AppearanceRecovery -ne 'restored'){throw 'Missing source must restore appearance'};$script:results++}
+  function Write-DreamSkinStartResult {param($StateRoot,$Token,$Outcome,$Category,$AppearanceRecovery)
+    if($AutomaticConnection){
+      if($Outcome -ne 'failure' -or $Category -ne 'superseded' -or $AppearanceRecovery -ne 'retained'){throw 'Automatic check must defer without changing the wallpaper'}
+      $script:deferred++
+      return
+    }
+    if($Outcome -ne 'success' -or $AppearanceRecovery -ne 'restored'){throw 'Missing source must restore appearance'};$script:results++}
   $StateRoot=$fixture;$ResultToken='a'*32
   foreach($kind in @('Image','Video')){
     @{schemaVersion=1;image='external-image';externalSource=@{kind=$kind;path=(Join-Path $fixture 'deleted-media');size=10;sha256=('a'*64)}}|ConvertTo-Json|Set-Content (Join-Path $fixture 'active-theme/theme.json') -Encoding UTF8
+    $before=Test-DreamSkinPaused $fixture
+    $AutomaticConnection=$true
+    & ([scriptblock]::Create($guard.Extent.Text.Replace('exit 0','return')))
+    if((Test-DreamSkinPaused $fixture) -ne $before -or $script:opened -ne $script:results){throw 'An automatic source check opened Codex or changed the user pause'}
+    $AutomaticConnection=$false
     & ([scriptblock]::Create($guard.Extent.Text.Replace('exit 0','return')))
     if(-not (Test-DreamSkinPaused $fixture)){throw 'Invalid source did not disable wallpaper restoration'}
   }
-  if($script:opened -ne 2 -or $script:results -ne 2){throw 'Missing source did not use normal Codex launch'}
+  if($script:opened -ne 2 -or $script:results -ne 2 -or $script:deferred -ne 2){throw 'Missing source did not use normal Codex launch'}
   # Saving a setting, a backup or a sync program holds theme.json for a moment. That says
   # nothing about the source, but a file that stays unreadable still opens the original look.
   $theme=Join-Path $fixture 'active-theme/theme.json'

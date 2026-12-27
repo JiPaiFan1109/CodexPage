@@ -430,11 +430,9 @@ function Initialize-DynamicStudioControls {
   $c.ImportButton.Add_Click({Switch-DynamicStudioMenu Import})
   $c.ImportImageButton.Add_Click({Show-DynamicStudioImport Image})
   $c.ImportVideoButton.Add_Click({Show-DynamicStudioImport Video})
-  $importCode={param($sender,$e)
+  $c.HeaderImportCodeButton.Add_Click({param($sender,$e)
     if($sender.IsEnabled -and (Test-DynamicImportReady)){Invoke-DynamicWorkAction Adopt -Prefill (Get-DynamicClipboardCode)}
-  }
-  $c.HeaderImportCodeButton.Add_Click($importCode)
-  $c.ImportCodeButton.Add_Click($importCode)
+  })
   $c.DropTile.Add_Click({Show-DynamicStudioImport Any})
   # The card covers part of the list. Keep turning pages with the wheel there.
   $c.DropTile.Add_PreviewMouseWheel({param($sender,$e)

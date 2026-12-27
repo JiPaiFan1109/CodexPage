@@ -15,11 +15,12 @@ try {
   $engine=Join-Path $root 'engine/scripts'
   [void][IO.Directory]::CreateDirectory($engine)
   $fixture=@'
-param([switch]$PromptRestart,[string]$ResultToken,[switch]$ConnectionOnly,[switch]$AutomaticConnection)
+param([switch]$PromptRestart,[string]$ResultToken,[switch]$ConnectionOnly,[switch]$AutomaticConnection,[switch]$FromManager)
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Start-Sleep -Milliseconds 350
 $mode=[IO.File]::ReadAllText((Join-Path $root 'fixture-mode'))
 if($mode -eq 'progress'){
+  if(!$FromManager){throw 'Interactive engine lost its manager window'}
   function Wait-Stage($percent) {
     $deadline=[datetime]::UtcNow.AddSeconds(15)
     while(![IO.File]::Exists((Join-Path $root "seen-$percent"))){
@@ -27,6 +28,12 @@ if($mode -eq 'progress'){
       Start-Sleep -Milliseconds 50
     }
   }
+  Write-Host '@apply:session'
+  Wait-Stage 50
+  Write-Host '@apply:confirm'
+  Wait-Stage 52
+  Write-Host '@apply:restart'
+  Wait-Stage 53
   Write-Host '@apply:video'
   Wait-Stage 60
   $log=Join-Path $root 'injector.log'
@@ -40,14 +47,17 @@ if($mode -eq 'progress'){
 }
 if($mode -eq 'missing'){exit 7}
 if($mode -eq 'deferred'){
-  if($PromptRestart -or !$AutomaticConnection -or !$ConnectionOnly){throw 'Unexpected automatic launch policy'}
+  if($FromManager -or $PromptRestart -or !$AutomaticConnection -or !$ConnectionOnly){throw 'Unexpected automatic launch policy'}
   $json=@{schemaVersion=1;token=$ResultToken;outcome='failure';category='restart-required';appearanceRecovery='retained'}|ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path $root ('.start-result-'+$ResultToken+'.json')),$json)
   exit 0
 }
 if(!$PromptRestart -or $AutomaticConnection){throw 'Explicit requests must keep consent'}
 $outcome='success';$category='none'
-if($mode -eq 'cancelled'){$outcome='failure';$category='cancelled'}
+if($mode -eq 'cancelled'){
+  Write-Host '@confirm:timeout'
+  $outcome='failure';$category='cancelled'
+}
 if($mode -eq 'failure'){$outcome='failure';$category='cdp-launch-failed'}
 if($mode -like 'pending*'){$outcome='pending'}
 if($mode -like 'sign-in*'){$outcome='pending';$category='sign-in-required'}
@@ -74,13 +84,14 @@ exit 0
   if(@(Get-ChildItem $root -Filter '.start-result-*.json').Count -ne 2){throw 'Successful switches unexpectedly triggered a rollback apply'}
   'PASS earth to campfire persists through startup initialization without rollback'
   [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'progress')
+  $script:DynamicManagerRequest=@{PromptStatus=$null}
   $events=[Collections.Generic.List[string]]::new()
   Invoke-DynamicEngine -StateRoot $root -Report {
     param($value)
     $events.Add($value)
     if($value -match '^@stage:(\d+)$'){[IO.File]::WriteAllText((Join-Path $root ('seen-'+$Matches[1])), '')}
   }
-  if(($events -like '@stage:*') -join ',' -ne '@stage:60,@stage:68,@stage:86,@stage:92'){
+  if(($events -like '@stage:*') -join ',' -ne '@stage:50,@stage:52,@stage:53,@stage:60,@stage:68,@stage:86,@stage:92'){
     throw "Wrong progress, stale watcher, partial line or early success: $($events -join ', ')"
   }
   'PASS live progress survives redirected output and ignores stale or incomplete records'
@@ -100,9 +111,11 @@ exit 0
     if($mode -eq 'cancelled' -and -not(Test-DynamicOperationCancelled $failure.Exception)){throw 'Lost cancellation semantics'}
     "PASS $mode"
   }
+  if($script:DynamicManagerRequest.PromptStatus -ne 'timeout'){throw 'Lost timeout feedback after cancelled apply'}
   if((Invoke-DynamicEngine -StateRoot $root -Restore) -ne $false){throw 'Cancelled restore was not preserved'}
   [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'pending-connect')
   Invoke-DynamicEngine -StateRoot $root -ConnectionOnly
+  if($script:DynamicManagerRequest.PromptStatus){throw 'Stale cancellation feedback was reused'}
   [IO.File]::WriteAllText((Join-Path $root 'fixture-mode'),'pending')
   foreach($restore in @($false,$true)){
     $failure=$null

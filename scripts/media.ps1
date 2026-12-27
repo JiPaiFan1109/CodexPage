@@ -262,7 +262,8 @@ function Invoke-DynamicBackgroundTransaction {
     $hadVideo = Test-Path -LiteralPath $video
     if ($hadActive) { Copy-Item -LiteralPath $active -Destination (Join-Path $backup 'active-theme') -Recurse }
     if ($hadVideo) { Copy-Item -LiteralPath $video -Destination (Join-Path $backup 'video-theme.json') }
-    if ((Get-Item -LiteralPath $Prepared.Path).Length -ne $Prepared.Size -or (Get-FileHash -LiteralPath $Prepared.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Prepared.Sha256) { throw '准备好的媒体已改变，请重新选择。' }
+    if ((Get-Item -LiteralPath $Prepared.Path).Length -ne $Prepared.Size -or (Get-DynamicImportHash $Prepared.Path -Applying) -ne $Prepared.Sha256) { throw '准备好的媒体已改变，请重新选择。' }
+    if($script:DynamicManagerRequest.Cancel){throw [OperationCanceledException]::new('已取消应用壁纸。')}
     $mutating = $true
     $theme=$null
     if($Prepared.Kind -eq 'Image' -and $null -ne $Prepared.ImageOpacity){
@@ -299,6 +300,10 @@ function Invoke-DynamicBackgroundTransaction {
   } finally { Exit-DreamSkinOperationLock -Mutex $lock }
   try { & $Apply } catch {
     $failure = $_
+    if($script:DynamicManagerRequest.ExitUncertain){
+      # Keep the snapshot while a live writer may still own this transaction.
+      throw $failure
+    }
     # A start from the shortcut can hold the lock for half a minute.
     try { $lock = Enter-DreamSkinOperationLock -TimeoutMilliseconds 60000 } catch {
       # Keep $backup: it is the only copy of the previous wallpaper. The new one is still
@@ -319,8 +324,19 @@ function Invoke-DynamicBackgroundTransaction {
     # Consent was refused, or Codex did not close, before the engine changed the running session.
     # Or Windows does not let it open Codex, and would not for the previous wallpaper either.
     # Restoring its files is sufficient; applying again would ask to restart twice.
-    if((Test-DynamicOperationCancelled $failure.Exception) -or $failure.Exception.Message -match 'codex-close-failed|cdp-direct-access-denied'){throw $failure}
-    try { & $Apply } catch { throw "新背景应用失败：$failure；旧配置已恢复，但重新应用失败：$_。请使用打开 Codex 重试。" }
+    if((Test-DynamicOperationCancelled $failure.Exception) -or $failure.Exception -is [TimeoutException] -or
+        $failure.Exception.Message -match 'codex-close-failed|cdp-direct-access-denied'){throw $failure}
+    try { & $Apply } catch {
+      # A second attempt is only for displaying the already restored files.
+      # Never present a timeout here as a successful cancel of the original change.
+      if($script:DynamicManagerRequest.PromptStatus -eq 'timeout' -or $_.Exception -is [TimeoutException]){
+        if($script:DynamicManagerRequest.ExitUncertain){throw}
+        $recovery=[InvalidOperationException]::new("旧配置已恢复，但重新应用失败：$_")
+        $recovery.Data['UserMessageCode']=if($script:DynamicManagerRequest.PromptStatus -eq 'timeout'){'B16-recovery'}else{'B15-recovery'}
+        throw $recovery
+      }
+      throw "新背景应用失败：$failure；旧配置已恢复，但重新应用失败：$_。请使用打开 Codex 重试。"
+    }
     throw $failure
   }
   Remove-DynamicRollbackSnapshot -Backup $backup -Root $root
@@ -328,36 +344,120 @@ function Invoke-DynamicBackgroundTransaction {
 
 function Update-DynamicApplyProgress {
   param([hashtable]$Tracker, [scriptblock]$Report)
-  if (!$Tracker.Watcher) {
-    $record = Read-DreamSkinProgressMarker $Tracker.Output '@apply:(session|prepare|video|verify|watch:([0-9]+))'
-    if (!$record) { return }
-    switch ($record.Groups[1].Value) {
-      'session' { $next=50; $label='正在检查 Codex 窗口…' }
-      'prepare' { $next=55; $label='正在切换壁纸…' }
-      'video'   { $next=60; $label='正在准备视频…' }
-      'verify'  { $next=90; $label='正在检查壁纸显示…' }
-      default   { $Tracker.Watcher=$record.Groups[2].Value }
+  # A second question can follow a restart or video verification. Its caption
+  # replaces the previous one even though the percentage must not go back.
+  $record=Read-DreamSkinProgressMarker $Tracker.Output '@apply:(session|confirm|confirmRestore|confirmClose|restart|connect|restore|declined|prepare|video|verify|watch:([0-9]+))'
+  if($record){
+    $phase=$record.Groups[1].Value
+    $Tracker.Watcher=$record.Groups[2].Value
+    $Tracker.Phase=if($Tracker.Watcher){'watch'}else{$phase}
+  }elseif(!$Tracker.Watcher){return}
+  switch($Tracker.Phase){
+    'session'        { $next=50; $label='正在检查 Codex 窗口…' }
+    'confirm'        { $next=52; $label='等待确认是否重启 Codex…' }
+    'confirmRestore' { $next=52; $label='等待确认是否恢复原始外观…' }
+    'confirmClose' { $next=52; $label='等待确认是否关闭 Codex…' }
+    'restart'        { $next=53; $label='正在重启 Codex…' }
+    'connect'        { $next=54; $label='正在建立壁纸连接…' }
+    'restore'        { $next=55; $label='正在恢复原始外观…' }
+    'declined'       { $next=52; $label='正在结束本次操作…' }
+    'prepare'        { $next=55; $label='正在切换壁纸…' }
+    'video'          { $next=60; $label='正在准备视频…' }
+    'verify'         { $next=90; $label='正在检查壁纸显示…' }
+    'watch' {
+      $next=62; $label='正在加载视频…'
+      $transfer=Read-DreamSkinVideoProgress $Tracker.Video $Tracker.Watcher
+      if($transfer){
+        $percent=$transfer.Percent
+        switch($transfer.Phase){
+          'read'     { $next=63+[int][Math]::Floor(10*$percent/100); $label='正在读取视频…' }
+          'upload'   { $next=74+[int][Math]::Floor(16*$percent/100); $label='正在传输视频…' }
+          'attached' { $next=92; $label='正在检查视频播放…' }
+        }
+      }elseif($Tracker.Previous -eq 'watch'){return}
     }
+    default {return}
   }
-  if ($Tracker.Watcher) {
-    # Only this attempt's engine can identify the current watcher. Never use
-    # an earlier transfer or a background monitor's progress as a success signal.
-    $next=62; $label='正在加载视频…'
-    $record = Read-DreamSkinVideoProgress $Tracker.Video $Tracker.Watcher
-    if ($record) {
-      $percent = $record.Percent
-      switch ($record.Phase) {
-        'read'     { $next=63+[int][Math]::Floor(10*$percent/100); $label='正在读取视频…' }
-        'upload'   { $next=74+[int][Math]::Floor(16*$percent/100); $label='正在传输视频…' }
-        'attached' { $next=92; $label='正在检查视频播放…' }
+  $changed=$Tracker.Phase -ne $Tracker.Previous
+  $Tracker.Previous=$Tracker.Phase
+  if($next -gt $Tracker.Last -or $changed){
+    if($Tracker.Idle){$Tracker.Idle.Restart()}
+    if($next -gt $Tracker.Last){
+      $Tracker.Last=$next
+      if($Report){& $Report ('@stage:'+$next)}
+    }
+    if($Report){& $Report $label}
+  }
+}
+
+# Bounded by both a per-phase inactivity limit and one clock shared by the
+# original attempt and any recovery. Logging is never evidence of success.
+function Get-DynamicEngineDeadline {
+  param([string]$Phase,[double]$IdleSeconds,[double]$TotalSeconds)
+  if($TotalSeconds -ge 600){return 'B15-total'}
+  switch($Phase){
+    {$_ -in 'confirm','confirmRestore','confirmClose'} {if($IdleSeconds -ge 140){return 'B15-prompt'};return}
+    {$_ -in 'restart','connect'} {if($IdleSeconds -ge 150){return 'B15-connect'};return}
+    {$_ -in 'prepare','video','watch','verify'} {if($IdleSeconds -ge 210){return 'B15-media'};return}
+    'restore' {if($IdleSeconds -ge 150){return 'B15-restore'};return}
+    default {if($IdleSeconds -ge 90){return 'B15-check'}}
+  }
+}
+
+function New-DynamicEngineTimeout {
+  param([string]$Code)
+  $errorObject=[TimeoutException]::new("CodexPage operation timed out ($Code).")
+  $errorObject.Data['UserMessageCode']=$Code
+  return $errorObject
+}
+
+function Wait-DynamicEngineProcess {
+  param([Diagnostics.Process]$Process,[hashtable]$Tracker,[scriptblock]$Report,$Request,$DeadlineSignal)
+  $null=$Process.Handle
+  $poll=0
+  $stop=$null
+  $reason=$null
+  while(!$Process.WaitForExit(100)){
+    if(!$stop -and ($Report -or $Request) -and ($poll++ % 3) -eq 0){
+      if($Request.CanCancel -and (Read-DreamSkinProgressMarker $Tracker.Output '@manager:commit')){
+        $Request.CanCancel=$false
+      }
+      Update-DynamicApplyProgress $Tracker $Report
+    }
+    if($Request -and !$stop){
+      if(!$Request.Cancel){
+        $reason=Get-DynamicEngineDeadline $Tracker.Phase $Tracker.Idle.Elapsed.TotalSeconds $Request.Clock.Elapsed.TotalSeconds
+      }
+      if($Request.Cancel -or $reason){
+        $Request.CanCancel=$false
+        $DeadlineSignal.Set()|Out-Null
+        $stop=[Diagnostics.Stopwatch]::StartNew()
+        if($Report){
+          if($reason){& $Report '等待超时，正在安全结束操作…'}
+          else{& $Report '正在取消操作…'}
+        }
       }
     }
+    if($stop -and $stop.Elapsed.TotalSeconds -ge $(if($reason){8}else{1.5})){
+      # The only process we can stop is this invocation's pinned PowerShell
+      # child. Never stop a process by name, its descendants or a Codex window.
+      try {
+        if(!$Process.HasExited){$Process.Kill()}
+      } catch {
+        if(!$Process.HasExited){$Request.ExitUncertain=$true}
+      }
+      if(!$Process.WaitForExit(5000)){
+        $Request.ExitUncertain=$true
+        throw (New-DynamicEngineTimeout 'B15-running')
+      }
+      $Request.ExitUncertain=$false
+      break
+    }
+    if([Environment]::UserInteractive -and ('System.Windows.Forms.Application' -as [type])){[Windows.Forms.Application]::DoEvents()}
   }
-  if ($next -gt $Tracker.Last) {
-    $Tracker.Last = $next
-    & $Report ('@stage:' + $next)
-    & $Report $label
-  }
+  $Process.Refresh()
+  if($Request.Cancel){throw [OperationCanceledException]::new('已取消本次操作。')}
+  if($reason){return $reason}
 }
 
 function Invoke-DynamicEngine {
@@ -370,7 +470,13 @@ function Invoke-DynamicEngine {
   $arguments = @('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(ConvertTo-DreamSkinProcessArgument (Join-Path $script:DynamicInstallRoot ('engine/scripts/' + $name))))
   $token = [guid]::NewGuid().ToString('N')
   if($AutomaticConnection){$arguments += '-AutomaticConnection'}
-  else{$arguments += '-PromptRestart'}
+  else{
+    $arguments += '-PromptRestart'
+    if($script:DynamicManagerRequest){
+      $script:DynamicManagerRequest.PromptStatus=$null
+      $arguments += '-FromManager'
+    }
+  }
   $arguments += @('-ResultToken', $token)
   if($ConnectionOnly){$arguments += '-ConnectionOnly'}
   $logs = Join-Path $StateRoot 'logs'
@@ -378,31 +484,74 @@ function Invoke-DynamicEngine {
   [void][IO.Directory]::CreateDirectory($logs)
   $attempt = 'manager-' + $token
   $outputPath = Join-Path $logs ($attempt + '-output.log')
-  $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden -PassThru `
-    -RedirectStandardOutput $outputPath `
-    -RedirectStandardError (Join-Path $logs ($attempt + '-error.log'))
-  # Windows PowerShell 5.1 can lose ExitCode for redirected Start-Process
-  # children unless the handle is retained before they exit. A null code
-  # otherwise rejects a verified success and rolls the wallpaper back.
-  $null = $process.Handle
-  $tracker = @{ Output=$outputPath; Video=(Join-Path $StateRoot 'injector.log'); Last=0 }
-  $poll = 0
-  while (-not $process.HasExited) {
-    if ($Report -and $tracker.Last -lt 92 -and ($poll++ % 3) -eq 0) { Update-DynamicApplyProgress $tracker $Report }
-    if ([Environment]::UserInteractive -and ('System.Windows.Forms.Application' -as [type])) { [Windows.Forms.Application]::DoEvents() }
-    Start-Sleep -Milliseconds 100
+  $request=$script:DynamicManagerRequest
+  $gate=$signal=$process=$deadline=$null
+  try {
+    if($request){
+      if(!$request.Clock){$request.Clock=[Diagnostics.Stopwatch]::StartNew()}
+      $created=$false
+      $signal=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,"Local\CodexPage.Deadline.$token",[ref]$created)
+      if(!$created){throw 'Duplicate engine deadline handle.'}
+      if(!$AutomaticConnection){
+        $gate=[Threading.Semaphore]::new(1,1,"Local\CodexPage.Apply.$token",[ref]$created)
+        if(!$created){throw 'Duplicate engine request handle.'}
+      }
+      [Threading.Monitor]::Enter($request.SyncRoot)
+      try {
+        if($request.Detached -or $request.Cancel){throw [OperationCanceledException]::new('已取消本次操作。')}
+        if($request.Clock.Elapsed.TotalSeconds -ge 600){throw (New-DynamicEngineTimeout 'B15-total')}
+        $request.Gate=$gate
+        $request.Started=$true
+      } finally {[Threading.Monitor]::Exit($request.SyncRoot)}
+    }
+    $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden -PassThru `
+      -RedirectStandardOutput $outputPath `
+      -RedirectStandardError (Join-Path $logs ($attempt + '-error.log'))
+    # Keep the exact handle live until the exit code has been read (Windows PowerShell 5.1).
+    $tracker=@{Output=$outputPath;Video=(Join-Path $StateRoot 'injector.log');Last=0;Phase='session';Idle=[Diagnostics.Stopwatch]::StartNew()}
+    $deadline=Wait-DynamicEngineProcess $process $tracker $Report $request $signal
+    $exitCode=$process.ExitCode
+  } finally {
+    if($request){
+      [Threading.Monitor]::Enter($request.SyncRoot)
+      try {$request.CanCancel=$false;$request.Gate=$null}
+      finally {[Threading.Monitor]::Exit($request.SyncRoot)}
+    }
+    if($gate){$gate.Dispose()}
+    if($signal){$signal.Dispose()}
+    if($process){$process.Dispose()}
   }
-  $process.WaitForExit(); $process.Refresh()
   # The engine writes a bounded result even when its process exits unsuccessfully.
   # Read it first so the manager can explain the cause instead of showing only an exit code.
   try { $result = Read-DreamSkinStartResult -StateRoot $StateRoot -Token $token } catch {
-    if($Restore){throw "恢复未完成：restore-result-missing ($($process.ExitCode))"}
-    if($process.ExitCode -ne 0){throw "应用操作失败（退出码 $($process.ExitCode)）。请查看安装目录中的日志。"}
+    if($deadline){throw (New-DynamicEngineTimeout $deadline)}
+    if($Restore){throw "恢复未完成：restore-result-missing ($($exitCode))"}
+    if($exitCode -ne 0){throw "应用操作失败（退出码 $($exitCode)）。请查看安装目录中的日志。"}
     throw
   }
-  if ($AutomaticConnection -and $process.ExitCode -eq 0 -and $result.outcome -eq 'failure' -and
+  # Only a clean exit can turn a result into success. A child that wrote
+  # its result but had to be stopped is still a timeout, not a reason to
+  # launch the engine again. A completed restore has its own checks below.
+  if($deadline -and ($exitCode -ne 0 -or $result.outcome -eq 'failure') -and
+      !($Restore -and $result.appearanceRecovery -eq 'restored')){
+    throw (New-DynamicEngineTimeout $deadline)
+  }
+  if ($AutomaticConnection -and $exitCode -eq 0 -and $result.outcome -eq 'failure' -and
       $result.category -in @('restart-required','superseded') -and $result.appearanceRecovery -eq 'retained') {return $false}
-  if ($Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled' -and $process.ExitCode -eq 0) { return $false }
+  # The rollback prompt reports codex-close-failed rather than cancelled.
+  # The marker may clarify that verified failure, never change its outcome.
+  if ($request -and $result.outcome -eq 'failure' -and $result.category -in 'cancelled','codex-close-failed') {
+    $reason=Read-DreamSkinProgressMarker $outputPath '@confirm:(timeout|unavailable|busy)'
+    if($reason){
+      $request.PromptStatus=$reason.Groups[1].Value
+      if($result.category -eq 'codex-close-failed'){
+        $failure=[InvalidOperationException]::new("codex-close-failed ($($request.PromptStatus))")
+        $failure.Data['UserMessageCode']=if($request.PromptStatus -eq 'timeout'){'B16-timeout'}else{'B16-prompt'}
+        throw $failure
+      }
+    }
+  }
+  if ($Restore -and $result.outcome -eq 'failure' -and $result.category -eq 'cancelled' -and $exitCode -eq 0) { return $false }
   if ($Restore -and $null -ne $RestoreStatus -and $result.outcome -eq 'failure' -and
     $result.category -in @('restore-relaunch-failed','restore-session-uncertain') -and $result.appearanceRecovery -eq 'restored' -and
     (Test-DreamSkinPaused -StateRoot $StateRoot) -and
@@ -419,12 +568,12 @@ function Invoke-DynamicEngine {
   }
   # Nobody is signed in to Codex: what was chosen stays, and appears after that.
   $signIn = $result.category -eq 'sign-in-required' -and -not $Restore
-  if ($result.outcome -eq 'pending' -and ($ConnectionOnly -or $signIn) -and $process.ExitCode -eq 0) { return }
+  if ($result.outcome -eq 'pending' -and ($ConnectionOnly -or $signIn) -and $exitCode -eq 0) { return }
   if ($result.outcome -ne 'success') {
     if ($Restore) { throw ('恢复未完成：' + $result.category) }
     throw ('应用失败：' + $result.category)
   }
-  if ($Restore -and $process.ExitCode -ne 0) { throw "恢复未完成：restore-exit ($($process.ExitCode))" }
-  if ($process.ExitCode -ne 0) { throw "应用操作失败（退出码 $($process.ExitCode)）。请查看安装目录中的日志。" }
+  if ($Restore -and $exitCode -ne 0) { throw "恢复未完成：restore-exit ($($exitCode))" }
+  if ($exitCode -ne 0) { throw "应用操作失败（退出码 $($exitCode)）。请查看安装目录中的日志。" }
   if ($Restore) { return $true }
 }

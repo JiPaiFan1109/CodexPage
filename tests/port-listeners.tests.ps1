@@ -6,6 +6,7 @@ function Get-NetTCPConnection {throw 'NetTCPIP provider is unavailable'}
 function Get-CimInstance {throw 'CIM provider is unavailable'}
 $self=[Diagnostics.Process]::GetCurrentProcess()
 $codex=[pscustomobject]@{Executable=$self.MainModule.FileName}
+$parent=[pscustomobject]@{ProcessId=$PID;CreationDate=$self.StartTime}
 $self.Dispose()
 foreach($address in @('127.0.0.1','::1','0.0.0.0','::')){
   $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse($address),0)
@@ -18,6 +19,9 @@ foreach($address in @('127.0.0.1','::1','0.0.0.0','::')){
     Assert (-not (Test-DreamSkinPortAvailable $port)) 'An occupied port was considered available'
     $expected=$address -in @('127.0.0.1','::1')
     Assert ((Test-DreamSkinCodexPortOwner $port $codex) -eq $expected) 'Loopback ownership check accepted a wildcard listener or rejected its correct owner'
+    Assert ((Test-DreamSkinCodexPortOwner $port $codex -ExpectedProcess $parent) -eq $expected) 'Process-bound listener check failed'
+    $prior=[pscustomobject]@{ProcessId=$PID;CreationDate=$parent.CreationDate.AddSeconds(-1)}
+    Assert (!(Test-DreamSkinCodexPortOwner $port $codex -ExpectedProcess $prior)) 'Wrong process start time accepted'
     Assert (-not (Test-DreamSkinCodexPortOwner $port ([pscustomobject]@{Executable='C:\unrelated.exe'}))) 'Wrong executable was accepted'
     Assert ((Test-DreamSkinCodexPortOwner $port $codex -PreserveProcessIds @(4)) -eq $expected) 'Keeping another process changed the owner'
     Assert (-not (Test-DreamSkinCodexPortOwner $port $codex -PreserveProcessIds @(4,$PID))) 'The port of a process that is kept counted as the one to wait for'

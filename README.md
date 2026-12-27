@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe"><strong>下载 Windows 版</strong></a>
   · <a href="README.en.md">English</a>
+  · <a href="docs/minecodex/quick-start.md">图文教程</a>
   · <a href="CHANGELOG.md">更新记录</a>
 </p>
 <p align="center">
@@ -69,7 +70,7 @@
 
 <p align="center">
   <a href="docs/images/creations-4.4.png"><img src="docs/images/creations-4.4.png" width="49%" alt="在「我的创作」点大图右上角的「分享 CodexPage 码」"></a>
-  <a href="docs/images/import-4.4.png"><img src="docs/images/import-4.4.png" width="49%" alt="在「导入」菜单点第一行的「导入 CodexPage 码」"></a>
+  <a href="docs/images/import-4.4.png"><img src="docs/images/import-4.4.png" width="49%" alt="点击标题栏的「导入 CodexPage 码」后，核对作品码并确认导入"></a>
 </p>
 
 生成码时会上传主题和素材，**拿到码的人都能下载**。分享前请检查是否含有私人信息。待办内容只保存在本机。
@@ -80,6 +81,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
+| 2026-12-27 | [4.4.1](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.1) | 改善自动重连和重启提示，支持切换前取消，精简导入菜单。 |
 | 2026-12-26 | [4.4.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.0) | 新增 CodexPage 码导入和分享按钮，更新日夜外观和编辑工具栏，改善窗口唤起并降低空闲占用 |
 | 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | 支持 Codex 26.1218 的新界面，更多打开方式都能显示壁纸，编辑器自动保存，导入和分享可以取消 |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | 打开 Codex 更快，支持 26.1215 的新界面，浅色外观更清楚，图片和视频可以拖放导入 |
@@ -96,7 +98,7 @@
 | 2026-11-12 | [3.8.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.8.0) | 改进操作提示和失败重试 |
 | 2026-11-09 | [3.7.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v3.7.0) | 新增动态缩略图和三款视频壁纸 |
 
-[4.4.0 发布说明](docs/releases/v4.4.0.md) · [完整更新记录](CHANGELOG.md)
+[4.4.1 发布说明](docs/releases/v4.4.1.md) · [完整更新记录](CHANGELOG.md)
 
 ## 素材与常见问题
 
@@ -124,7 +126,7 @@
 - **找不到 Codex？**　确认当前 Windows 账户已安装 Microsoft Store 版 Codex。然后点左下角的 Codex 图标 →「选择文件」，手动选择平时打开 Codex 的快捷方式，或 Codex 安装文件夹里的 `ChatGPT.exe`。
 - **壁纸没有显示？**　如果管理器显示「等待进入主界面」，请先登录 Codex 并完成欢迎步骤，无需重新应用壁纸。其他情况下，请重新应用壁纸，保存工作后再打开 Codex。若仍未生效，请[提交问题](https://github.com/JiPaiFan1109/CodexPage/issues)，附上两个应用的版本号和遮去隐私的截图。
 - **主题无法下载或分享？**　下载、导入和分享需要联网。安装版无需填写上传钥匙，分享的素材合计不超过 100 MiB。已下载的主题可离线编辑。
-- **怎样完全退出 Codex？**　新版 Codex 关闭窗口后仍在后台运行。右键点击任务栏右下角的 Codex 图标，选择菜单最后一项退出。
+- **提示“当前窗口未连接”怎么办？**　可以继续使用当前窗口。任务完成后，右键单击任务栏右下角的 Codex 图标，完全退出 Codex，再从常用入口打开。只关窗口时，Codex 可能仍在后台运行。也可点击 CodexPage 左下角的连接图标，需要重启时会先请你确认。
 - **编辑器打不开？**　检查 Microsoft Edge WebView2 运行时是否已安装。
 
 ## 技术说明与源码构建

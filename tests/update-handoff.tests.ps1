@@ -53,7 +53,9 @@ try{
     $ui.UpdateAsync=$ui.UpdateWorker.BeginInvoke()
     Assert ($ui.UpdateAsync.AsyncWaitHandle.WaitOne(10000)) 'Fixture worker timeout'
     [IO.File]::WriteAllText($ready,'old')
+    $ui.MonitorRequest=@{Active=$true}
     Complete-DynamicUpdateWork
+    Assert (!$ui.MonitorRequest.Active) 'The update helper raced an outstanding monitor wake'
     if($script:mode -in 'late-ready','cancel','stop-pending','stop-failure','early-exit'){
       Assert ($ui.Busy -and $ui.UpdateHandoff -and $ui.UpdateTimer.IsEnabled -and !$script:closed) 'Waiting state lost'
       Assert ($ui.ReadyUpdateStage -eq $stage) 'Verified download must reach the helper'

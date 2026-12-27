@@ -40,17 +40,16 @@ try{
   $c.HeroShareButton.Visibility='Visible'
   $c.HeroTitle.Text='星夜'+('远方的灯塔和夜航的帆船'*5)
   $c.ImportPanel.Visibility='Visible'
+  $entries=$c.ImportPanel.Child.Children
+  Assert ($entries.Count -eq 3 -and $entries[0] -eq $c.ImportImageButton -and $entries[1] -eq $c.ImportVideoButton -and
+    $entries[2] -is [Windows.Controls.Border] -and $entries[2].IsAncestorOf($c.ImportDropNote)) 'Import must start with image and video, followed only by the drop hint'
+  Assert ($c.ImportButton.ToolTip -notmatch 'CodexPage' -and $c.HeaderImportCodeButton.Content -ceq '导入 CodexPage 码') 'Keep code import on the title bar only'
   function TicketBounds($element){
     $element.TransformToAncestor($window.Content).TransformBounds([Windows.Rect]::new(0,0,$element.ActualWidth,$element.ActualHeight))
   }
   function Get-TicketLabels($button){
     $slot=$button.Template.FindName('ButtonContent',$button)
-    if($button.Content -is [string]){
-      [Windows.Media.VisualTreeHelper]::GetChild($slot,0)
-    }else{
-      Assert ($button.Content.Children[0].Text -ceq '导入 CodexPage 码' -and $button.Content.Children[1].Text -ceq '把朋友的作品保存到「我的创作」') 'Import ticket copy'
-      $button.Content.Children
-    }
+    [Windows.Media.VisualTreeHelper]::GetChild($slot,0)
   }
   function Assert-TicketText($button){
     $paper=$button.Template.FindName('TicketPaper',$button)
@@ -72,7 +71,7 @@ try{
         $bounds.Top -ge 0 -and $bounds.Bottom -le $paper.ActualHeight) ('Clipped glyphs: '+$button.Name)
     }
   }
-  $tickets=$c.HeaderImportCodeButton,$c.HeroShareButton,$c.ImportCodeButton
+  $tickets=$c.HeaderImportCodeButton,$c.HeroShareButton
   $window.Content.UpdateLayout()
   foreach($dpi in 1.0,1.25,1.5,2.0){
     [Windows.Media.VisualTreeHelper]::SetRootDpi($window.Content,[Windows.DpiScale]::new($dpi,$dpi))
@@ -97,9 +96,11 @@ try{
       Assert ([math]::Abs($share.Right-$nav.Right) -lt 0.1 -and [math]::Abs(($share.Top-$hero.Top)-($hero.Bottom-$nav.Bottom)) -lt 0.1 -and
         $share.Right -lt $hero.Right -and $share.Bottom -lt $nav.Top -and (TicketBounds $c.HeroTitle).Right -lt $share.Left -and
         $c.HeroTitle.TextTrimming -eq 'CharacterEllipsis' -and $c.HeroTitle.ToolTip -ceq $c.HeroTitle.Text) 'Share overlaps the title or misses navigation inset'
-      $panel=TicketBounds $c.ImportPanel;$ticket=TicketBounds $c.ImportCodeButton
-      Assert ($panel.Bottom -lt $size[1] -and $panel.Top -gt $import.Bottom -and $ticket.Left -gt $panel.Left -and $ticket.Right -lt $panel.Right -and
-        $ticket.Bottom -lt (TicketBounds $c.ImportImageButton).Top -and (TicketBounds $c.ImportImageButton).Bottom -le (TicketBounds $c.ImportVideoButton).Top+0.01) 'Menu order or clipping'
+      $panel=TicketBounds $c.ImportPanel;$image=TicketBounds $c.ImportImageButton;$video=TicketBounds $c.ImportVideoButton
+      $hint=TicketBounds $c.ImportDropNote
+      Assert ($panel.Bottom -lt $size[1] -and $panel.Top -gt $import.Bottom -and $image.Top -gt $panel.Top -and
+        $image.Left -gt $panel.Left -and $image.Right -lt $panel.Right -and $image.Bottom -le $video.Top+0.01 -and
+        $video.Bottom -lt $hint.Top -and $hint.Bottom -lt $panel.Bottom) 'Menu order or clipping'
       foreach($button in $tickets){Assert-TicketText $button}
     }
   }

@@ -38,17 +38,17 @@ try{
   $ui.Selected=$works[0]
   foreach($blocked in 'UpdateClosing','Busy'){
     $ui[$blocked]=$true;Update-DynamicManagerButtons
-    foreach($name in 'ImportButton','HeaderImportCodeButton','ImportCodeButton','HeroShareButton','ContextShareButton'){
+    foreach($name in 'ImportButton','HeaderImportCodeButton','HeroShareButton','ContextShareButton'){
       Assert (!$c[$name].IsEnabled) ("$name enabled during $blocked")
     }
     $ui[$blocked]=$false
   }
   $ui.PrepareOnly=$true;Update-DynamicManagerButtons
-  Assert ($c.HeroShareButton.IsEnabled -and $c.ContextShareButton.IsEnabled -and $c.ImportCodeButton.IsEnabled -and $c.HeaderImportCodeButton.IsEnabled) 'Tickets disabled in prepare-only mode'
+  Assert ($c.HeroShareButton.IsEnabled -and $c.ContextShareButton.IsEnabled -and $c.HeaderImportCodeButton.IsEnabled) 'Tickets disabled in prepare-only mode'
   $ui.PrepareOnly=$false;$ui.Selected=$photo;Update-DynamicManagerButtons
 
   $look='MineNavButton','FavoriteNavButton','DownloadedNavButton','ThemesTab','CreationsTab','AllFilter','ThemeFilter','ImageFilter','VideoFilter','WallpaperList','SortButton','DensityButton','GallerySearch','NextPageButton','PreviousItemButton','NextItemButton','PreviewButton','ContextPreviewButton'
-  $change='ApplyButton','ContextApplyButton','PreviewApplyButton','DeleteButton','RenameButton','ImportButton','HeaderImportCodeButton','ImportImageButton','ImportVideoButton','DropTile','NewWorkButton','ImportCodeButton','ContextCopyButton','RestoreButton','OpenButton','PauseButton','ClearWorkButton','WallpaperOpacitySlider'
+  $change='ApplyButton','ContextApplyButton','PreviewApplyButton','DeleteButton','RenameButton','ImportButton','HeaderImportCodeButton','ImportImageButton','ImportVideoButton','DropTile','NewWorkButton','ContextCopyButton','RestoreButton','OpenButton','PauseButton','ClearWorkButton','WallpaperOpacitySlider'
   foreach($operation in 'Open','Refresh'){
     $ui.Busy=$true;$ui.PendingOperation=$operation;Update-DynamicManagerButtons
     foreach($name in $look){Assert $c[$name].IsEnabled ("$name is blocked during $operation")}
@@ -114,7 +114,7 @@ try{
   Complete-DynamicManagerWork
   Assert (!$ui.Busy -and $ui.PageIndex -eq 1 -and $ui.Selected.Id -eq $items[9].Id) 'The finished connection moved the user elsewhere'
   Assert ($c.ApplyButton.IsEnabled -and $c.ImportButton.IsEnabled -and $c.ImportButton.ToolTip -match 'Ctrl\+V') 'Actions stayed locked after connecting'
-  Assert (!$c.HeaderImportCodeButton.IsEnabled -and !$c.ImportCodeButton.IsEnabled) 'Import tickets are enabled without a workspace'
+  Assert (!$c.HeaderImportCodeButton.IsEnabled -and $c.ImportImageButton.IsEnabled -and $c.ImportVideoButton.IsEnabled) 'Only media import should remain enabled without a workspace'
   'PASS browsing, search and preview while connecting, explained waiting actions, kept page and selection'
 }finally{
   if($ui){$ui.Busy=$false;foreach($name in 'ToastTimer','ProgressDismiss','DropTimer','CloudTimer','SearchTimer'){if($ui.$name){$ui.$name.Stop()}}}

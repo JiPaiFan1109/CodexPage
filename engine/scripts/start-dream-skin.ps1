@@ -3,6 +3,7 @@ param(
   [int]$Port = 9345,
   [switch]$RestartExisting,
   [switch]$PromptRestart,
+  [switch]$FromManager,
   [switch]$FromShortcut,
   [switch]$AutomaticConnection,
   [switch]$ConnectionOnly,
@@ -35,6 +36,20 @@ $Injector = Join-Path $PSScriptRoot 'injector.mjs'
 
 # Closes the Codex with the connection, if it is still there. Another one beside it stays
 # open, for example the ordinary one that Skydive opens after a restart.
+# Keep interactive inspection read-only. Theme recovery and preset refresh
+# can replace files, so run them only after winning the cancellation race
+# and still before closing anything. The fast path never needed this store.
+function Initialize-DreamSkinManagerSession {
+  if(!$script:FromManager){return}
+  Enter-DreamSkinManagerCommit
+  Assert-DreamSkinManagerDeadline
+  if(!$script:managerStoreReady){
+    $script:themePaths=Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $script:StateRoot
+    $script:managerStoreReady=$true
+  }
+  Assert-DreamSkinManagerDeadline
+}
+
 function Request-DreamSkinRollbackClose {
   param([int[]]$Preserve = @())
   $running = @(Get-DreamSkinCodexProcessesExcept -Codex $codex -PreserveProcessIds $Preserve)
@@ -56,6 +71,7 @@ function Request-DreamSkinRollbackClose {
 # Only -RestartExisting ends a window that stays open, an answer to the prompt does not.
 function Stop-DreamSkinCodexForRestart {
   param([Parameter(Mandatory = $true)][object]$Target, [AllowEmptyCollection()][object[]]$Processes = @())
+  if($FromManager){Initialize-DreamSkinManagerSession}
   try { Stop-DreamSkinCodex -Codex $Target -ExpectedProcesses $Processes -AllowForce:$RestartExisting -AllowForceWhenHidden } catch {
     $closeError = $_
     try {
@@ -167,6 +183,13 @@ try {
     -TimeoutMilliseconds $OperationLockTimeoutMilliseconds
   # Under the lock: another operation may just be writing this theme.
   if(Test-DreamSkinExternalSourceMissing -StateRoot $StateRoot){
+    # The drive may have disappeared after the manager's initial check.
+    # Automatic discovery must not turn that into a permanent user pause.
+    if($AutomaticConnection){
+      Write-DreamSkinStartResult -StateRoot $StateRoot -Token $ResultToken -Outcome failure -Category superseded -AppearanceRecovery retained
+      exit 0
+    }
+    if($FromManager){Enter-DreamSkinManagerCommit}
     Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot|Out-Null
     if($WindowOpened){Write-Host 'Wallpaper source is unavailable; the open window keeps its original appearance.';exit 0}
     $nativeCodex=Get-DreamSkinCodexInstall
@@ -251,6 +274,7 @@ try {
         '--theme-dir',$fastState.themeDir,'--timeout-ms','3000')
       if($fastState.videoPid){$fastArguments += @('--video-state',$fastState.videoReadyPath)}
       if($ResultToken){$fastArguments += '--silent-ui'}
+      if($FromManager -and $fastMode -eq '--once'){Enter-DreamSkinManagerCommit}
       $fastVerify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList $fastArguments
       $stillRunning=Get-DreamSkinFastResumeCandidate -StateRoot $StateRoot -Codex $currentCodex -AllowAttachedExisting:([bool]$ResultToken)
       # Nobody can sign in in a window that is out of sight. The full checks bring it forward.
@@ -258,6 +282,7 @@ try {
       $fastPending = $fastSignIn -or ($ConnectionOnly -and (Test-DreamSkinPendingVerificationOutput -Output $fastVerify.Output))
       if (($fastVerify.ExitCode -eq 0 -or $fastPending) -and $null -ne $stillRunning -and
           $stillRunning.browserId -ceq $fastState.browserId) {
+        if($FromManager){Enter-DreamSkinManagerCommit;Assert-DreamSkinManagerDeadline}
         Write-DreamSkinVerifyLog -Path (Join-Path $StateRoot 'verify.log') -Output $fastVerify.Output
         if ($fastPending -or $fastState.renderingPending) {
           $fastState | Add-Member -NotePropertyName renderingPending -NotePropertyValue ([bool]$fastPending) -Force
@@ -290,7 +315,7 @@ try {
   $StderrPath = Join-Path $StateRoot 'injector-error.log'
   $VerifyPath = Join-Path $StateRoot 'verify.log'
   $videoPaths = Get-DreamSkinVideoPaths -StateRoot $StateRoot
-  $themePaths = Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $StateRoot
+  if(!$FromManager){$themePaths = Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $StateRoot}
   $pauseWasSet = Test-DreamSkinPaused -StateRoot $StateRoot
   if ($RequireUnpaused -and $pauseWasSet) {
     $startFailureCategory = 'superseded'
@@ -473,6 +498,10 @@ try {
   }
 
   $launchedWithCdp = $false
+  if($FromManager){
+    Initialize-DreamSkinManagerSession
+    Write-Host '@apply:connect'
+  }
   $debugLaunchAttempted = $false
   $debugLaunch = $null
   $debugLaunchBaselineProcessIds = @()
@@ -516,6 +545,7 @@ try {
       }
       $arguments += "--user-data-dir=$ProfilePath"
       $arguments += $forwardArguments
+      if($FromManager){Assert-DreamSkinManagerDeadline}
       $debugLaunchAttempted = $true
       $debugLaunchBaselineProcessIds = @(
         Get-DreamSkinCodexProcesses -Codex $codex | ForEach-Object { [int]$_.ProcessId }
@@ -544,6 +574,7 @@ try {
     $deadline = (Get-Date).AddSeconds(45)
     $cdpIdentity = Get-DreamSkinVerifiedCdpIdentity -Port $Port -Codex $codex
     while ($null -eq $cdpIdentity) {
+      if($FromManager){Assert-DreamSkinManagerDeadline}
       $argumentStatus = Get-DreamSkinCodexDebugArgumentStatus `
         -Processes @(Get-DreamSkinCodexProcesses -Codex $codex) -Port $Port
       if ($argumentStatus -eq 'protocol-redirected') {
@@ -821,6 +852,7 @@ try {
     $verifyDelayMs = 500
     $forceInjectedAfterVerifyFailure = $false
     while ($true) {
+      if($FromManager){Assert-DreamSkinManagerDeadline}
       $probeMs = 30000
       if ($verifyDeadline) {
         $probeMs = [int][Math]::Max(250.0, [Math]::Min(30000.0, ($verifyDeadline - (Get-Date)).TotalMilliseconds))
@@ -1081,6 +1113,7 @@ try {
   }
   throw $startError
 } finally {
+  if ($script:DreamSkinDeadlineSignal) { $script:DreamSkinDeadlineSignal.Dispose() }
   if ($updateEntryGate) { $updateEntryGate.Dispose() }
   if ($null -ne $operationLock) { Exit-DreamSkinOperationLock -Mutex $operationLock }
 }

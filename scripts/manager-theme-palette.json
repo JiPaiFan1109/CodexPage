@@ -570,26 +570,6 @@
     "night": "#192E69"
   },
   {
-    "key": "TicketMenu",
-    "day": "#EFF4FF",
-    "night": "#27385F"
-  },
-  {
-    "key": "TicketMenuInk",
-    "day": "#183C99",
-    "night": "#F1F5FF"
-  },
-  {
-    "key": "TicketMenuMark",
-    "day": "#6559DC",
-    "night": "#B1AEFF"
-  },
-  {
-    "key": "TicketHint",
-    "day": "#3C527C",
-    "night": "#D2E2FF"
-  },
-  {
     "key": "TicketGood",
     "day": "#16754F",
     "night": "#6FE4B6"

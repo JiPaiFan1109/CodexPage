@@ -6,6 +6,19 @@ $root=Join-Path ([IO.Path]::GetTempPath()) ('corrupt-state-'+[guid]::NewGuid().T
 $state=Join-Path $root 'state.json'
 $status=Join-Path $root 'multi-instance-status.json'
 try{
+  $intent=Join-Path $root 'recovery-intent.json'
+  foreach($file in $state,$intent){
+    foreach($damaged in '{"broken"','{"port":9345,"browserId":true}','{"port":9345,"browserId":false}','{"port":9345,"browserId":42}','{"port":9345,"browserId":["fixture"]}','{"port":[9345],"browserId":"fixture"}'){
+      [IO.File]::WriteAllText($file,$damaged)
+      $failed=$false
+      try{
+        if($file -eq $state){$null=Read-DreamSkinState -Path $file -ReadOnly}
+        else{$null=Read-DreamSkinRecoveryIntent -StateRoot $root -ReadOnly}
+      }catch{$failed=$true}
+      if(!$failed -or [IO.File]::ReadAllText($file) -cne $damaged -or [IO.Directory]::GetFiles($root).Count -ne 1){throw 'Read-only inspection accepted or changed a damaged session or intent'}
+      [IO.File]::Delete($file)
+    }
+  }
   Write-DreamSkinRecoveryIntent $root @{port=9345;browserId='intent';injectorPid=123}
   foreach($file in $state,$status){
     foreach($content in '{"port":93','[]','null','123','',$(if($file -eq $state){'{"port":12}'}else{'{"Workers":"bad"}'})){

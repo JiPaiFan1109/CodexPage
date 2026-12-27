@@ -45,9 +45,11 @@ function Test-DreamSkinFastResumeState {
 }
 
 function Get-DreamSkinFastResumeCandidate {
-  param([string]$StateRoot,[object]$Codex,[switch]$AllowAttachedExisting)
+  param([string]$StateRoot,[object]$Codex,[switch]$AllowAttachedExisting,[object]$RecoveryState)
   try{
-    $state=Read-DreamSkinState -Path (Join-Path $StateRoot 'state.json')
+    # Only the monitor, under the operation lock, may rebuild a missing record.
+    # A saved preference alone is never evidence of a running watcher.
+    $state=if($RecoveryState){$RecoveryState}else{Read-DreamSkinState -Path (Join-Path $StateRoot 'state.json')}
     if($null -eq $state -or (Test-Path -LiteralPath (Join-Path $StateRoot 'paused')) -or
       (Test-DreamSkinPendingAppearanceTransaction -BackupPath (Join-Path $StateRoot 'config.before-dream-skin.toml'))){return $null}
     $filter='ProcessId = '+[int]$state.injectorPid+' OR ProcessId = '+[int]$state.videoPid

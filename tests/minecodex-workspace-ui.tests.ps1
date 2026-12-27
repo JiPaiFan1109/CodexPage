@@ -43,7 +43,7 @@ try{
             & $check ($v.Panel.Visibility -eq 'Visible' -and $v.List.Items.Count -eq 3) 'Works did not appear'
             & $check ($c.CreationsLine.Visibility -eq 'Visible' -and $c.ThemesLine.Visibility -eq 'Collapsed') 'Selected tab indicator'
             & $check ($c.DownloadedNavButton.Visibility -eq 'Collapsed' -and $c.FavoriteNavButton.Visibility -eq 'Visible') 'Wrong collection shortcuts'
-            & $check ($c.ImportButton.Visibility -eq 'Visible' -and $c.HeaderImportCodeButton.IsVisible -and $c.HeaderImportCodeButton.IsEnabled -and $c.ImportCodeButton.IsEnabled) 'The shared import menu is unavailable in creations'
+            & $check ($c.ImportButton.Visibility -eq 'Visible' -and $c.HeaderImportCodeButton.IsVisible -and $c.HeaderImportCodeButton.IsEnabled -and $c.ImportImageButton.IsEnabled -and $c.ImportVideoButton.IsEnabled) 'The shared import menu is unavailable in creations'
             & $check ($c.ContextEditButton.IsEnabled -and $c.ContextShareButton.IsEnabled -and $c.ContextCopyButton.IsEnabled) 'Editable work lost its context actions'
           }
           1 {

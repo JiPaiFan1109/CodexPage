@@ -117,9 +117,13 @@ try {
   Assert ((Get-Waits @{} $second) -eq 1) 'A second Codex that is still starting gets its wallpaper as soon as it answers'
   # One that does not answer for a minute is asked again as well.
   function Wait-DreamSkinEndpointReady { $pending.Until = [datetime]::MinValue }
+  $script:states = @()
+  function Write-DreamSkinInstanceStatus { param($Status, $Workers, $StateRoot) $script:states += $Status.RecoveryState }
   $script:silent = 23456
   Assert ((Get-Waits @{} -Rounds 2) -eq 1) 'The only Codex does not answer yet, so there is something to wait for'
+  Assert (($script:states -join ',') -eq 'reconnecting,connection-required') 'An expired first-page wait must stop claiming a connection is in progress'
   $script:silent = 0
+  function Write-DreamSkinInstanceStatus { param($Status, $Workers, $StateRoot) }
   # Another program of that name can be a Codex that Windows is still registering, or one that has only just started.
   $measure = { $script:rest = ($calm.Until - [datetime]::UtcNow).TotalSeconds; $true }
   Assert ((Get-Waits @{ 1 = $measure }) -eq 1 -and $script:rest -gt 25) "Everything is settled, but the next round comes after $($script:rest) seconds"

@@ -226,22 +226,6 @@
                 <Setter TargetName="CoinEdge" Property="Stroke" Value="White"/>
                 <Setter TargetName="TicketArrow" Property="Stroke" Value="White"/>
               </Trigger>
-              <Trigger Property="Tag" Value="Menu">
-                <Setter TargetName="TicketPaper" Property="Background" Value="{DynamicResource TicketMenu}"/>
-                <Setter TargetName="TicketPaper" Property="CornerRadius" Value="15"/>
-                <Setter Property="Foreground" Value="{DynamicResource TicketMenuInk}"/>
-                <Setter TargetName="Tint" Property="Background" Value="{StaticResource CodePorcelain}"/>
-                <Setter TargetName="Tint" Property="Opacity" Value="0.28"/>
-                <Setter TargetName="Rim" Property="BorderBrush" Value="{DynamicResource StudioLine}"/>
-                <Setter TargetName="Stars" Property="Background" Value="#49655ED9"/>
-                <Setter TargetName="TicketStub" Property="Margin" Value="12,0,0,0"/>
-                <Setter TargetName="TicketStub" Property="Width" Value="34"/>
-                <Setter TargetName="TicketStub" Property="Height" Value="34"/>
-                <Setter TargetName="TicketStub" Property="Background" Value="{StaticResource CodeCoin}"/>
-                <Setter TargetName="TicketArrow" Property="Stroke" Value="White"/>
-                <Setter TargetName="Pixels" Property="Background" Value="{DynamicResource TicketMenuMark}"/>
-                <Setter TargetName="CodeShadow" Property="Visibility" Value="Collapsed"/>
-              </Trigger>
               <Trigger Property="Tag" Value="Mini">
                 <Setter TargetName="TicketPaper" Property="Background" Value="Transparent"/>
                 <Setter TargetName="Tint" Property="Visibility" Value="Collapsed"/>
@@ -772,10 +756,6 @@
     <SolidColorBrush x:Key="TicketArrowInk" Color="#2754D9"/>
     <SolidColorBrush x:Key="TicketCoverPaper" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="TicketCoverInk" Color="#192E69"/>
-    <SolidColorBrush x:Key="TicketMenu" Color="#EFF4FF"/>
-    <SolidColorBrush x:Key="TicketMenuInk" Color="#183C99"/>
-    <SolidColorBrush x:Key="TicketMenuMark" Color="#6559DC"/>
-    <SolidColorBrush x:Key="TicketHint" Color="#3C527C"/>
     <SolidColorBrush x:Key="TicketGood" Color="#16754F"/>
     <SolidColorBrush x:Key="TicketError" Color="#B52E3D"/>
     <SolidColorBrush x:Key="StudioFace" Color="#FFFFFF"/>
@@ -889,15 +869,26 @@
                   <Image x:Name="CodexIcon" Width="54" Height="54" />
                 </Grid>
               </Button>
-              <Border x:Name="ConnectionLoading" Visibility="Collapsed" Background="{DynamicResource StudioRail}">
-                <ProgressBar x:Name="ConnectionProgress" Template="{DynamicResource IconProgressTemplate}" Width="51" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="连接进度"/>
-              </Border>
+              <Grid x:Name="ConnectionLoading" Visibility="Collapsed">
+                <Border x:Name="ConnectionProgressPanel" Background="{DynamicResource StudioRail}">
+                  <ProgressBar x:Name="ConnectionProgress" Template="{DynamicResource IconProgressTemplate}" Width="51" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource StudioDeep}" AutomationProperties.Name="连接进度"/>
+                </Border>
+                <!-- The 4.1.1 ring belongs only to an explicit click on this tile. -->
+                <Border x:Name="ConnectionRing" Visibility="Collapsed" Background="{DynamicResource ThemeBrush74}" CornerRadius="11" AutomationProperties.Name="正在检查 Codex 连接">
+                  <Path Data="M 27,4 A 23,23 0 1 1 4,27" Stroke="#537BEE" StrokeThickness="3" Width="54" Height="54" RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform>
+                      <RotateTransform x:Name="ConnectionSpinner" />
+                    </Path.RenderTransform>
+                  </Path>
+                </Border>
+              </Grid>
               <Border x:Name="ConnectionBadge" Width="23" Height="23" CornerRadius="12" Background="#2CC17C" BorderBrush="White" BorderThickness="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-7,-5,0" Visibility="Collapsed">
                 <TextBlock x:Name="ConnectionBadgeText" Text="✓" Foreground="White" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
             </Grid>
             <TextBlock x:Name="ConnectionLabel" Text="Codex" HorizontalAlignment="Center" FontSize="12" Margin="0,7,0,0" TextWrapping="Wrap" TextAlignment="Center" />
             <TextBlock x:Name="ConnectionDetail" HorizontalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0" />
+            <Button x:Name="CancelConnectionButton" Content="取消连接" AutomationProperties.Name="取消连接 Codex" Visibility="Collapsed" Margin="0,5,0,0" MinWidth="84" Height="30" Padding="10,2" HorizontalAlignment="Center" FontSize="12" FontWeight="SemiBold" Background="{DynamicResource ThemeBrush66}" ToolTip="取消本次连接 (Esc)" />
             <TextBlock x:Name="StatusText" Visibility="Collapsed" TextAlignment="Center" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,5,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Left" Margin="36,0,0,0">
@@ -956,7 +947,7 @@
             </ToggleButton>
             </Viewbox>
             <Button x:Name="HeaderImportCodeButton" Style="{StaticResource CodeTicketButton}" Content="导入 CodexPage 码" AutomationProperties.Name="导入 CodexPage 码" ToolTip="粘贴朋友发来的码，保存到「我的创作」。" Margin="0,0,15,0"/>
-            <Button x:Name="ImportButton" Style="{StaticResource CrystalActionButton}" AutomationProperties.Name="导入" ToolTip="导入图片、视频或 CodexPage 码。也可以把文件拖进窗口，或按 Ctrl+V 粘贴。" Width="115" Height="40" FontSize="14" FontWeight="SemiBold" Padding="0" BorderBrush="{DynamicResource StudioButtonLine}" Foreground="{DynamicResource StudioDeep}" Background="{DynamicResource StudioFace}">
+            <Button x:Name="ImportButton" Style="{StaticResource CrystalActionButton}" AutomationProperties.Name="导入" ToolTip="导入图片或视频。也可以把文件拖进窗口，或按 Ctrl+V 粘贴。" Width="115" Height="40" FontSize="14" FontWeight="SemiBold" Padding="0" BorderBrush="{DynamicResource StudioButtonLine}" Foreground="{DynamicResource StudioDeep}" Background="{DynamicResource StudioFace}">
               <StackPanel Orientation="Horizontal">
                 <Rectangle Width="20" Height="20" Margin="0,0,7,0" Fill="{StaticResource FileFolder}" IsHitTestVisible="False"/>
                 <TextBlock Text="导入" VerticalAlignment="Center"/>
@@ -1417,6 +1408,8 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
+                <TextBlock x:Name="EngineWaitHint" Visibility="Collapsed" HorizontalAlignment="Center" Foreground="{DynamicResource StudioMuted}" FontSize="12" Margin="0,5,0,0" TextAlignment="Center" />
+                <Button x:Name="CancelApplyButton" Content="取消应用" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,16,0,0" MinWidth="136" Height="42" Padding="16,6" Background="{DynamicResource ThemeBrush66}" FontSize="14" FontWeight="SemiBold" ToolTip="切换前可以取消 (Esc)" />
                 <Button x:Name="CancelMediaDownloadButton" Content="取消下载" AutomationProperties.Name="取消下载转换工具" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,16,0,0" MinWidth="136" Height="42" Padding="16,6" Background="{DynamicResource ThemeBrush66}" FontSize="14" FontWeight="SemiBold"/>
               </StackPanel>
             </Border>
@@ -1434,13 +1427,6 @@
           <Border x:Name="ImportPanel" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,71,350,0" Background="{DynamicResource StudioMenu}" BorderBrush="{DynamicResource StudioLine}" BorderThickness="1" CornerRadius="17" Width="336" Padding="12" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
             <Border.Effect><DropShadowEffect BlurRadius="28" ShadowDepth="6" Color="#233753" Opacity="0.17"/></Border.Effect>
             <StackPanel>
-              <Button x:Name="ImportCodeButton" Style="{StaticResource CodeTicketButton}" Tag="Menu" Height="64" Padding="58,0,38,0" HorizontalContentAlignment="Left" AutomationProperties.Name="导入 CodexPage 码" ToolTip="粘贴朋友发来的码，保存到「我的创作」。">
-                <StackPanel>
-                  <TextBlock Text="导入 CodexPage 码"/>
-                  <TextBlock Text="把朋友的作品保存到「我的创作」" Foreground="{DynamicResource TicketHint}" FontSize="12" FontWeight="Normal" Margin="0,4,0,0"/>
-                </StackPanel>
-              </Button>
-              <Border Background="{DynamicResource StudioLine}" Height="1" Margin="6,10,6,4"/>
               <Button x:Name="ImportImageButton" Height="63" Padding="0" Background="Transparent" AutomationProperties.Name="导入图片">
                 <Grid Width="284">
                   <Border CornerRadius="11" Width="37" Height="37" Background="#E6F0FF" HorizontalAlignment="Left">

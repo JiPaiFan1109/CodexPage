@@ -527,7 +527,7 @@ function Use-DynamicWallpaper {
     $item=Get-DynamicWallpaperItem $StateRoot $Id
     if(-not $item.IsAvailable){throw $item.Error}
     Assert-DreamSkinNoReparseComponents -Path $item.MediaPath
-    if((Get-FileHash -LiteralPath $item.MediaPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $item.Sha256){throw '壁纸文件内容已改变，请重新导入。'}
+    if((Get-DynamicImportHash $item.MediaPath -Applying) -ne $item.Sha256){throw '壁纸文件内容已改变，请重新导入。'}
     if($Report){& $Report '@stage:42'; & $Report '正在检查壁纸预览…'}
     $preview=$item.MediaPath
     if($item.Kind -eq 'Image'){Assert-DreamSkinImageFile -Path $item.MediaPath}
@@ -538,7 +538,7 @@ function Use-DynamicWallpaper {
       }
     }
     foreach($source in @($item.SourceDependencies)){
-      if((Get-FileHash -LiteralPath $source.path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $source.sha256){throw 'Steam 源文件内容已改变，请刷新壁纸库。'}
+      if((Get-DynamicImportHash $source.path -Applying) -ne $source.sha256){throw 'Steam 源文件内容已改变，请刷新壁纸库。'}
     }
     $prepared=[pscustomobject]@{Kind=$item.Kind;Path=$item.MediaPath;Preview=$preview;Size=$item.Size;Sha256=$item.Sha256;External=$item.External;SourceDependencies=$item.SourceDependencies;SteamCacheId=$item.Id;ImageOpacity=(1-[Math]::Max(0.0,($item.PreviewLevel-50)/50.0));ImageShade=([Math]::Min(1.0,$item.PreviewLevel/50.0))}
     if($Report){& $Report '@stage:45'; & $Report '正在准备壁纸配置…'}

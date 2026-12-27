@@ -146,13 +146,12 @@ function Update-DynamicManagerButtons {
   }
   if($c.StudioNavigation){
     $c.NewWorkButton.IsEnabled=$ready -and [bool]$ui.Workspace
-    if(!$ui.CodeImportHint){$ui.CodeImportHint=$c.HeaderImportCodeButton.ToolTip}
-    foreach($ticket in $c.HeaderImportCodeButton,$c.ImportCodeButton){
-      $ticket.IsEnabled=$state.Import -and [bool]$ui.Workspace
-      if(!$ready -and $browse){$ticket.ToolTip=$c.ImportButton.ToolTip}
-      elseif(!$ui.Workspace){$ticket.ToolTip='作品库暂不可用。'}
-      else{$ticket.ToolTip=$ui.CodeImportHint}
-    }
+    $ticket=$c.HeaderImportCodeButton
+    if(!$ui.CodeImportHint){$ui.CodeImportHint=$ticket.ToolTip}
+    $ticket.IsEnabled=$state.Import -and [bool]$ui.Workspace
+    if(!$ready -and $browse){$ticket.ToolTip=$c.ImportButton.ToolTip}
+    elseif(!$ui.Workspace){$ticket.ToolTip='作品库暂不可用。'}
+    else{$ticket.ToolTip=$ui.CodeImportHint}
     $c.EditWorkButton.IsEnabled=$c.ContextEditButton.IsEnabled=($editable -and $work)
     $c.ContextCopyButton.IsEnabled=$editable -and [bool]$ui.Workspace
     $shareable=$work -and $item.Work -and $item.IsAvailable -and !$item.IsCloud -and $ui.Workspace

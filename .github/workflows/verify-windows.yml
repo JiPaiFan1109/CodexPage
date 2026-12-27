@@ -46,7 +46,7 @@ jobs:
           $mineCodexTests = @(
             'animation-quality.tests.ps1', 'cloud-publish.tests.ps1', 'work-read-lock.tests.ps1',
             'launch-argument-fallback.tests.ps1', 'launch-guard.tests.ps1', 'launch-guard-handle.tests.ps1', 'monitor-recovery-intent.tests.ps1',
-            'process-query.tests.ps1', 'restart-identity.tests.ps1', 'rollback-confirm.tests.ps1', 'connection-performance.tests.ps1',
+            'process-query.tests.ps1', 'restart-identity.tests.ps1', 'restart-dialog.tests.ps1', 'manager-engine-guard.tests.ps1', 'rollback-confirm.tests.ps1', 'connection-performance.tests.ps1',
             'port-listeners.tests.ps1', 'user-messages.tests.ps1',
             'monitor-restored.tests.ps1', 'quick-launcher-shim.tests.ps1',
             'quick-open.tests.ps1', 'quick-open-flow.tests.ps1', 'monitor-attach.tests.ps1', 'monitor-calm.tests.ps1', 'codex-entry-points.tests.ps1', 'manager-import-tip.tests.ps1',

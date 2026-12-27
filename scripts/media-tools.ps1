@@ -69,14 +69,18 @@ function Assert-DynamicImportActive {
 }
 
 function Get-DynamicImportHash {
-  # Get-FileHash cannot be stopped.
-  param([string]$Path)
+  # A file can be large enough for the user to cancel while it is read.
+  param([string]$Path,[switch]$Applying)
   $stream=[IO.File]::OpenRead($Path)
   $hasher=[Security.Cryptography.SHA256CryptoServiceProvider]::new()
   try{
     $buffer=[byte[]]::new(1MB)
     while(($count=$stream.Read($buffer,0,$buffer.Length)) -gt 0){
       Assert-DynamicImportActive
+      if($Applying -and $script:DynamicManagerRequest){
+        if($script:DynamicManagerRequest.Cancel){throw [OperationCanceledException]::new('已取消应用壁纸。')}
+        if($script:DynamicManagerRequest.Clock.Elapsed.TotalSeconds -ge 180){throw (New-DynamicEngineTimeout 'B15-media')}
+      }
       $null=$hasher.TransformBlock($buffer,0,$count,$null,0)
     }
     $null=$hasher.TransformFinalBlock($buffer,0,0)

@@ -4,7 +4,9 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../scripts/update-ui.ps1')
 $script:SkinManager=@{Busy=$true;ReadyUpdateStage='fake';Controls=@{}}
 Show-DynamicManagerFailure 'failed' Update
+$script:SkinManager.MonitorRequest=@{Active=$true}
 Start-DynamicUpdateHandoff 'fake'
+if($script:SkinManager.MonitorRequest.Active){throw 'A queued update did not cancel monitor recovery'}
 Start-DynamicManagerWork LibrarySync 'abc'
 function Show-DynamicManagerFailure {param($Err,$Op) $script:seen+=$Err}
 function Start-DynamicUpdateHandoff {param($Stage) $script:seen+=$Stage}

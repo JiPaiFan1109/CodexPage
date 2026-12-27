@@ -1291,15 +1291,20 @@ function Test-DreamSkinPortAvailable {
 function Test-DreamSkinCodexPortOwner {
   param([int]$Port, [Parameter(Mandatory = $true)][object]$Codex, [AllowEmptyCollection()][int[]]$PreserveProcessIds = @(),
     # The listeners that were read already, for a caller that goes on with exactly these.
-    [AllowEmptyCollection()][object[]]$Listeners)
+    [AllowEmptyCollection()][object[]]$Listeners, $ExpectedProcess)
   if (-not $PSBoundParameters.ContainsKey('Listeners')) { $Listeners = @(Get-DreamSkinPortListeners -Port $Port) }
   if ($Listeners.Count -eq 0) { return $false }
   foreach ($listener in $Listeners) {
     if ($listener.LocalAddress -notin @('127.0.0.1', '::1') -or $PreserveProcessIds -contains [int]$listener.OwningProcess) { return $false }
+    if ($ExpectedProcess -and $listener.OwningProcess -ne $ExpectedProcess.ProcessId) { return $false }
     $process = $null
     $processPath = $null
     try {
       $process = Get-Process -Id ([int]$listener.OwningProcess) -ErrorAction Stop
+      # CIM creation times lose fractional ticks. Reject a new occupant of
+      # the PID even if it is another profile of the exact same application.
+      if ($ExpectedProcess -and ($ExpectedProcess.CreationDate -isnot [datetime] -or
+          [Math]::Abs(($process.StartTime.ToUniversalTime() - $ExpectedProcess.CreationDate.ToUniversalTime()).Ticks) -gt 10)) { return $false }
       if ($process.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId) { return $false }
       $processPath = $process.Path
     } catch {
@@ -1315,13 +1320,16 @@ function Test-DreamSkinCodexPortOwner {
 }
 
 function Get-DreamSkinVerifiedCdpIdentity {
-  param([int]$Port, [Parameter(Mandatory = $true)][object]$Codex)
-  if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $null }
+  param([int]$Port, [Parameter(Mandatory = $true)][object]$Codex, $ExpectedProcess)
+  $owner = @{ Port = $Port; Codex = $Codex }
+  if ($ExpectedProcess) { $owner.ExpectedProcess = $ExpectedProcess }
+  if (-not (Test-DreamSkinCodexPortOwner @owner)) { return $null }
   $browser = Get-DreamSkinCdpBrowserIdentity -Port $Port
   if ($null -eq $browser) { return $null }
+  if ($ExpectedProcess -and !(Test-DreamSkinCodexPortOwner @owner)) { return $null }
   $targets = Get-DreamSkinCdpTargets -Port $Port
   if ($targets.Count -eq 0) { return $null }
-  if (-not (Test-DreamSkinCodexPortOwner -Port $Port -Codex $Codex)) { return $null }
+  if (-not (Test-DreamSkinCodexPortOwner @owner)) { return $null }
   return [pscustomobject]@{
     BrowserId = $browser.BrowserId
     BrowserWebSocketDebuggerUrl = $browser.WebSocketDebuggerUrl
@@ -1390,8 +1398,8 @@ function Wait-DreamSkinPortAvailable {
 }
 
 function Read-DreamSkinState {
-  param([Parameter(Mandatory = $true)][string]$Path)
-  Read-DreamSkinStateDocument -Path $Path
+  param([Parameter(Mandatory = $true)][string]$Path,[switch]$ReadOnly)
+  Read-DreamSkinStateDocument -Path $Path -ReadOnly:$ReadOnly
 }
 
 function ConvertTo-DreamSkinHelperStartTime {
@@ -1409,7 +1417,7 @@ function ConvertTo-DreamSkinHelperStartTime {
 }
 
 function Read-DreamSkinStateDocument {
-  param([string]$Path,[switch]$InstanceStatus)
+  param([string]$Path,[switch]$InstanceStatus,[switch]$ReadOnly)
   # Keep I/O outside the validation catch. Sharing violations, ACLs and
   # unsafe path types say nothing about the contents of the document.
   try {
@@ -1475,7 +1483,14 @@ function Read-DreamSkinStateDocument {
         }
       }
     }
+    # Read-only observers must not turn arrays, numbers or booleans into
+    # valid-looking browser IDs, nor select a port through coercion.
+    if ($ReadOnly -and $null -ne $state.browserId -and $state.browserId -isnot [string]) {
+      throw 'State browser ID is not a string.'
+    }
     if ($properties -contains 'port') {
+      if ($ReadOnly -and $state.port -isnot [int] -and $state.port -isnot [long] -and
+          !($state.port -is [string] -and $state.port -cmatch '^[0-9]{4,5}$')) { throw 'State port is not a number.' }
       $statePort = 0
       if (-not [int]::TryParse("$($state.port)", [ref]$statePort)) { throw 'State port is invalid.' }
       Assert-DreamSkinPort -Port $statePort
@@ -1499,6 +1514,9 @@ function Read-DreamSkinStateDocument {
     }
     return $state
   } catch {
+    # A status check must not consume an intent or rename a damaged record.
+    # Only the existing recovery path may quarantine it.
+    if ($ReadOnly) { throw }
     if ($size -gt 1MB) {
       if ([IO.FileInfo]::new($Path).Length -ne $size) { throw 'State changed during inspection.' }
     } else {
@@ -1585,10 +1603,10 @@ function Write-DreamSkinRecoveryIntent {
 }
 
 function Read-DreamSkinRecoveryIntent {
-  param([string]$StateRoot)
+  param([string]$StateRoot,[switch]$ReadOnly)
   $path=Join-Path $StateRoot 'recovery-intent.json'
   if(-not (Test-Path -LiteralPath $path)){return $null}
-  return Read-DreamSkinState -Path $path
+  return Read-DreamSkinState -Path $path -ReadOnly:$ReadOnly
 }
 
 function Clear-DreamSkinRecoveryIntent {
@@ -2051,7 +2069,7 @@ function New-DreamSkinRestartDialog {
   $accept.Content=if($Purpose -eq 'Restore'){if($english){'Restore and restart'}else{'恢复并重启'}}elseif($Purpose -eq 'Close'){if($english){'Close and restore'}else{'关闭并恢复'}}else{if($english){'Restart now'}else{'重启 Codex'}}
   $asset=Join-Path $root 'appearance/codexpage-wordmark.png'
   $window.FindName('ConfirmationWordmark').Source=[Windows.Media.Imaging.BitmapFrame]::Create([uri]$asset)
-  $window.Tag=@{Accepted=$false;Closing=$false;Timer=$null;CloseTimer=$null}
+  $window.Tag=@{Accepted=$false;Closing=$false;TimedOut=$false;Timer=$null;CloseTimer=$null}
   $close={
     param($sender,$event)
     $w=[Windows.Window]::GetWindow($sender)
@@ -2086,23 +2104,100 @@ function New-DreamSkinRestartDialog {
   return $window
 }
 
+# The manager and its own engine compete for one ticket per request. Once
+# consumed by the engine, even a late click cannot interrupt a session change.
+# No restart is authorised here. Every restart still needs its own consent.
+function Enter-DreamSkinManagerCommit {
+  if (!$script:FromManager -or $script:DreamSkinCommitStarted) { return }
+  $gate=$null
+  try {
+    $gate=[Threading.Semaphore]::OpenExisting("Local\CodexPage.Apply.$script:ResultToken")
+    if (!$gate.WaitOne(0)) {
+      Write-DreamSkinStartResult -StateRoot $script:StateRoot -Token $script:ResultToken -Outcome failure -Category cancelled -AppearanceRecovery retained
+      exit 0
+    }
+    $script:DreamSkinDeadlineSignal=[Threading.EventWaitHandle]::OpenExisting("Local\CodexPage.Deadline.$script:ResultToken")
+    $script:DreamSkinCommitStarted=$true
+    Write-Host '@manager:commit'
+  } finally {
+    if ($gate) { $gate.Dispose() }
+  }
+  Assert-DreamSkinManagerDeadline
+}
+
+function Assert-DreamSkinManagerDeadline {
+  if ($script:DreamSkinDeadlineSignal -and $script:DreamSkinDeadlineSignal.WaitOne(0)) {
+    throw [TimeoutException]::new('CodexPage engine deadline reached.')
+  }
+}
+
+function Get-DreamSkinManagerOwner {
+  # The hidden engine process has no active owner. Resolve only its direct
+  # parent, not an arbitrary window with the same product title.
+  $process=Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -Property ParentProcessId -OperationTimeoutSec 5 -ErrorAction Stop
+  $manager=Get-Process -Id $process.ParentProcessId -ErrorAction Stop
+  try {
+    $current=Get-Process -Id $PID -ErrorAction Stop
+    if ($manager.SessionId -ne $current.SessionId -or $manager.StartTime -gt $current.StartTime -or
+        $manager.MainWindowHandle -eq [IntPtr]::Zero -or $manager.MainWindowTitle -cne 'CodexPage') {
+      throw 'CodexPage owner window is unavailable.'
+    }
+    return $manager.MainWindowHandle
+  } finally {
+    if ($current) { $current.Dispose() }
+    $manager.Dispose()
+  }
+}
+
 function Confirm-DreamSkinRestart {
   param([string]$Message,[ValidateRange(0,300)][int]$TimeoutSeconds=0,[ValidateSet('Restart','Restore','Close')][string]$Purpose='Restart')
   $dialog=$null;$mutex=$null;$owned=$false
   try {
+    Assert-DreamSkinManagerDeadline
     $mutex=New-Object Threading.Mutex($false,'Local\CodexPage.RestartConfirmation')
     try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
-    if(-not $owned){return $false}
+    if(-not $owned){
+      if($script:FromManager){Write-Host '@confirm:busy'}
+      return $false
+    }
+    if($script:FromManager){
+      $owner=Get-DreamSkinManagerOwner
+      if(!$TimeoutSeconds){
+        $TimeoutSeconds=120
+        $Message+=if($Message -match '[\u4e00-\u9fff]'){"`n2 分钟内未确认将自动取消。"}else{"`nThis request will be cancelled after 2 minutes."}
+      }
+    }
     $dialog=New-DreamSkinRestartDialog -Message $Message -Purpose $Purpose
+    if($script:FromManager){
+      $interop=[Windows.Interop.WindowInteropHelper]::new($dialog)
+      $interop.Owner=$owner
+      $dialog.WindowStartupLocation='CenterOwner'
+      $dialog.ShowInTaskbar=$false
+      if($Purpose -eq 'Restart'){Write-Host '@apply:confirm'}
+      elseif($Purpose -eq 'Close'){Write-Host '@apply:confirmClose'}
+      else{Write-Host '@apply:confirmRestore'}
+    }
     if($TimeoutSeconds -gt 0){
       $timer=New-Object Windows.Threading.DispatcherTimer
       $timer.Interval=[TimeSpan]::FromSeconds($TimeoutSeconds)
-      $timer.Add_Tick({param($t,$e) $t.Stop();$dialog.Close()}.GetNewClosure())
+      $timer.Add_Tick({
+        param($t,$e)
+        $t.Stop()
+        if(!$dialog.Tag.Closing){$dialog.Tag.TimedOut=$true;$dialog.Close()}
+      }.GetNewClosure())
       $dialog.Tag.Timer=$timer;$timer.Start()
     }
     $null=$dialog.ShowDialog()
+    if($script:FromManager){
+      Assert-DreamSkinManagerDeadline
+      if($dialog.Tag.TimedOut){Write-Host '@confirm:timeout'}
+      if(!$dialog.Tag.Accepted){Write-Host '@apply:declined'}
+      elseif($Purpose -eq 'Restart'){Write-Host '@apply:restart'}
+      else{Write-Host '@apply:restore'}
+    }
     return [bool]$dialog.Tag.Accepted
   } catch {
+    if($script:FromManager){Write-Host '@confirm:unavailable'}
     Write-Warning ('Restart confirmation unavailable; Codex was preserved. '+$_.Exception.Message)
     return $false
   } finally {

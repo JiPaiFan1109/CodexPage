@@ -62,7 +62,7 @@ static class AttachFixture {
   function Test-DreamSkinProcessHasVisibleWindow { param($ProcessId) return $true }
   function Start-DreamSkinCodex { throw 'The monitor must not open anything here' }
   function Repair-DreamSkinActiveTheme { param($StateRoot) }
-  function Get-DreamSkinVerifiedCdpIdentity { param($Port, $Codex) if ($script:page -contains $Port) { return [pscustomobject]@{ BrowserId = "browser-$Port" } } }
+  function Get-DreamSkinVerifiedCdpIdentity { param($Port, $Codex) if ($script:page -contains $Port) { return [pscustomobject]@{ BrowserId = $(if ($script:newBrowser) { "next-$Port" } else { "browser-$Port" }) } } }
   # Runs once per round: arrange what happens next, after looking at the last round.
   function Get-DreamSkinCodexSnapshot {
     $script:round++
@@ -118,6 +118,94 @@ static class AttachFixture {
   Assert (Test-DreamSkinFastResumeState -State $state -Codex $install -StateRoot $root -Processes @($row)) 'The manager and the shortcut must be able to reuse this session'
   Assert-Recorded 'The attached watcher'
   Assert ([IO.File]::ReadAllText((Join-Path $root 'logs/multi-instance/attach.log')) -match 'codex=10 port=23456 watcher=\d+ after=\d+ms') 'The log must say how long it took'
+
+  # A quick re-open can beat the old watcher's exit. The only verified, managed
+  # window must be reusable immediately, even if a browser reuses the same port.
+  foreach ($next in 23456,23457) {
+    Invoke-Rounds @(New-Codex 31 $connected) @(23456) @{} @(
+      { },
+      { $script:oldWatcher = (Read-State).injectorPid
+        $script:rows = @(New-Codex 32 ($connected.Replace('23456', "$next")))
+        $script:page = @($next)
+        $script:newBrowser = $true },
+      { $current = Read-State
+        Assert ($current.port -eq $next -and $current.browserId -ceq "next-$next" -and $current.injectorPid -ne $script:oldWatcher) 'A lingering watcher masked the newly verified window'
+        Assert ((Read-Status).AdditionalWatchers -eq 0) 'A replacement window needs only the main watcher' }
+    )
+    $script:newBrowser = $false
+    Assert-NoError
+    Assert (@(Get-Fixture).Count -eq 1) 'A retired watcher remained active'
+  }
+
+  # The durable opt-in is not a live session. Recheck the browser and helper
+  # before reconstructing a lost session record, without starting a second watcher.
+  Invoke-Rounds @(New-Codex 33 $connected) @(23456) @{} @(
+    { },
+    { $current = Read-State; $script:watcher = $current.injectorPid
+      Write-DreamSkinRecoveryIntent $root $current
+      [IO.File]::Delete($statePath) },
+    { }, # A round reads the record before taking its process snapshot.
+    { Assert ([IO.File]::Exists($statePath) -and (Read-State).injectorPid -eq $script:watcher) 'A verified live session was left invisible to the manager' }
+  )
+  Assert-NoError
+  Assert (@(Get-Fixture).Count -eq 1) 'Recovering the record duplicated a live watcher'
+
+  # An early visibility report cannot authorize recovery. In particular a pause
+  # or a package mismatch still applies when the session record vanishes.
+  $pauseFile = Join-Path $root 'paused'
+  foreach ($fault in 'paused','old-package','older-intent','older-watcher','reused-pid') {
+    try {
+      Invoke-Rounds @(New-Codex 34 $connected) @(23456) @{} @(
+        { $script:previous = Read-State },
+        { $current = Read-State; $script:watcher = $current.injectorPid
+          if ($fault -eq 'paused') { [IO.File]::WriteAllText($pauseFile, '') }
+          if ($fault -eq 'old-package') { $current.codexPackageFullName = 'OpenAI.Codex_1_x64__test' }
+          if ($fault -eq 'older-intent') { $current = $script:previous }
+          if ($fault -eq 'older-watcher') { $current.injectorPid = $script:previous.injectorPid; $current.injectorStartedAt = $script:previous.injectorStartedAt }
+          if ($fault -eq 'reused-pid') { $current.browserId = 'old'; $current.injectorStartedAt = $script:previous.injectorStartedAt }
+          Write-DreamSkinRecoveryIntent $root $current
+          [IO.File]::Delete($statePath) },
+        { [IO.File]::WriteAllText((Join-Path $root 'say-visible'), '')
+          Wait-Until { Read-DreamSkinProgressMarker (Join-Path $root 'injector.log') '@session:[0-9]+:visible' } 'late report' },
+        { $children = @(Get-Fixture)
+          Assert ($children.Count -eq 1 -and $children[0].ProcessId -eq $script:watcher) "A stale record duplicated the watcher: $fault"
+          if ($fault -in 'older-intent','older-watcher','reused-pid') {
+            Assert ((Read-State).injectorPid -eq $script:watcher) 'The monitor lost its own live session before the first report'
+          } else {
+            Assert (![IO.File]::Exists($statePath)) "A visibility report bypassed the recovery check: $fault"
+          } }
+      )
+      Assert-NoError
+    } finally { [IO.File]::Delete($pauseFile) }
+  }
+
+  # The commit is complete even if a backup program takes an exclusive read
+  # lock immediately afterwards. The same round must not create a second child.
+  $script:writeState = ${function:Write-DreamSkinState}
+  $script:getCandidate = ${function:Get-DreamSkinUpdateRecoveryCandidate}
+  $script:readLock = $null
+  try {
+    function Write-DreamSkinState {
+      param($Path,$State)
+      & $script:writeState -Path $Path -State $State
+      if ($Path -eq $statePath -and $State.injectorPid -ne 999999) {
+        $script:readLock = [IO.File]::Open($statePath,'Open','Read','None')
+      }
+    }
+    function Get-DreamSkinUpdateRecoveryCandidate {
+      param($State,$Installs,$Processes)
+      if ($script:readLock) { $script:readLock.Dispose(); $script:readLock = $null }
+    }
+    Invoke-Rounds @(New-Codex 35 $connected) @(23456) @{} @(
+      { },
+      { Assert (@(Get-Fixture).Count -eq 1 -and !(Read-Status).AdditionalWatchers) 'A busy cache read created a competing watcher' }
+    )
+    Assert-NoError
+  } finally {
+    if ($script:readLock) { $script:readLock.Dispose() }
+    ${function:Write-DreamSkinState} = $script:writeState
+    ${function:Get-DreamSkinUpdateRecoveryCandidate} = $script:getCandidate
+  }
 
   # --- The record cannot be written: a worker shows the wallpaper instead. ---
   $script:lock = $null

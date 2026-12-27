@@ -4,6 +4,7 @@ param(
   [switch]$RestoreBaseTheme,
   [switch]$RecoverConfigBackup,
   [switch]$PromptRestart,
+  [switch]$FromManager,
   [switch]$ForceRestart,
   [switch]$NoRelaunch,
   [ValidatePattern('^[a-f0-9]{32}$')][string]$ResultToken
@@ -41,6 +42,7 @@ $appearance = 'retained'
 try {
   $operationLock = Enter-DreamSkinOperationLock
   $restoreCategory = 'restore-inspection-failed'
+  if($FromManager){Write-Host '@apply:session'}
   if ($RestoreBaseTheme -and $RecoverConfigBackup) {
     throw 'Choose either -RestoreBaseTheme or -RecoverConfigBackup, not both.'
   }
@@ -153,6 +155,7 @@ try {
     $null = Read-DreamSkinUtf8File -Path $config
   }
 
+  if($FromManager){Enter-DreamSkinManagerCommit;Write-Host '@apply:restore'}
   try {
     if ($shouldCloseCodex) {
       $restoreCategory = 'restore-close-failed'
@@ -164,6 +167,7 @@ try {
       }
     }
 
+    if($FromManager){Assert-DreamSkinManagerDeadline}
     $restoreCategory = 'restore-cleanup-failed'
     $appearance = 'blocked'
     Resolve-DreamSkinArchivedHelpers -StateRoot $StateRoot
@@ -255,5 +259,6 @@ try {
   }
   throw
 } finally {
+  if ($script:DreamSkinDeadlineSignal) { $script:DreamSkinDeadlineSignal.Dispose() }
   if ($null -ne $operationLock) { Exit-DreamSkinOperationLock -Mutex $operationLock }
 }

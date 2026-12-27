@@ -169,6 +169,65 @@ try {
   function Get-DreamSkinCodexSnapshot { if ($script:busy-- -gt 0) { throw 'The process list is busy' } return $script:snapshot }
   function Test-DreamSkinWallpaperSourceMissing { param($StateRoot) return $script:missing }
 
+  # A snapshot can arrive before Windows publishes the program path or arguments.
+  # No incomplete or previously shown process may be redirected on this basis.
+  $lookup = @{ StateRoot = $root; State = $state; Installs = @($install); LogDirectory = $root }
+  foreach ($case in 'path','line','shown','owns-window','wake','other-profile','expired','unknown-age','paused') {
+    $starting = New-Fixture 61 0.2
+    $script:alive[61] = $starting.CreationDate.ToLocalTime()
+    $guard = @{}
+    if ($case -in 'path','shown') { $starting.ExecutablePath = $null } else { $starting.CommandLine = '' }
+    if ($case -eq 'shown') { $script:visible = @(61) }
+    if ($case -eq 'owns-window') { $script:owning = @(61) }
+    if ($case -eq 'unknown-age') { $starting.CreationDate = $null }
+    if ($case -eq 'paused') { [IO.File]::WriteAllText((Join-Path $root 'paused'), '') }
+    $null = Invoke-DreamSkinLaunchGuard @lookup -Processes @($starting) -Guard $guard -Now $now
+    Assert (!$script:stopped.Count -and !$script:connected.Count) "Acted before the launch was identified: $case"
+    Assert ($guard.Recheck -eq ($case -notin 'shown','owns-window','unknown-age','paused')) "Incorrect short retry: $case"
+    if ($case -eq 'paused') { [IO.File]::Delete((Join-Path $root 'paused')) }
+    if ($case -eq 'expired') {
+      $null = Invoke-DreamSkinLaunchGuard @lookup -Processes @($starting) -Guard $guard -Now $now.AddSeconds(4)
+      Assert (!$guard.Recheck) 'An unreadable process caused unlimited fast polling'
+    }
+    $script:visible = @(); $script:owning = @(52)
+    $starting.ExecutablePath = $install.Executable
+    if ($case -eq 'unknown-age') { $starting.CreationDate = $now.AddMilliseconds(-200) }
+    $starting.CommandLine = switch ($case) {
+      'wake' { 'ChatGPT.exe --single-argument codex://threads/wake/1' }
+      'other-profile' { 'ChatGPT.exe --user-data-dir=C:\other' }
+      default { 'ChatGPT.exe' }
+    }
+    $script:snapshot = @($starting)
+    $result = Invoke-DreamSkinLaunchGuard @lookup -Processes @($starting) -Guard $guard -Now $now.AddMilliseconds(500)
+    if ($case -in 'path','line') {
+      Assert ($result.Decision -eq 'replaced' -and $script:connected.Count -eq 1) "A complete, fresh launch was lost: $case"
+    } else { Assert (!$script:stopped.Count -and !$script:connected.Count) "A previously protected launch was disturbed: $case" }
+    $script:stopped = @(); $script:connected = @(); $script:alive = @{}; $script:snapshot = @()
+  }
+
+  # During a double click the owner can be the last one to publish its path.
+  # Do not treat the newer handoff as the user's only Codex.
+  foreach ($ownerCase in 'starting','path','time') {
+    $guard = @{}
+    $onScreen = $ownerCase -ne 'starting'
+    $prior = New-Fixture 62 0.7
+    if ($ownerCase -ne 'time') { $prior.ExecutablePath = $null }
+    $handoff = New-Fixture 63 0.2
+    $script:visible = @(if ($onScreen) { 62 })
+    $script:alive[62] = $prior.CreationDate.ToLocalTime(); $script:alive[63] = $handoff.CreationDate.ToLocalTime()
+    if ($ownerCase -eq 'time') { $prior.CreationDate = $null }
+    $script:snapshot = @($handoff,$prior)
+    $null = Invoke-DreamSkinLaunchGuard @lookup -Processes $script:snapshot -Guard $guard -Now $now
+    Assert (!$script:stopped.Count -and !$script:connected.Count) 'A handoff preempted a possible owner with a temporarily missing path'
+    $prior.ExecutablePath = $install.Executable
+    $prior.CreationDate = $now.AddMilliseconds(-700)
+    $script:visible = @()
+    $script:snapshot = @($prior)
+    $null = Invoke-DreamSkinLaunchGuard @lookup -Processes $script:snapshot -Guard $guard -Now $now.AddMilliseconds(500)
+    Assert ($script:connected.Count -eq [int](!$onScreen) -and $script:stopped -notcontains 63) "The first window was disturbed or missed after a handoff: $ownerCase"
+    $script:stopped = @(); $script:connected = @(); $script:alive = @{}; $script:snapshot = @()
+  }
+
   $fresh = New-Fixture 20 1 '"C:\pkg\app\ChatGPT.exe" --single-argument codex://threads/42'
   $child = New-Fixture 21 1 '"C:\pkg\app\ChatGPT.exe" --type=renderer' 20
   $script:alive[20] = $fresh.CreationDate.ToLocalTime(); $script:alive[21] = $fresh.CreationDate.ToLocalTime()

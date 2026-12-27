@@ -104,8 +104,146 @@ function Request-DynamicWorkTransferCancel {
   return $true
 }
 
+function Update-DynamicEngineCancel {
+  $ui=$script:SkinManager
+  $request=$ui.EngineRequest
+  if(!$request){return}
+  $c=$ui.Controls
+  $connection=$ui.PendingOperation -in 'Open','Refresh'
+  $button=if($connection){$c.CancelConnectionButton}else{$c.CancelApplyButton}
+  if($button){
+    $button.Visibility=if($request.CanCancel -and !$request.Cancel){'Visible'}else{'Collapsed'}
+    if(!$connection -and $c.WorkOverlay){$c.WorkOverlay.IsHitTestVisible=$button.Visibility -eq 'Visible'}
+  }
+  if($request.Cancel){$c.StatusText.Text='正在取消操作…'}
+  # Keep the percentage tied to completed work. A separate clock shows
+  # that a slow native operation is still being watched.
+  $elapsed=$request.Clock.Elapsed
+  if($elapsed.TotalSeconds -ge 10){
+    $time='已用 '+$elapsed.ToString('mm\:ss')
+    if($connection -and $c.ConnectionDetail){$c.ConnectionDetail.Text=$time}
+    elseif($c.EngineWaitHint){
+      $c.EngineWaitHint.Text=$time
+      $c.EngineWaitHint.Visibility='Visible'
+    }
+  }
+  if($connection -and $c.ConnectionLoading.Visibility -eq 'Visible'){
+    $caption=$c.StatusText.Text
+    $c.ConnectionLabel.Text=if($request.Cancel){'正在取消…'}
+      elseif($caption -like '等待确认*'){'等待确认…'}
+      elseif($caption -like '正在重启*'){'正在重启…'}
+      elseif($caption -like '正在检查*'){'正在检查…'}
+      elseif($caption -like '等待超时*'){'正在结束…'}
+      else{'正在连接…'}
+    $c.ConnectionLoading.ToolTip=$caption
+    $indicator=if($c.ConnectionRing.Visibility -eq 'Visible'){$c.ConnectionRing}else{$c.ConnectionProgress}
+    if($indicator){[Windows.Automation.AutomationProperties]::SetName($indicator,$caption)}
+  }
+}
+
+function Request-DynamicEngineCancel {
+  param([switch]$Close)
+  $ui=$script:SkinManager
+  $r=$ui.EngineRequest
+  if(!$ui.Busy -or !$r){return $false}
+  [Threading.Monitor]::Enter($r.SyncRoot)
+  try {
+    if(!$r.Cancel -and !$r.CanCancel){return $false}
+    # Only a successful claim may stop the child. An old button can still
+    # be on screen for one timer tick after the engine has taken the ticket.
+    if(!$r.Cancel -and $r.Gate -and !$r.Gate.WaitOne(0)){
+      $r.CanCancel=$false
+    }else{
+      $r.Cancel=$true
+      $r.CanCancel=$false
+      if($Close){$r.Close=$true}
+    }
+  } finally {[Threading.Monitor]::Exit($r.SyncRoot)}
+  Update-DynamicEngineCancel
+  return $r.Cancel
+}
+
+# Some local actions complete without starting the engine at all.
+function Complete-DynamicEngineInspection {
+  $r=$script:DynamicManagerRequest
+  if(!$r){return}
+  [Threading.Monitor]::Enter($r.SyncRoot)
+  try {
+    $r.CanCancel=$false
+    if($r.Cancel){throw [OperationCanceledException]::new('已取消操作。')}
+  }finally{[Threading.Monitor]::Exit($r.SyncRoot)}
+}
+
+# A system query can be blocked before there is an engine process to stop.
+# Only retire a worker while it is reading. The switch to a writing operation
+# must win the same lock, so a late response can never start a second apply.
+function Enter-DynamicManagerAction {
+  $r=$script:DynamicManagerRequest
+  if(!$r){return}
+  [Threading.Monitor]::Enter($r.SyncRoot)
+  try {
+    if($r.Detached -or $r.Cancel){throw [OperationCanceledException]::new('已取消操作。')}
+    if($r.ReadPhase -eq 'check' -and $r.Clock.Elapsed.TotalSeconds -ge 90){throw (New-DynamicEngineTimeout 'B15-check')}
+    $r.ReadPhase=$null
+  }finally{[Threading.Monitor]::Exit($r.SyncRoot)}
+}
+
+function Start-DynamicResultCheck {
+  $r=$script:DynamicManagerRequest
+  if(!$r){return}
+  [Threading.Monitor]::Enter($r.SyncRoot)
+  try {
+    $r.CanCancel=$false
+    $r.ReadStarted=$r.Clock.Elapsed.TotalSeconds
+    $r.ReadPhase='refresh'
+  }finally{[Threading.Monitor]::Exit($r.SyncRoot)}
+}
+
+function Stop-DynamicStalledInspection {
+  $ui=$script:SkinManager
+  $r=$ui.EngineRequest
+  if(!$r -or !$r.ReadPhase){return}
+  [Threading.Monitor]::Enter($r.SyncRoot)
+  try {
+    if(!$r.ReadPhase -or $ui.Async.IsCompleted){return}
+    $seconds=$r.Clock.Elapsed.TotalSeconds
+    if($r.ReadPhase -eq 'check' -and $r.Cancel){$reason='cancel'}
+    elseif($seconds -ge 600 -or ($seconds-$r.ReadStarted) -ge 90){$reason='B15-'+$r.ReadPhase}
+    else{return}
+    $r.Detached=$true
+    $r.CanCancel=$false
+  }finally{[Threading.Monitor]::Exit($r.SyncRoot)}
+  Stop-DynamicReadWorker $ui.Worker $ui.Runspace $ui.Async
+  return $reason
+}
+
+function Stop-DynamicReadWorker {
+  param($retired,$space,$async)
+  # Stop/Dispose may wait on the very native call being abandoned. Reap it
+  # only once both the invocation and the asynchronous stop have returned.
+  $ui=$script:SkinManager
+  $stopping=$null
+  try{$stopping=$retired.BeginStop($null,$null)}catch{}
+  $ui.ExitAfterWorkerStop=$true
+  $cleanup=[Windows.Threading.DispatcherTimer]::new()
+  $cleanup.Interval=[timespan]::FromSeconds(1)
+  $cleanup.Add_Tick({
+    if(!$async.IsCompleted -or ($stopping -and !$stopping.IsCompleted)){return}
+    $cleanup.Stop()
+    if($stopping){try{$retired.EndStop($stopping)}catch{}}
+    try{$null=$retired.EndInvoke($async)}catch{}
+    $retired.Dispose()
+    $space.Dispose()
+  }.GetNewClosure())
+  $cleanup.Start()
+}
+
 function Register-DynamicManagerClosingGuard {
   param([Windows.Window]$Window)
+  foreach($id in 'CancelApplyButton','CancelConnectionButton'){
+    $button=$Window.FindName($id)
+    if($button){$button.Add_Click({$null=Request-DynamicEngineCancel})}
+  }
   $cancel=$Window.FindName('CancelMediaDownloadButton')
   if($cancel){$cancel.Add_Click({if(!(Request-DynamicWorkTransferCancel) -and !(Request-DynamicMediaDownloadCancel)){$null=Request-DynamicImportStop}})}
   $Window.Add_Closing({
@@ -118,6 +256,7 @@ function Register-DynamicManagerClosingGuard {
     }
     if($ui.Busy -and -not $ui.UpdateClosing -and $ui.PendingOperation -notin @('LibraryLoad','LibrarySync','Refresh','ConnectionProbe')){
       $eventArgs.Cancel=$true
+      if(Request-DynamicEngineCancel -Close){return}
       if((Request-DynamicMediaDownloadCancel -Close) -or (Request-DynamicImportStop -Close) -or (Request-DynamicWorkTransferCancel -Close)){return}
       if($ui.PendingOperation -eq 'Open'){
         Show-DynamicManagerToast '正在连接 Codex，请等连接结束后再关闭。你可以先最小化窗口。' Info
@@ -143,6 +282,7 @@ function Register-DynamicManagerClosingGuard {
 
 function Stop-DynamicManagerWorkers {
   $ui=$script:SkinManager
+  if($ui.MonitorRequest){$ui.MonitorRequest.Active=$false}
   if($ui.ProgressDismiss){$ui.ProgressDismiss.Stop()}
   if(Get-Command Stop-DynamicCloudWork -ErrorAction SilentlyContinue){Stop-DynamicCloudWork}
   if($ui.UpdateCancellation){
@@ -169,7 +309,7 @@ function Stop-DynamicManagerWorkers {
 }
 
 function Show-DynamicManagerProgress {
-  param([string]$Caption,[switch]$Connection)
+  param([string]$Caption,[switch]$Connection,[switch]$ManualConnection)
   $ui=$script:SkinManager
   $c=$ui.Controls
   if($ui.ProgressDismiss){$ui.ProgressDismiss.Stop()}
@@ -179,7 +319,7 @@ function Show-DynamicManagerProgress {
   if(!$c.WorkOverlay){return}
   if($ui.ProbeFeedback){$ui.ProbeFeedback=$false;Set-DynamicConnectionChecking $false}
   $c.WorkOverlay.Visibility=if($Connection){'Collapsed'}else{'Visible'}
-  if($Connection){Set-DynamicConnectionChecking $true}
+  if($Connection){Set-DynamicConnectionChecking $true -Manual:$ManualConnection}
 }
 
 function Set-DynamicManagerProgress {
@@ -194,6 +334,9 @@ function Close-DynamicManagerProgress {
   param([bool]$Success)
   $ui=$script:SkinManager
   $c=$ui.Controls
+  if($c.EngineWaitHint){$c.EngineWaitHint.Visibility='Collapsed'}
+  if($c.CancelApplyButton){$c.CancelApplyButton.Visibility='Collapsed'}
+  if($c.CancelConnectionButton){$c.CancelConnectionButton.Visibility='Collapsed'}
   if($c.CancelMediaDownloadButton){
     $c.CancelMediaDownloadButton.Visibility='Collapsed'
     $c.WorkOverlay.IsHitTestVisible=$false
@@ -220,7 +363,7 @@ function Show-DynamicProbeFeedback {
   $ui=$script:SkinManager
   if($ui.Busy -or $ui.ProbeFeedback -or $ui.ProbeGeneration -ne $ui.WorkGeneration){return}
   $ui.ProbeFeedback=$true
-  Set-DynamicConnectionChecking $true
+  Set-DynamicConnectionChecking $true -Manual
   $ui.Controls.ConnectionProgress.Value=50
 }
 
@@ -242,11 +385,19 @@ function Show-DynamicConnectingNotice {
 function Start-DynamicManagerWork {
   param([string]$Operation,[string]$Argument,[string]$Name,[string[]]$Files)
   $ui=$script:SkinManager
-  $probe=$Operation -eq 'ConnectionProbe'
+  $health=$Operation -eq 'MonitorHealth'
+  if($health -and ($ui.PrepareOnly -or $Argument -ne 'Observe' -or $ui.UpdateClosing)){return}
+  $probe=$Operation -eq 'ConnectionProbe' -or $health
   if($probe -and $ui.ProbeWorker){
-    # A manual recheck can join a silent poll without starting a second worker.
-    if($Argument -eq 'Manual'){Show-DynamicProbeFeedback}
-    return
+    # Join only a poll of the same operation. A previous application can
+    # leave a slow read behind, but it must not swallow a new button click.
+    if($Argument -ne 'Manual' -or $ui.Busy){return}
+    if($ui.MonitorRequest){$ui.MonitorRequest.Active=$false}
+    if($ui.ProbeGeneration -eq $ui.WorkGeneration){Show-DynamicProbeFeedback;return}
+    $ui.ProbeTimer.Stop()
+    Stop-DynamicReadWorker $ui.ProbeWorker $ui.ProbeRunspace $ui.ProbeAsync
+    $ui.ProbeWorker=$ui.ProbeRunspace=$ui.ProbeAsync=$ui.ProbeClock=$null
+    $ui.ProbeObserving=$ui.ProbeFeedback=$false
   }
   if($ui.Busy){
     if($Operation -eq 'LibrarySync'){$ui.SyncPending=$true;$ui.CloudSyncId=$Argument}
@@ -256,15 +407,17 @@ function Start-DynamicManagerWork {
     }
     return
   }
-  if($Operation -ne 'ConnectionProbe' -and -not (Test-DynamicManagerDraftSaved)){return}
-  if($Operation -notin 'ConnectionProbe','Refresh','LibraryLoad','LibrarySync','Open'){Stop-DynamicManagerPreview}
+  if(!$probe -and -not (Test-DynamicManagerDraftSaved)){return}
+  if(!$probe -and $Operation -notin 'Refresh','LibraryLoad','LibrarySync','Open'){Stop-DynamicManagerPreview}
   if(-not $probe){
+  if($ui.MonitorRequest){$ui.MonitorRequest.Active=$false}
   $ui.WorkGeneration=[int]$ui.WorkGeneration+1
   # The gallery is disabled while work runs, which would drop the keyboard focus.
   $ui.ListHadFocus=[bool]$ui.Controls.WallpaperList.IsKeyboardFocusWithin
   $ui.Busy=$true
   $ui.PendingOperation=$Operation
-  Show-DynamicManagerProgress ('正在'+(Get-DynamicOperationLabel $Operation)+'…') -Connection:($Operation -in 'Refresh','Open')
+  $connecting=$Operation -in 'Refresh','Open'
+  Show-DynamicManagerProgress ('正在'+(Get-DynamicOperationLabel $Operation)+'…') -Connection:$connecting -ManualConnection:($connecting -and $Argument -cne 'Startup')
   if($Operation -eq 'LibraryLoad'){
     # ContentRendered is one-shot. Only an explicit retry starts another LibraryLoad.
     if($ui.StartupStarted){$ui.StartupConnectionPending=$true}
@@ -273,9 +426,30 @@ function Start-DynamicManagerWork {
   }
   Update-DynamicManagerButtons
   }
+  $request=$null
+  if($health){$request=[hashtable]::Synchronized(@{Active=$true;Files=$ui.Connection.Signal.Files;Clock=[Diagnostics.Stopwatch]::StartNew()})}
+  if($Operation -in 'Apply','ApplyWork','Resume','Restore','Open','Refresh'){
+    # A healthy or paused session uses Refresh, which still waits for Windows.
+    # Give it the same read deadline without giving it a launch path.
+    $manual=!$connecting -or $Argument -cne 'Startup'
+    $request=[hashtable]::Synchronized(@{
+      Clock=[Diagnostics.Stopwatch]::StartNew();CanCancel=($manual -and $Operation -ne 'Restore')
+      Cancel=$false;Close=$false;Gate=$null;PromptStatus=$null;Started=$false;ExitUncertain=$false
+      ReadPhase='check';ReadStarted=0;Detached=$false
+    })
+    $ui.EngineRequest=$request
+    if($ui.Controls.CancelApplyButton){
+      $ui.Controls.CancelApplyButton.Content=if($Operation -eq 'Resume'){'取消继续显示'}elseif($Operation -eq 'Restore'){'取消恢复'}else{'取消应用'}
+    }
+    Update-DynamicEngineCancel
+  }
   $body={
-    param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection,$Transfer,$Files)
+    param($InstallRoot,$StateRoot,$ModuleRoot,$Operation,$Argument,$Name,$PrepareOnly,$Queue,$PreviousConnection,$Transfer,$Files,$Request)
     $script:DynamicMediaDownload=$Transfer
+    $healthRequest=if($Operation -eq 'MonitorHealth'){$Request}
+    if($healthRequest){$Request=$null}
+    # Engine prompts belong to this window, including manual connect and restore.
+    $script:DynamicManagerRequest=$Request
     $ErrorActionPreference='Stop'
     . (Join-Path $ModuleRoot 'media.ps1')
     Initialize-DynamicMedia -InstallRoot $InstallRoot
@@ -286,15 +460,26 @@ function Start-DynamicManagerWork {
     $report={param($message)$Queue.Enqueue([string]$message)}
     # Report completed stages, never elapsed time.
     $Queue.Enqueue('@stage:20')
-    if($Operation -eq 'ConnectionProbe'){
-      return [pscustomobject]@{Connection=(Get-DynamicCodexConnection -StateRoot $StateRoot)
-      Paused=(Test-DreamSkinPaused -StateRoot $StateRoot)}
+    if($Request){$Queue.Enqueue('正在检查 Codex 窗口…')}
+    if($Operation -in 'ConnectionProbe','MonitorHealth'){
+      $observe=if($Argument -eq 'Observe'){$PreviousConnection}
+      $connection=Get-DynamicCodexConnection -StateRoot $StateRoot -ObservePrevious $observe
+      $paused=Test-DreamSkinPaused -StateRoot $StateRoot
+      if($healthRequest -and !$PrepareOnly -and !$paused -and $connection.Available -and !$connection.Error -and
+          $connection.Reason -in 'connected','no-session','endpoint-unavailable','session-changed'){
+        $health=Invoke-DynamicMonitorHealth $InstallRoot $StateRoot $connection.Signal $healthRequest
+        if($health -eq 'late'){
+          $connection | Add-Member -NotePropertyName MonitorLate -NotePropertyValue $true
+          $connection.Message+="`n"+'后台状态已超过 3 分钟未更新，自动连接可能延迟。'
+        }
+      }
+      return [pscustomobject]@{Connection=$connection;Paused=$paused}
     }
     if($PrepareOnly -and $Operation -in @('Apply','ApplyWork','ClearWork','Pause','Resume','Open','Restore')){throw '预览模式不能更改真实 Codex。'}
     # Detection is read-only, including in preview mode. Apply/open/restore remain blocked there.
     $connection=$PreviousConnection
     if($Operation -notin @('LibraryLoad','Restore') -and (-not $connection -or $Operation -in @('Refresh','Apply','ApplyWork','Resume'))){$connection=Get-DynamicCodexConnection -StateRoot $StateRoot}
-    if($Operation -in @('Apply','ApplyWork','Resume') -and -not $connection.Available){throw $connection.Message}
+
     $Queue.Enqueue('@stage:40')
     $selected=$null
     $message='壁纸库已加载。'
@@ -302,7 +487,10 @@ function Start-DynamicManagerWork {
     $connectionError=$null
     $missing=$false
     $import=$null
-    try { switch($Operation){
+    try {
+      if($Request -and $Operation -ne 'Open'){Enter-DynamicManagerAction}
+      if($Operation -in @('Apply','ApplyWork','Resume') -and !$connection.Available){throw $connection.Message}
+      switch($Operation){
       'Import' {
         $sources=if($Files){$Files}else{@($Argument)}
         try{$import=Import-DynamicWallpaperBatch $sources $StateRoot $report $Transfer}
@@ -323,7 +511,7 @@ function Start-DynamicManagerWork {
             $Queue.Enqueue('正在恢复原壁纸…')
             # The failed selection already restored the previous work. Reapply
             # that selection without clearing it a second time.
-            Invoke-DynamicEngine -StateRoot $StateRoot
+            Invoke-DynamicEngine -StateRoot $StateRoot -Report $report
           }else{
             Invoke-DynamicSelectionChange $StateRoot '' {
               $applyAttempt.Started=$true
@@ -337,9 +525,11 @@ function Start-DynamicManagerWork {
         $message='壁纸已应用。'
       }
       'ApplyWork' {
+        $needsConnection=(!$connection.Connected -or (Test-DreamSkinPaused -StateRoot $StateRoot))
+        if(!$needsConnection){Complete-DynamicEngineInspection}
         Invoke-DynamicWorkActivation $StateRoot $Argument {
-          if(!$connection.Connected -or (Test-DreamSkinPaused -StateRoot $StateRoot)){
-            Invoke-DynamicEngine -StateRoot $StateRoot
+          if($needsConnection){
+            Invoke-DynamicEngine -StateRoot $StateRoot -Report $report
           }
         }|Out-Null
         $selected='work:'+$Argument
@@ -356,7 +546,7 @@ function Start-DynamicManagerWork {
         $message='已暂停壁纸。'
       }
       'Resume' {
-        Invoke-DynamicEngine -StateRoot $StateRoot|Out-Null
+        Invoke-DynamicEngine -StateRoot $StateRoot -Report $report|Out-Null
         $message='已继续显示壁纸。'
       }
       'Rename' {Rename-DynamicWallpaper $StateRoot $Argument $Name|Out-Null
@@ -370,7 +560,8 @@ function Start-DynamicManagerWork {
       $message='当前壁纸已保存到壁纸库。'}
       'DismissPrompt' {Set-DynamicCurrentImportPromptDismissed $StateRoot}
       'Open' {
-        $attempt=Connect-DynamicCodex -StateRoot $StateRoot -Automatic:($Argument -ceq 'Startup')
+        $attempt=Connect-DynamicCodex -StateRoot $StateRoot -Automatic:($Argument -ceq 'Startup') -Report $report
+        if(!$Request.Started){Complete-DynamicEngineInspection}
         $connection=$attempt.Connection
         $cancelled=$attempt.Cancelled
         $connectionError=$attempt.Error
@@ -380,14 +571,18 @@ function Start-DynamicManagerWork {
       }
       'Restore' {
         $restoreStatus=@{}
-        $restored=Restore-DynamicWallpaperAppearance $StateRoot {Invoke-DynamicEngine -StateRoot $StateRoot -Restore -RestoreStatus $restoreStatus}
+        $restored=Restore-DynamicWallpaperAppearance $StateRoot {
+          if($Request){$Request.CanCancel=$true}
+          Invoke-DynamicEngine -StateRoot $StateRoot -Restore -RestoreStatus $restoreStatus -Report $report
+        }
         $message='已恢复原始外观，壁纸库已保留。'
         if($restoreStatus.ReopenFailed){$message='原始外观已恢复，壁纸库已保留。若 Codex 没有自动重新打开，请手动打开。'}
         if($restoreStatus.SessionUncertain){$message='原始外观已恢复，壁纸库已保留。请检查 Codex 窗口，无需再次恢复。'}
         if($restored -eq $false){$message='已取消恢复。'
         $cancelled=$true}
       }
-      'Refresh' {$message=$connection.Message}
+      'Refresh' {Complete-DynamicEngineInspection
+        $message=$connection.Message}
       'LibraryLoad' { Initialize-DynamicDefaultWallpapers -StateRoot $StateRoot -InstallRoot $InstallRoot; Remove-DynamicUnfinishedImports $StateRoot }
       'LibrarySync' { if($Argument -cmatch '^[0-9a-f]{32}$'){$selected=$Argument} }
       default {throw '未知管理操作。'}
@@ -400,9 +595,17 @@ function Start-DynamicManagerWork {
         return [pscustomobject]@{Cancelled=$true;Message='已取消导入。'}
       }
       $selected=if($Operation -eq 'ApplyWork'){'work:'+$Argument}else{$Argument}
-      $message='已取消操作。'
+      $message=if($Operation -eq 'Apply'){'已取消应用壁纸。'}else{'已取消操作。'}
       $cancelled=$true
     }
+    if($cancelled){
+      switch($script:DynamicManagerRequest.PromptStatus){
+        'timeout'     {$message='等待确认超时，已取消本次操作。'}
+        'unavailable' {$message='无法显示确认窗口，已取消本次操作。请返回 CodexPage 重试。'}
+        'busy'        {$message='已有一项操作在等待确认。请先处理之前的确认窗口。'}
+      }
+    }
+    if($Request){Start-DynamicResultCheck}
     if($Operation -eq 'Apply'){
       if($cancelled){$Queue.Enqueue($message)}
       else{
@@ -449,13 +652,14 @@ function Start-DynamicManagerWork {
     $worker.Runspace=$runspace
     $transfer=if($Operation -eq 'Import'){[hashtable]::Synchronized(@{CanCancel=$false;Cancel=$false;Close=$false;Request=$null
       Batch=($Files.Count -gt 1);Converting=$null;Stop=$false;Ignored=[int]$ui.ImportIgnored})}
-    $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection).AddArgument($transfer).AddArgument($Files)
+    $null=$worker.AddScript($body.ToString()).AddArgument($ui.InstallRoot).AddArgument($ui.StateRoot).AddArgument($ui.ModuleRoot).AddArgument($Operation).AddArgument($Argument).AddArgument($Name).AddArgument($ui.PrepareOnly).AddArgument($queue).AddArgument($ui.Connection).AddArgument($transfer).AddArgument($Files).AddArgument($request)
     $async=$worker.BeginInvoke()
   }catch{
     if($worker){$worker.Dispose()}
     if($runspace){$runspace.Dispose()}
     if(!$probe){
       Close-DynamicManagerProgress $false
+      $ui.EngineRequest=$null
       $ui.Busy=$false
       if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Start-DynamicManagerVideoPreview}
       if($Operation -eq 'LibraryLoad'){$ui.StartupConnectionPending=$false}
@@ -465,7 +669,10 @@ function Start-DynamicManagerWork {
     return
   }
   if($probe){
+    $ui.MonitorRequest=if($health){$request}
+    $ui.ProbeRetryGeneration=$null
     $ui.ProbeGeneration=$ui.WorkGeneration
+    $ui.ProbeObserving=($Argument -eq 'Observe')
     $ui.ProbeWorker=$worker
     $ui.ProbeRunspace=$runspace
     if(-not $ui.ProbeTimer){
@@ -474,6 +681,7 @@ function Start-DynamicManagerWork {
       $ui.ProbeTimer.Add_Tick({Complete-DynamicConnectionProbe})
     }
     $ui.ProbeAsync=$async
+    $ui.ProbeClock=[Diagnostics.Stopwatch]::StartNew()
     if($Argument -eq 'Manual'){Show-DynamicProbeFeedback}
     $ui.ProbeTimer.Start()
     return
@@ -508,11 +716,16 @@ function Complete-DynamicManagerWork {
       }else{$c.WorkProgress.Value=40}
     }elseif(!$ui.MediaDownload.Cancel -and !$ui.MediaDownload.Stop){$ui.Controls.StatusText.Text=$message}
   }
+  if($ui.EngineRequest){Update-DynamicEngineCancel}
   # A cache swap cannot be cancelled. The last byte notification can precede
   # this transition by several seconds while the verified archive is unpacked.
   if($ui.MediaDownload -and !$ui.MediaDownload.Batch -and !$ui.MediaDownload.CanCancel -and !$ui.MediaDownload.Cancel -and
      ($ui.MediaDownload.Converting -or $ui.Controls.CancelMediaDownloadButton.IsVisible)){Show-DynamicImportStop}
-  if(-not $ui.Async.IsCompleted){return}
+  $retiredReason=$null
+  if(-not $ui.Async.IsCompleted){
+    $retiredReason=Stop-DynamicStalledInspection
+    if(!$retiredReason){return}
+  }
   $ui.Timer.Stop()
   $connectionFailure=$null
   $cancelledImport=$false
@@ -524,6 +737,8 @@ function Complete-DynamicManagerWork {
   # A gallery refresh reuses the last connection. It must not postpone a due check or restart the five minutes.
   $newCheck=$ui.PendingOperation -in @('Open','Refresh','Apply','ApplyWork','Resume','Restore') -or !$ui.ConnectionProbeAfter
   try {
+    if($retiredReason -eq 'cancel'){throw [OperationCanceledException]::new('已取消操作。')}
+    if($retiredReason){throw (New-DynamicEngineTimeout $retiredReason)}
     $results=$ui.Worker.EndInvoke($ui.Async)
     $result=$results|Select-Object -Last 1
     # Windows PowerShell can keep HadErrors set after a caught cancellation
@@ -560,6 +775,7 @@ function Complete-DynamicManagerWork {
       if($result.ConnectionError){$connectionFailure=$result.ConnectionError}
       elseif($result.Missing){Show-DynamicManagerToast $result.Message Info}
       elseif($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')){$showWaiting=$true}
+      elseif($ui.Connection.Partial){Show-DynamicManagerToast '部分 Codex 窗口已连接' Info}
       elseif($ui.Connection.Connected){Show-DynamicManagerToast ('连接成功 · Codex '+$ui.Connection.Version) Success}
     }
     # The engine does not wait until somebody has signed in: there is no wallpaper yet, or it is on its way.
@@ -570,8 +786,9 @@ function Complete-DynamicManagerWork {
     elseif($ui.PendingOperation -in @('ApplyWork','ClearWork','Pause','Resume','Import','Delete','Rename') -and -not $result.Status.Error){Show-DynamicManagerToast $result.Message Success}
     elseif($ui.PendingOperation -eq 'Apply' -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸已应用' Success}
     elseif($ui.PendingOperation -eq 'LibrarySync' -and $ui.ManualSync -and -not $result.Status.Error){Show-DynamicManagerToast '壁纸库已刷新' Success}
-    if($ui.PendingOperation -eq 'Refresh' -and $ui.HasCheckedConnection){
+    if($ui.PendingOperation -eq 'Refresh' -and !$result.Cancelled -and $ui.HasCheckedConnection){
       if($ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')){Show-DynamicManagerToast $ui.Connection.Message Info}
+      elseif($ui.Connection.Partial){Show-DynamicManagerToast '部分 Codex 窗口已连接' Info}
       elseif($ui.Connection.Connected){Show-DynamicManagerToast ('连接成功 · Codex '+$ui.Connection.Version) Success}else{Show-DynamicManagerToast '连接失败，请重试' Error}
     }
     if($ui.PendingOperation -eq 'Refresh'){$ui.HasCheckedConnection=$true}
@@ -595,7 +812,21 @@ function Complete-DynamicManagerWork {
         $ui.Controls.EmptyActionButton.Visibility='Visible'
       }
     }
-    $workFailure=$_.Exception
+    if($retiredReason -eq 'cancel'){
+      $result=@{Cancelled=$true;Message='已取消操作。'}
+      $ui.Controls.StatusText.Text=$result.Message
+      if(!$ui.EngineRequest.Close){Show-DynamicManagerToast $result.Message Info}
+    }else{
+      $workFailure=$_.Exception
+      # EndInvoke can report the same deadline between dispatcher ticks.
+      # Keep retiredReason separate so a completed worker is disposed below.
+      for($cause=$workFailure;$cause;$cause=$cause.InnerException){
+        if($cause.Data['UserMessageCode'] -in 'B15-check','B15-refresh'){
+          Reset-DynamicUnverifiedConnection
+          break
+        }
+      }
+    }
   }finally{
     if($newCheck){
       $ui.ProbePause=15
@@ -603,9 +834,13 @@ function Complete-DynamicManagerWork {
     }
     $catalogFailed=($ui.PendingOperation -eq 'LibraryLoad' -and $ui.WorkError)
     $success=(!$workFailure -and !$catalogFailed -and !$connectionFailure -and !$showWaiting -and !$result.Cancelled -and !$result.Status.Error)
+    $closeAfterCancel=$ui.EngineRequest.Close -and $result.Cancelled -and !$workFailure -and !$result.Status.Error
     Close-DynamicManagerProgress $success
-    $ui.Worker.Dispose()
-    $ui.Runspace.Dispose()
+    $ui.EngineRequest=$null
+    if(!$retiredReason){
+      $ui.Worker.Dispose()
+      $ui.Runspace.Dispose()
+    }
     $ui.Worker=$null
     $ui.Runspace=$null
     $ui.Async=$null
@@ -623,10 +858,10 @@ function Complete-DynamicManagerWork {
     $transfer=$ui.MediaDownload
     $ui.MediaDownload=$null
     # Close only after the worker released the file handles and removed staging.
-    if($transfer.Close){$ui.Window.Close()}
+    if($transfer.Close -or $closeAfterCancel){$ui.Window.Close()}
     elseif($cancelledImport){Show-DynamicManagerToast $result.Message Info;Invoke-DynamicManagerPending}
   }
-  if($transfer.Close){return}
+  if($transfer.Close -or $closeAfterCancel){return}
   if($connectionFailure){Show-DynamicManagerFailure $connectionFailure Open}
   elseif($workFailure){
     if($ui.Controls.PreviewOverlay.Visibility -eq 'Visible'){Start-DynamicManagerVideoPreview}
@@ -646,42 +881,79 @@ function Complete-DynamicManagerWork {
 
 function Complete-DynamicConnectionProbe {
   $ui=$script:SkinManager
-  if(-not $ui.ProbeAsync.IsCompleted){return}
+  if(!$ui.ProbeAsync){return}
+  $expired=!$ui.ProbeAsync.IsCompleted -and $ui.ProbeClock -and $ui.ProbeClock.Elapsed.TotalSeconds -ge 90
+  if(!$expired -and !$ui.ProbeAsync.IsCompleted){return}
   $ui.ProbeTimer.Stop()
+  $stale=$false
   try{
+    if($expired){
+      if($ui.MonitorRequest){$ui.MonitorRequest.Active=$false}
+      Stop-DynamicReadWorker $ui.ProbeWorker $ui.ProbeRunspace $ui.ProbeAsync
+      throw (New-DynamicEngineTimeout 'B15-check')
+    }
     $result=$ui.ProbeWorker.EndInvoke($ui.ProbeAsync) | Select-Object -Last 1
     if($ui.ProbeWorker.HadErrors){throw $ui.ProbeWorker.Streams.Error[0].Exception}
     if(-not $result.Connection){throw '未收到连接状态。'}
     if(-not $ui.Busy -and $ui.ProbeGeneration -eq $ui.WorkGeneration){
+      if($result.Connection.Signal){
+        $latest=Get-DynamicConnectionSignal $ui.StateRoot
+        if(!$latest -or $latest.Files -cne $result.Connection.Signal.Files){
+          # A pause or a replacement can land between reading and dispatch,
+          # including while a user is joining a previously silent check.
+          $stale=$true
+          if($ui.ProbeFeedback){Show-DynamicManagerToast '壁纸状态已变化，正在重新检查。' Info}
+          return
+        }
+      }
       # After somebody signed in or showed the window, the wallpaper needs a moment to appear.
       if($ui.ProbeFeedback -or $ui.Connection.Reason -ne 'rendering-unverified'){$ui.LookUntil=[datetime]::UtcNow.AddMinutes(5)}
       # A failed search for updates offers a button with the same words. That prompt stays.
       $asked=$ui.Controls.ConfirmationOverlay.Visibility -eq 'Visible' -and "$($ui.ConfirmationAction)" -match 'ConnectionProbe'
       $changed=$ui.Connection.Reason -ne $result.Connection.Reason
+      $waiting=$ui.Connection.Reason -in @('waiting-visible','waiting-sign-in','rendering-unverified')
       $ui.Connection=$result.Connection
+      if($ui.ProbeObserving -and !$ui.ProbeFeedback -and !$asked -and !$waiting){
+        # A launch or heartbeat updates the badge without interrupting the last
+        # library action or claiming that a wallpaper was seen on screen.
+        Update-DynamicManagerConnectionBadge
+        return
+      }
       if($ui.ProbeFeedback -and $ui.Connection.Connected){$ui.Controls.ConnectionProgress.Value=100}
       $ui.Controls.StatusText.Text=$ui.Connection.Message
       Update-DynamicManagerConnectionBadge
       if($ui.Connection.Reason -notin @('waiting-visible','waiting-sign-in','rendering-unverified')){
         if($asked){Complete-DynamicManagerConfirmation $false}
-        if($ui.Connection.Connected -and !$result.Paused){Show-DynamicManagerToast '已确认壁纸显示' Success}
+        if($waiting -and $ui.Connection.Connected -and $ui.Connection.RenderingVerified -and !$result.Paused){Show-DynamicManagerToast '已确认壁纸显示' Success}
+        elseif($ui.ProbeFeedback -and !$result.Paused){Show-DynamicManagerToast $ui.Connection.Message Info}
       }elseif($asked){if($changed){Show-DynamicConnectionWaiting}}
       elseif($ui.ProbeFeedback){Show-DynamicManagerToast $ui.Connection.Message Info}
       return
     }
   }catch{
-    if($ui.ProbeGeneration -eq $ui.WorkGeneration){Show-DynamicManagerFailure $_.Exception ConnectionProbe}
+    if($ui.ProbeGeneration -eq $ui.WorkGeneration){
+      if(!$ui.Busy -and ($expired -or ($ui.ProbeObserving -and $ui.Connection.Signal.Enabled))){
+        Reset-DynamicUnverifiedConnection
+      }
+      if(!$ui.ProbeFeedback){$ui.ObserveAfter=[datetime]::UtcNow.AddSeconds(15)}
+      else{Show-DynamicManagerFailure $_.Exception ConnectionProbe}
+    }
   }finally{
     # A discarded result cannot postpone the next check of a newer selection.
     if($ui.ProbeGeneration -eq $ui.WorkGeneration){
-      $ui.ProbePause=if($ui.ProbeFeedback){15}else{[Math]::Min(120,[Math]::Max(15,2*$ui.ProbePause))}
+      $ui.ProbePause=if($stale){0}elseif($ui.ProbeFeedback){15}else{[Math]::Min(120,[Math]::Max(15,2*$ui.ProbePause))}
+      if($stale){$ui.ProbeRetryGeneration=$ui.WorkGeneration}
       $ui.ConnectionProbeAfter=[datetime]::UtcNow.AddSeconds($ui.ProbePause)
       if($ui.ProbeFeedback){Set-DynamicConnectionChecking $false}
     }
     $ui.ProbeFeedback=$false
-    $ui.ProbeWorker.Dispose()
-    $ui.ProbeRunspace.Dispose()
-    $ui.ProbeWorker=$ui.ProbeRunspace=$ui.ProbeAsync=$null
+    $ui.ProbeObserving=$false
+    $ui.MonitorRequest=$null
+    if(!$expired){
+      $ui.ProbeWorker.Dispose()
+      $ui.ProbeRunspace.Dispose()
+    }
+    $ui.ProbeWorker=$ui.ProbeRunspace=$ui.ProbeAsync=$ui.ProbeClock=$null
   }
 }
 

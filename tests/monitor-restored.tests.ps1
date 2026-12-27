@@ -51,6 +51,9 @@ function Start-DreamSkinCodex { throw 'No activation' }
   if (!$idle.IdleAfterRestore -or $idle.Enabled -or @($idle.Workers).Count -ne 0 -or
       [IO.File]::Exists((Join-Path $root 'logs/multi-instance/monitor-error.log'))) { throw 'Invalid idle status' }
   if (Get-Process -Id $idle.Monitor.Id -ErrorAction SilentlyContinue) { throw 'Monitor process still running' }
+  if ($null -eq $idle.Monitor.FirstReportMilliseconds -or $idle.Monitor.FirstReportMilliseconds -lt 0 -or
+      $idle.Monitor.FirstReportMilliseconds -gt 30000) { throw 'Missing first supervisor report latency' }
+  Write-Output "Isolated idle monitor first report: $($idle.Monitor.FirstReportMilliseconds) ms"
   # From here on the child only records invocation. Synthetic active sessions
   # are never passed to a real Codex startup or supervisor.
   [IO.File]::WriteAllText((Join-Path $scripts 'multi-instance.ps1'),'param([string]$StateRoot); [IO.File]::WriteAllText((Join-Path $StateRoot "monitor-ran"),"ran")')

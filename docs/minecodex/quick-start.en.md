@@ -6,15 +6,13 @@
 
 ## Open the film’s theme
 
-Copy the code below. Click the **导入 CodexPage 码** (Import CodexPage code) in the title bar. Check the prefilled code or paste it if the box is empty. Select **导入 CodexPage 码** to save a copy in 我的创作 (My projects).
-
-You can also open 导入 (Import) and choose 导入 CodexPage 码 at the top of the menu.
+Copy the code below. Click **导入 CodexPage 码** (Import CodexPage code) in the title bar. Check the prefilled code or paste it if the box is empty. Select **导入 CodexPage 码** to save a copy in 我的创作 (My projects).
 
 ```text
 CP-B9HJX2999QGZDG
 ```
 
-![Import a CodexPage code from the title bar or the first row of the Import menu](../images/import-4.4.png)
+![Check the code in the dialog opened from the title bar and confirm the import](../images/import-4.4.png)
 
 Double-click *A Letter from the Sea*. Drag the clock, change the greeting under 模块 → 问候, and select 预览 (Preview). To use the design in your own Codex, choose 应用到 Codex. Save your work before accepting any restart prompt.
 
