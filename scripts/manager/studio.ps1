@@ -149,8 +149,8 @@ function Update-DynamicStudioNavigation {
   $c.GalleryFilterPanel.Visibility=if($works){'Collapsed'}else{'Visible'}
   $c.GalleryHeading.Visibility=if($works){'Visible'}else{'Collapsed'}
   $c.GalleryTitle.Text=if($ui.Source -eq 'Favorite'){'收藏的作品'}else{'全部作品'}
-  $c.GalleryCount.Text='('+$ui.VisibleItems.Count+')'
-  foreach($name in 'All','Theme','Video','Image'){Set-DynamicStudioChoice $c[($name+'Filter')] ($name -eq $ui.Filter)}
+  $c.GalleryCount.Text=[string]$ui.VisibleItems.Count
+  foreach($name in 'All','Theme','Video','Image'){Set-DynamicStudioChoice $c[($name+'Filter')] ($name -eq $ui.Filter) 'StudioFace' 'StudioMark'}
   foreach($name in 'Default','Name','Size','Recent'){Set-DynamicStudioChoice $c[('Sort'+$name+'Button')] ($name -eq $ui.Sort)}
   $c.SearchHint.Text=if($works){'搜索作品'}else{'搜索主题'}
   [Windows.Automation.AutomationProperties]::SetName($c.GallerySearch,$c.SearchHint.Text)

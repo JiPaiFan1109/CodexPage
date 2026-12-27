@@ -122,9 +122,7 @@ function New-DynamicSkinManagerWindow {
   }
   $window.Resources['ManagerControls']=$controls
   $window.Resources['GalleryCover']=[DynamicSkin.GalleryCover]::new($window,$controls.HeroImage)
-  foreach($ticket in $controls.HeaderImportCodeButton,$controls.ImportCodeButton,$controls.HeroShareButton,$controls.ContextShareButton.Icon){
-    [DynamicSkin.CodeTicket]::Attach($ticket)
-  }
+
   foreach($name in 'ImportButton','ApplyButton','NewWorkButton','EditWorkButton','DownloadButton','PreviewButton','FavoriteButton','HeaderImportCodeButton','ImportCodeButton','HeroShareButton'){
     Set-DynamicButtonMotion $controls[$name]
   }

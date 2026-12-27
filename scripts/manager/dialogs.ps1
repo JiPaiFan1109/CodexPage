@@ -105,6 +105,113 @@ function Test-DynamicMultipleImportCodes {
   return $multiple -or ($legacy -and $cloud)
 }
 
+function New-DynamicCodeHeading {
+  param($Dialog,$Heading,[switch]$Share)
+  if(!$Dialog.Resources['CodeDialogChrome']){return $Heading}
+  $Dialog.WindowStyle='None'
+  $Dialog.AllowsTransparency=$true
+  $Dialog.Background=[Windows.Media.Brushes]::Transparent
+  $Dialog.Width=536
+  $Dialog.MaxHeight=[Math]::Max(280,[Windows.SystemParameters]::WorkArea.Height)
+  $Dialog.Template=$Dialog.Resources['CodeDialogChrome']
+  $Dialog.Content.Margin='27,25,27,25'
+  $head=[Windows.Controls.Grid]::new()
+  $head.Background=[Windows.Media.Brushes]::Transparent
+  $head.Margin='0,0,0,18'
+  $head.Add_MouseLeftButtonDown({
+    param($sender,$eventArgs)
+    if($eventArgs.LeftButton -eq 'Pressed' -and $Dialog.IsVisible){$Dialog.DragMove()}
+  }.GetNewClosure())
+  $symbol=[Windows.Controls.ContentControl]::new()
+  $symbol.Template=$Dialog.Resources['CodeDialogIcon']
+  $symbol.Width=$symbol.Height=35
+  $symbol.HorizontalAlignment='Left'
+  $symbol.Focusable=$symbol.IsHitTestVisible=$false
+  if($Share){$symbol.Tag='Share'}
+  $Heading.Margin='46,0,36,0'
+  $Heading.VerticalAlignment='Center'
+  $Heading.FontSize=21
+  $close=[Windows.Controls.Button]::new()
+  $close.Style=$Dialog.Resources['IconButton']
+  $close.Width=$close.Height=32
+  $close.HorizontalAlignment='Right'
+  $close.ToolTip='关闭'
+  [Windows.Automation.AutomationProperties]::SetName($close,'关闭')
+  $x=[Windows.Shapes.Path]::new()
+  $x.Data=$Dialog.Resources['GlyphDismiss']
+  $x.Width=$x.Height=12
+  $x.Stretch='Uniform'
+  $x.SetResourceReference([Windows.Shapes.Shape]::FillProperty,'StudioTools')
+  $close.Content=$x
+  $close.Add_Click({$Dialog.Close()}.GetNewClosure())
+  foreach($child in $symbol,$Heading,$close){[void]$head.Children.Add($child)}
+  return $head
+}
+
+function Set-DynamicCodeEntryState {
+  param($Field,$Note,$Confirm,$Clear)
+  # The normal paste and import paths own recognition. This check never contacts the service.
+  $raw=$Field.Text
+  $empty=[string]::IsNullOrWhiteSpace($raw)
+  $many=!$empty -and (Test-DynamicMultipleImportCodes $raw)
+  $valid=!$empty -and !$many -and [bool](Get-DynamicImportCode $raw)
+  $Clear.Visibility=if($raw){'Visible'}else{'Collapsed'}
+  $Confirm.IsEnabled=$valid
+  $Note.Text=if($empty){'等待输入 CodexPage 码'}elseif($many){'有好几个码，请只留下一个。'}
+    elseif(!$valid){'码不完整或格式有误，请重新复制完整的码。'}
+    elseif($raw.Trim() -cmatch '^MC[01]\.'){'已识别旧版作品码'}else{'码格式正确'}
+  $color=if($empty){'StudioMuted'}elseif($valid){'TicketGood'}else{'TicketError'}
+  $Note.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,$color)
+  $status=if($valid -or $empty){''}else{'格式有误'}
+  [Windows.Automation.AutomationProperties]::SetItemStatus($Field,$status)
+  [Windows.Automation.AutomationProperties]::SetHelpText($Field,$Note.Text)
+}
+
+function New-DynamicCodeField {
+  param($Dialog,$Field,$Confirm)
+  $Field.Style=$Dialog.Resources['StudioInput']
+  $Field.Tag='粘贴作品码或含码的消息'
+  $Field.Padding='14,12,42,12'
+  $Field.Margin='0'
+  $Field.FontFamily='Cascadia Mono, Consolas, Microsoft YaHei UI'
+  $Field.FontSize=16
+  $Field.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'StudioField')
+  $Field.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty,'StudioButtonLine')
+  $inputBox=[Windows.Controls.Grid]::new()
+  $clear=[Windows.Controls.Button]::new()
+  $clear.Name='ClearCode'
+  $clear.Style=$Dialog.Resources['IconButton']
+  $clear.Width=$clear.Height=25
+  $clear.HorizontalAlignment='Right'
+  $clear.VerticalAlignment='Top'
+  $clear.Margin='0,12,20,0'
+  $clear.ToolTip='清空内容'
+  $clear.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'StudioTag')
+  [Windows.Automation.AutomationProperties]::SetName($clear,'清空内容')
+  $x=[Windows.Shapes.Path]::new()
+  $x.Data=$Dialog.Resources['GlyphDismiss']
+  $x.Width=$x.Height=10
+  $x.Stretch='Uniform'
+  $x.SetResourceReference([Windows.Shapes.Shape]::FillProperty,'StudioTools')
+  $clear.Content=$x
+  $clear.Add_Click({$Field.Clear();[void]$Field.Focus()}.GetNewClosure())
+  [void]$inputBox.Children.Add($Field)
+  [void]$inputBox.Children.Add($clear)
+  $note=[Windows.Controls.TextBlock]::new()
+  $note.Name='CodeStatus'
+  $note.FontSize=13
+  $note.Margin='2,9,0,18'
+  $note.TextWrapping='Wrap'
+  [Windows.Automation.AutomationProperties]::SetLiveSetting($note,'Polite')
+  $entry=[Windows.Controls.StackPanel]::new()
+  [void]$entry.Children.Add($inputBox)
+  [void]$entry.Children.Add($note)
+  Set-DynamicCodeEntryState $Field $note $Confirm $clear
+  $Field.Add_TextChanged({Set-DynamicCodeEntryState $Field $note $Confirm $clear}.GetNewClosure())
+  $entry
+}
+
+
 function New-DynamicTextDialog {
   param($Owner,[string]$Text,[ValidateSet('Wallpaper','Work','Code')][string]$Kind)
   $code=$Kind -eq 'Code'
@@ -131,9 +238,9 @@ function New-DynamicTextDialog {
   $heading.FontWeight='SemiBold'
   $heading.Margin='0,0,0,12'
   $label=[Windows.Controls.Label]::new()
-  $label.Content=switch($Kind){Wallpaper{'壁纸名称'} Work{'作品名称'} Code{'粘贴朋友发来的码，作品会保存到「我的创作」。'}}
+  $label.Content=switch($Kind){Wallpaper{'壁纸名称'} Work{'作品名称'} Code{'粘贴朋友发的码，确认后作品会保存到「我的创作」。'}}
   $label.Padding='0'
-  $label.Margin='0,0,0,10'
+  $label.Margin='0,0,0,15'
   $label.Foreground=[Windows.Media.BrushConverter]::new().ConvertFromString('#526B89')
   $field=[Windows.Controls.TextBox]::new()
   $field.Name=if($code){'CodeInput'}else{'RenameInput'}
@@ -184,29 +291,34 @@ function New-DynamicTextDialog {
   $save.Height=46
   if($code){
     $save.Name='ConfirmImportCodeButton'
+    $save.MinWidth=219
+    $cancel.MinWidth=80
+    $cancel.Height=$save.Height=42
+    $cancel.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'StudioFace')
+    $cancel.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty,'StudioButtonLine')
     $save.Style=$dialog.Resources['CodeTicketButton']
     $save.ToolTip='把这件作品保存到「我的创作」。'
     [Windows.Automation.AutomationProperties]::SetName($save,$dialog.Title)
-    [DynamicSkin.CodeTicket]::Attach($save)
     Set-DynamicButtonMotion $save
   }else{$save.Style=$dialog.Resources['PrimaryButton']}
   foreach($button in @($cancel,$save)){$button.FontSize=14
   $button.FontWeight='SemiBold'}
-  $save.IsEnabled=-not [string]::IsNullOrWhiteSpace($field.Text)
-  $hint=$label.Content
-  $field.Add_TextChanged({
+  if($code){
+    $top=New-DynamicCodeHeading $dialog $heading
+    $inputArea=New-DynamicCodeField $dialog $field $save
+  }else{
+    $top=$heading
+    $inputArea=$field
+    if($dialog.Resources['StudioInput']){$field.Style=$dialog.Resources['StudioInput']}
     $save.IsEnabled=-not [string]::IsNullOrWhiteSpace($field.Text)
-    if($code){$label.Content=$hint}
-  }.GetNewClosure())
+    $field.Add_TextChanged({$save.IsEnabled=-not [string]::IsNullOrWhiteSpace($field.Text)}.GetNewClosure())
+  }
   $save.Add_Click({
-    if($code -and (Test-DynamicMultipleImportCodes $field.Text)){
-      $label.Content='有好几个码，请只留下一个。'
-      return
-    }
+    if(!$save.IsEnabled){return}
     $dialog.DialogResult=$true
   }.GetNewClosure())
   $cancel.Add_Click({$dialog.DialogResult=$false}.GetNewClosure())
-  foreach($child in @($heading,$label,$field,$row)){[void]$panel.Children.Add($child)}
+  foreach($child in @($top,$label,$inputArea,$row)){[void]$panel.Children.Add($child)}
   [void]$row.Children.Add($cancel)
   [void]$row.Children.Add($save)
   $dialog.Tag=$field

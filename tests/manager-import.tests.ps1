@@ -174,12 +174,17 @@ try{
         $field.Text=$value
         if($value -in "$first $second","$legacy $second",'MC1.abc MC1.def'){
           $ok.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
-          Assert ($null -eq $dialog.DialogResult -and $field.Text -ceq $value -and $dialog.Content.Children[1].Content -match '好几个码.*只留下一个') 'Multiple codes must stay editable with a clear explanation'
+          Assert ($null -eq $dialog.DialogResult -and $field.Text -ceq $value -and !$ok.IsEnabled -and $dialog.Content.Children[2].Children[1].Text -match '好几个码.*只留下一个') 'Multiple codes must stay editable with a clear explanation'
           $field.Text=$first
-          Assert ($dialog.Content.Children[1].Content -notmatch '好几个码') 'Warning remained after editing'
+          Assert ($ok.IsEnabled -and $dialog.Content.Children[2].Children[1].Text -ceq '码格式正确') 'Warning remained after editing'
         }
       }
-      $field.Text=' ';Assert (!$ok.IsEnabled) 'Empty ticket can be accepted'
+      $field.Text='CP-123'
+      Assert (!$ok.IsEnabled -and [Windows.Automation.AutomationProperties]::GetItemStatus($field) -eq '格式有误') 'Incomplete code is not identified'
+      $clear=$dialog.Content.Children[2].Children[0].Children[1]
+      $clear.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+      Assert (!$field.Text -and !$ok.IsEnabled -and $clear.Visibility -eq 'Collapsed') 'Clearing the code did not reset the form'
+      $field.Text=' ';Assert (!$ok.IsEnabled) 'Empty code can be accepted'
       $field.Text='MC1.'+('a'*65532)
       $field.Measure([Windows.Size]::new(420,500));$field.Arrange([Windows.Rect]::new(0,0,420,136));$field.UpdateLayout()
       Assert ($field.MaxLength -eq 65536 -and $field.Text.Length -eq 65536 -and $field.TextWrapping -eq 'Wrap' -and

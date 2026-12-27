@@ -41,27 +41,41 @@ function Assert-TicketColors($button,$paper,$stub,$ink){
  $face=$button.Template.FindName('TicketPaper',$button)
  $tab=$button.Template.FindName('TicketStub',$button)
  $arrow=$button.Template.FindName('TicketArrow',$button)
- $seam=$button.Template.FindName('Perforation',$button)
- Assert ($seam.StrokeDashArray.Count -eq 2 -and $seam.StrokeThickness -eq 1 -and $seam.ActualHeight -gt 0) 'Missing perforation'
- $mini=$button.Tag -eq 'Mini'
- $cut=if($mini){1}else{4.4}
- Assert ($face.Clip -and !$face.Clip.FillContains([Windows.Point]::new($tab.ActualWidth,$cut)) -and
-   !$face.Clip.FillContains([Windows.Point]::new($tab.ActualWidth,$face.ActualHeight-$cut)) -and
-   $face.Clip.FillContains([Windows.Point]::new($tab.ActualWidth,$cut+1)) -and
-   $seam.Margin.Top -gt $cut+1 -and $seam.Margin.Bottom -gt $cut+1) ('Ticket cuts or seam: '+$button.Name)
  $direction=$button.Template.FindName('Direction',$button)
- if($mini){
-   Assert ($face.ActualWidth -eq 18 -and $face.ActualHeight -eq 13 -and $tab.ActualWidth -eq 6 -and
-     $direction.Visibility -eq 'Collapsed' -and $seam.StrokeDashArray[0] -eq 1) 'Mini ticket proportions'
+ $mini=$button.Tag -eq 'Mini'
+ $menu=$button.Tag -eq 'Menu'
+ $cover=$button.Tag -eq 'Cover'
+ $sign=if($mini -or $button.Name -in 'HeroShareButton','ConfirmShareCodeButton'){-1}else{1}
+ $matrix=$direction.RenderTransform.Value
+ Assert ([math]::Abs($matrix.M11-1) -lt 0.001 -and [math]::Abs($matrix.M22-$sign) -lt 0.001) ('Wrong arrow: '+$button.Name)
+ $dots=$button.Template.FindName('Pixels',$button)
+ $stars=$button.Template.FindName('Stars',$button)
+ $shadow=$button.Template.FindName('CodeShadow',$button)
+ $checks=[Collections.ArrayList]::new()
+ if($cover -or $menu -or $mini){
+   Assert ($tab.Background -is [Windows.Media.LinearGradientBrush] -and $tab.Background.GradientStops.Count -eq 3 -and
+     (ColorHex $arrow.Stroke.Color) -eq '#FFFFFFFF') 'Missing blue arrow medallion'
+   foreach($stop in $tab.Background.GradientStops){[void]$checks.Add(@($arrow.Stroke.Color,$stop.Color,3.0))}
  }else{
-   $sign=if($button.Name -in 'HeroShareButton','ConfirmShareCodeButton'){-1}else{1}
-   $matrix=$direction.RenderTransform.Value
-   Assert ([math]::Abs($matrix.M11-$sign) -lt 0.001 -and [math]::Abs($matrix.M22-$sign) -lt 0.001) ('Wrong arrow: '+$button.Name)
-   Assert (($button.Template.FindName('CoverShadow',$button).Visibility -eq 'Visible') -eq ($button.Name -eq 'HeroShareButton')) 'Only the cover ticket casts a shadow'
+   Assert ((ColorHex $tab.Background.Color) -eq $stub) ('Missing light arrow medallion: '+$button.Name)
+   [void]$checks.Add(@($arrow.Stroke.Color,$tab.Background.Color,3.0))
  }
- Assert ((ColorHex $face.Background.Color) -eq $paper -and (ColorHex $tab.Background.Color) -eq $stub -and
-   (ColorHex $button.Foreground.Color) -eq $ink -and (ColorHex $arrow.Stroke.Color) -eq $ink) ('Ticket colors: '+$button.Name)
- foreach($pair in @(@($button.Foreground.Color,$face.Background.Color,4.5),@($arrow.Stroke.Color,$tab.Background.Color,3.0))){
+ if($mini){
+   Assert ($face.ActualWidth -eq 18 -and $face.ActualHeight -eq 18 -and $tab.ActualWidth -eq 18 -and
+     $dots.Visibility -eq 'Collapsed' -and $stars.Visibility -eq 'Collapsed' -and $shadow.Visibility -eq 'Collapsed') 'Context icon proportions'
+ }else{
+   Assert ($dots.OpacityMask -and $stars.OpacityMask -and $dots.ActualWidth -eq 18 -and
+     $tab.ActualWidth -eq $tab.ActualHeight -and $tab.ActualWidth -ge 30 -and $button.ActualHeight -ge 42) ('Incomplete code face: '+$button.Name)
+   Assert (($shadow.Visibility -eq 'Collapsed') -eq $menu) 'Menu should not cast a second shadow'
+   if($menu){
+     $paper=ColorHex $window.Resources['TicketMenu'].Color
+     $ink=ColorHex $window.Resources['TicketMenuInk'].Color
+     [void]$checks.Add(@($button.Content.Children[1].Foreground.Color,$face.Background.Color,4.5))
+   }
+   Assert ((ColorHex $face.Background.Color) -eq $paper -and (ColorHex $button.Foreground.Color) -eq $ink) ('Code colors: '+$button.Name+' '+(ColorHex $face.Background.Color)+' '+(ColorHex $button.Foreground.Color))
+   [void]$checks.Add(@($button.Foreground.Color,$face.Background.Color,4.5))
+ }
+ foreach($pair in $checks){
    $a=$pair[0];$b=$pair[1]
    $l1=0.2126*$a.ScR+0.7152*$a.ScG+0.0722*$a.ScB
    $l2=0.2126*$b.ScR+0.7152*$b.ScG+0.0722*$b.ScB
@@ -71,21 +85,19 @@ function Assert-TicketColors($button,$paper,$stub,$ink){
 }
 function Test-TicketDialog($dialog,$ok,$caption,$name,$colors){
  Assert ($window.Icon -and $dialog.Icon -eq $window.Icon) ('Wrong icon in the title bar: '+$name)
- # Capture an origin-aligned root. The real panel contributes its own four margins exactly once.
+ # Layout the actual title, rounded frame, scrollable content and footer off-screen.
  $panel=$dialog.Content
- $dialog.Content=$null
- $frame=[Windows.Controls.Grid]::new()
- $frame.Background=$dialog.Background
- [void]$frame.Children.Add($panel)
- $dialog.Content=$frame
+ Assert ($dialog.Template -eq $window.Resources['CodeDialogChrome']) 'Missing code window frame'
+ [void]$dialog.ApplyTemplate()
+ $frame=[Windows.Media.VisualTreeHelper]::GetChild($dialog,0)
  $width=$dialog.Width
  $frame.Measure([Windows.Size]::new($width,[double]::PositiveInfinity))
  $height=[math]::Ceiling($frame.DesiredSize.Height)
  $frame.Arrange([Windows.Rect]::new(0,0,$width,$height))
  $frame.UpdateLayout()
  $bounds=$ok.TransformToAncestor($frame).TransformBounds([Windows.Rect]::new($ok.RenderSize))
- Assert ($bounds.Right -le $width-$panel.Margin.Right -and $bounds.Bottom -le $height-$panel.Margin.Bottom -and
-   $bounds.Left -gt $panel.Margin.Left -and $bounds.Height -eq 46) ('Cropped confirmation: '+$name)
+ Assert ($bounds.Right -le $frame.ActualWidth-$panel.Margin.Right -and $bounds.Bottom -le $frame.ActualHeight-$panel.Margin.Bottom -and
+   $bounds.Left -gt $panel.Margin.Left -and $bounds.Height -eq 42) ('Cropped confirmation: '+$name)
  Assert-TicketColors $ok @colors
  Assert ($ok.IsDefault -and $ok.IsEnabled -and $ok.ToolTip -and $ok.Content -ceq $caption -and
    [Windows.Automation.AutomationProperties]::GetName($ok) -ceq $caption) ('Missing confirmation: '+$name)
@@ -127,7 +139,7 @@ function Initialize-TicketScene {
  # Keep the demo free of third-party logos, accounts and local installation details.
  $window.FindName('CodexIcon').Visibility='Collapsed'
  $window.FindName('CodexIconFallback').Visibility='Visible'
- $window.FindName('MineIcon').Source=[Windows.Media.DrawingImage]::new([Windows.Media.GeometryDrawing]::new($window.Resources['TicketStub'],$null,$window.Resources['GlyphLayer']))
+ $window.FindName('MineIcon').Source=[Windows.Media.DrawingImage]::new([Windows.Media.GeometryDrawing]::new($window.Resources['StudioActive'],$null,$window.Resources['GlyphLayer']))
  $c.ConnectionLabel.Text='演示模式'
  $c.ConnectionDetail.Text='CodexPage 4.4.0'
  if($DocumentationDirectory){
@@ -145,11 +157,11 @@ function Initialize-TicketScene {
  $script:SkinManager.Favorites[$works[2].Id]=$true
  Update-DynamicManagerList $works[4].Id
  $window.UpdateLayout()
- Assert ($c.HeroShareButton.IsVisible -and $c.HeroShareButton.IsEnabled -and $c.HeroImage.Source -and $c.HeroTitle.Text -ceq '蓝色潮汐' -and $c.GalleryCount.Text -eq '(8)') 'Missing local project preview'
+ Assert ($c.HeroShareButton.IsVisible -and $c.HeroShareButton.IsEnabled -and $c.HeroImage.Source -and $c.HeroTitle.Text -ceq '蓝色潮汐' -and $c.GalleryCount.Text -eq '8') 'Missing local project preview'
 }
 function Test-TicketScene([string]$mode){
  $c=$window.Resources['ManagerControls']
- $colors=if($mode -eq 'night'){'#FFE9F1FC','#FF38A8F0','#FF0F2D57'}else{'#FF0F2D57','#FF1890E0','#FFFFFFFF'}
+ $colors=if($mode -eq 'night'){'#FF3346D9','#FFF8FBFF','#FFFFFFFF'}else{'#FF3145D1','#FFF8FBFF','#FFFFFFFF'}
  $window.UpdateLayout()
  Assert-TicketColors $c.HeaderImportCodeButton @colors
  foreach($ticket in $c.HeaderImportCodeButton,$c.HeroShareButton){
@@ -159,10 +171,11 @@ function Test-TicketScene([string]$mode){
    Assert ($group.Transitions[0].GeneratedDuration.TimeSpan.TotalMilliseconds -eq $duration -and
      $group.Transitions[2].GeneratedDuration.TimeSpan.TotalMilliseconds -eq 0) 'Ticket ignores motion preference'
    $hover=@($group.States|Where-Object Name -eq 'MouseOver')[0].Storyboard.Children
-   Assert ($hover[0].To -eq -1.5 -and $hover[1].To -eq 1.5 -and $hover[2].To -gt 0 -and $hover[2].To -lt 0.2) 'Missing ticket hover feedback'
-   Assert ($ticket.Template.FindName('TicketFocus',$ticket).Children[0].Data -eq $ticket.Resources['TicketOutline']) 'Focus outline does not follow ticket'
+   Assert ($hover[0].To -eq 1.4 -and $hover[1].To -gt 0 -and $hover[1].To -lt 0.1 -and $hover[2].To -eq 1) 'Missing arrow or rim feedback'
+   $focus=$ticket.Template.FindName('TicketFocus',$ticket)
+   Assert ($focus.CornerRadius.TopLeft -gt $ticket.ActualHeight/2 -and $focus.Margin.Left -lt 0 -and !$focus.IsHitTestVisible) 'Focus must follow the full pill'
  }
- Assert-TicketColors $c.HeroShareButton '#FFFFFFFF' '#FF38A8F0' '#FF0F2D57'
+ Assert-TicketColors $c.HeroShareButton '#FFFFFFFF' $null '#FF192E69'
  Render $window "ticket-creations-$mode"
  if($mode -eq 'night'){Render $window 'creations-4.4' -directory $DocumentationDirectory}
  Switch-DynamicStudioMenu Import
@@ -191,7 +204,7 @@ function Test-TicketScene([string]$mode){
  try{
    Test-TicketDialog $dialog $dialog.Content.Children[3].Children[1] '导入 CodexPage 码' "ticket-dialog-$mode" $colors
  }finally{$dialog.Close()}
- $dialog=New-MineCodexShareDialog -Owner $window -Name '蓝色潮汐' -Author '' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=2680000;files=2})
+ $dialog=New-MineCodexShareDialog -Owner $window -Cover $c.WallpaperList.SelectedItem.ThumbnailImage -Name '蓝色潮汐' -Author '' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=2680000;files=2})
  try{
    Test-TicketDialog $dialog $dialog.Tag.Copy '上传并复制 CodexPage 码' "ticket-share-$mode" $colors
  }finally{$dialog.Close()}
@@ -239,7 +252,7 @@ try{
  $expectedDuration=if([Windows.SystemParameters]::ClientAreaAnimation -and -not $ReducedMotionFixture){300}else{0}
  Assert ($theme.LastDuration -eq $expectedDuration) 'Theme animation duration ignored system or fixture preference'
  if($theme.LastDuration -gt 0){$theme.Seek(90);Assert ($theme.ThumbX -gt 0 -and $theme.ThumbX -lt 46) 'Animation did not reach an intermediate position'}
- Assert-TicketColors $window.FindName('HeaderImportCodeButton') '#FFE9F1FC' '#FF38A8F0' '#FF0F2D57'
+ Assert-TicketColors $window.FindName('HeaderImportCodeButton') '#FF3346D9' '#FFF8FBFF' '#FFFFFFFF'
  $before=$theme.ThumbX;$color=$window.FindName('DesignSurface').Background.GradientStops[0].Color
  $toggle.IsChecked=$false
  if($theme.LastDuration -gt 0){Assert ([Math]::Abs($theme.ThumbX-$before) -lt 0.1) 'Reversal snapped slider';Assert ($color -eq $window.FindName('DesignSurface').Background.GradientStops[0].Color) 'Reversal snapped background'}

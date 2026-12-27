@@ -79,19 +79,19 @@ try{
               # The dialog: only the author credit is chosen; the whole work always goes along and may be changed freely.
               $full=New-MineCodexShareDialog -Owner $w -Name '作品 2' -Author '原作者' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=5242880;files=2})
               $fullTexts=@($full.Content.Children|Where-Object {$_ -is [Windows.Controls.TextBlock]}|ForEach-Object Text)
-              & $check ($full.Title -ceq '分享 CodexPage 码' -and $full.Content.Children[0].Text -ceq $full.Title -and $full.Tag.Author.Text -ceq '原作者' -and $full.Tag.Copy.Content -eq '上传并复制 CodexPage 码' -and $full.Tag.Copy.IsEnabled) 'Share dialog fields are wrong'
+              & $check ($full.Title -ceq '分享 CodexPage 码' -and $full.Tag.Heading.Text -ceq $full.Title -and $full.Tag.Author.Text -ceq '原作者' -and $full.Tag.Copy.Content -eq '上传并复制 CodexPage 码' -and $full.Tag.Copy.IsEnabled) 'Share dialog fields are wrong'
               $confirm=$full.Tag.Copy
               & $check ($confirm.Style -eq $w.Resources['ShareTicketButton'] -and $confirm.IsDefault -and $confirm.IsTabStop -and
                 $confirm.ToolTip -and [Windows.Automation.AutomationProperties]::GetName($confirm) -ceq $confirm.Content) 'Share ticket inaccessible'
-              & $check (@($fullTexts|Where-Object {$_ -like '整个作品连同其中的 2 个图片和视频（共 5.0 MB）*随意修改*'}).Count -eq 1) 'The dialog did not say the whole work goes along'
+              & $check ($full.Tag.Metadata.Children[1].Text -ceq '主题和 2 个素材，共 5.0 MB' -and
+                $full.Tag.Summary.Text -like '作品和素材会一起上传*任何拿到码的人*导入并修改*') 'The dialog did not describe size, sharing and permissions'
               & $check ($null -eq $full.Tag.Key -and !($fullTexts -match '只调整|只含设置|开放的参数')) 'The dialog still offers a permission, a settings-only code or a key field'
-              $buttons=@($full.Content.Children|ForEach-Object {$_}|Where-Object {$_ -is [Windows.Controls.Border]})
-              & $check ($buttons.Count -eq 0) 'A choice segment is still in the dialog'
+              & $check (!($full.Content.Children | Where-Object {$_ -is [Windows.Controls.RadioButton]})) 'Unexpected permission selector'
               # The name is shared as well, so all of it is there to read, on more lines when one is too short.
               $name='某某公司二〇二六年度客户资料汇编初稿'*3;$lines=@(foreach($entry in '作品 2',$name){
                 $long=New-MineCodexShareDialog -Owner $w -Name $entry -Author '' -MissingAssets @() -Cloud ([pscustomobject]@{available=$true;hasKey=$true;bytes=0;files=0})
-                $long.Content.Measure([Windows.Size]::new(504,2000));$line=@($long.Content.Children|Where-Object {$_ -is [Windows.Controls.TextBlock] -and $_.Text -ceq ('「'+$entry+'」')})[0]
-                & $check ($line.TextTrimming -eq 'None' -and $line.TextWrapping -eq 'Wrap') 'The name of a shared work is cut off'
+                $long.Content.Measure([Windows.Size]::new(504,2000));$line=$long.Tag.WorkName
+                & $check ($line.Text -ceq $entry -and $line.TextTrimming -eq 'None' -and $line.TextWrapping -eq 'Wrap') 'The name of a shared work is cut off'
                 $line.DesiredSize.Height
               })
               & $check ($lines[1] -gt $lines[0]+10) 'A long name of a shared work does not continue on another line'

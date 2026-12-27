@@ -391,28 +391,28 @@
   },
   {
     "key": "ThemeBrush78",
-    "day": "#D6E4F5",
-    "night": "#28384D"
+    "day": "#EBF2FF",
+    "night": "#182A45"
   },
   {
     "key": "ThemeBrush79",
-    "day": "#BCD0E8",
-    "night": "#42536B"
+    "day": "#D2DFF6",
+    "night": "#3C557A"
   },
   {
     "key": "ThemeBrush80",
     "day": "#FFFFFF",
-    "night": "#4B6D9C"
+    "night": "#5277C3"
   },
   {
     "key": "ThemeBrush81",
-    "day": "#355B91",
-    "night": "#9AAEC9"
+    "day": "#3162DF",
+    "night": "#AFBEDC"
   },
   {
     "key": "ThemeBrush82",
-    "day": "#647B9C",
-    "night": "#EFF5FF"
+    "day": "#6079A7",
+    "night": "#FFFFFF"
   },
   {
     "key": "ThemeText",
@@ -511,13 +511,13 @@
   },
   {
     "key": "StudioImport",
-    "day": "#E2ECFF",
-    "night": "#263B5A"
+    "day": "#EBF1FF",
+    "night": "#294162"
   },
   {
     "key": "StudioImportLine",
-    "day": "#A6C4FF",
-    "night": "#46658D"
+    "day": "#B9CEFF",
+    "night": "#4A678A"
   },
   {
     "key": "StudioImportInk",
@@ -541,18 +541,23 @@
   },
   {
     "key": "TicketPaper",
-    "day": "#0F2D57",
-    "night": "#E9F1FC"
+    "day": "#3145D1",
+    "night": "#3346D9"
   },
   {
     "key": "TicketStub",
-    "day": "#1890E0",
-    "night": "#38A8F0"
+    "day": "#F8FBFF",
+    "night": "#F8FBFF"
   },
   {
     "key": "TicketInk",
     "day": "#FFFFFF",
-    "night": "#0F2D57"
+    "night": "#FFFFFF"
+  },
+  {
+    "key": "TicketArrowInk",
+    "day": "#2754D9",
+    "night": "#204AD7"
   },
   {
     "key": "TicketCoverPaper",
@@ -560,13 +565,68 @@
     "night": "#FFFFFF"
   },
   {
-    "key": "TicketCoverStub",
-    "day": "#38A8F0",
-    "night": "#38A8F0"
+    "key": "TicketCoverInk",
+    "day": "#192E69",
+    "night": "#192E69"
   },
   {
-    "key": "TicketCoverInk",
-    "day": "#0F2D57",
-    "night": "#0F2D57"
+    "key": "TicketMenu",
+    "day": "#EFF4FF",
+    "night": "#27385F"
+  },
+  {
+    "key": "TicketMenuInk",
+    "day": "#183C99",
+    "night": "#F1F5FF"
+  },
+  {
+    "key": "TicketMenuMark",
+    "day": "#6559DC",
+    "night": "#B1AEFF"
+  },
+  {
+    "key": "TicketHint",
+    "day": "#3C527C",
+    "night": "#D2E2FF"
+  },
+  {
+    "key": "TicketGood",
+    "day": "#16754F",
+    "night": "#6FE4B6"
+  },
+  {
+    "key": "TicketError",
+    "day": "#B52E3D",
+    "night": "#FFADB4"
+  },
+  {
+    "key": "StudioFace",
+    "day": "#FFFFFF",
+    "night": "#23334B"
+  },
+  {
+    "key": "StudioButtonLine",
+    "day": "#D4E0F4",
+    "night": "#415776"
+  },
+  {
+    "key": "StudioTools",
+    "day": "#4D6583",
+    "night": "#CADCF2"
+  },
+  {
+    "key": "StudioTag",
+    "day": "#E8EFFE",
+    "night": "#2D425F"
+  },
+  {
+    "key": "StudioMark",
+    "day": "#234FCA",
+    "night": "#A1BEFF"
+  },
+  {
+    "key": "StudioHover",
+    "day": "#F5F8FD",
+    "night": "#1C2B41"
   }
 ]

@@ -16,7 +16,7 @@ function Request-MineCodexConfirmation {
 # videos included, through the CodexPage cloud, and whoever imports it may change every part of it.
 # Only the author credit is chosen here, with the same look as the manager's own dialogs.
 function New-MineCodexShareDialog {
-  param($Owner,[string]$Name,[string]$Author,[string[]]$MissingAssets,$Cloud)
+  param($Owner,[string]$Name,[string]$Author,[string[]]$MissingAssets,$Cloud,$Cover)
   $dialog=[Windows.Window]::new()
   $dialog.Title='分享 CodexPage 码'
   $dialog.Width=520
@@ -51,34 +51,83 @@ function New-MineCodexShareDialog {
   $heading.FontSize=22
   $heading.FontWeight='SemiBold'
   $heading.Margin='0,0,0,4'
-  $null=$panel.Children.Add($heading)
-  # The name goes along with the code. It can come from a file of this computer, so all of it can be read here.
-  $null=$panel.Children.Add((& $muted ('「'+$Name+'」') 13 '0,0,0,20'))
+  $titleBar=if($dialog.Resources['CodeDialogChrome']){New-DynamicCodeHeading $dialog $heading -Share}else{$heading}
+  $null=$panel.Children.Add($titleBar)
+  # Keep the full name visible even when no thumbnail exists or the name needs multiple lines.
+  $thumbnail=$null
+  $details=[Windows.Controls.DockPanel]::new()
+  $details.Margin='0,0,0,18'
+  if($Cover -is [Windows.Media.ImageSource]){
+    $thumbnail=[Windows.Controls.Border]::new()
+    $thumbnail.CornerRadius='11'
+    $thumbnail.Width=102
+    $thumbnail.Height=62
+    $thumbnail.Margin='0,0,14,0'
+    $thumbnail.Background=[Windows.Media.ImageBrush]::new($Cover)
+    $thumbnail.Background.Stretch='UniformToFill'
+    $null=$details.Children.Add($thumbnail)
+  }
+  $meta=[Windows.Controls.StackPanel]::new()
+  $meta.VerticalAlignment='Center'
+  $workName=& $muted $Name 16 '0'
+  $workName.FontWeight='SemiBold'
+  $workName.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'StudioDeep')
+  $null=$meta.Children.Add($workName)
+  $available=$Cloud -and $Cloud.available
+  $files=[int]$Cloud.files
+  if($available){
+    $totals=if($files -gt 0){'主题和 '+$files+' 个素材，共 '+(Format-MineCodexBytes ([double]$Cloud.bytes))}else{'主题 · 不含图片或视频'}
+    $null=$meta.Children.Add((& $muted $totals 13 '0,5,0,0'))
+  }
+  $null=$details.Children.Add($meta)
+  $null=$panel.Children.Add($details)
   $authorLabel=[Windows.Controls.Label]::new()
-  $authorLabel.Content='作者署名'
+  $authorLabel.Content='作者署名  （选填）'
   $authorLabel.Padding='0'
   $authorLabel.Margin='0,0,0,8'
   $authorLabel.SetResourceReference([Windows.Controls.Control]::ForegroundProperty,'MutedBrush')
   $field=[Windows.Controls.TextBox]::new()
   $field.Text=$Author
+  $field.Tag='输入想展示给对方的名字'
+  if($dialog.Resources['StudioInput']){$field.Style=$dialog.Resources['StudioInput']}
   $field.MaxLength=40
   $field.Padding='12,10'
-  $field.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'ThemeField')
+  $field.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'StudioField')
   $field.SetResourceReference([Windows.Controls.Control]::ForegroundProperty,'ThemeText')
-  $field.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty,'ThemeFieldBorder')
+  $field.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty,'StudioButtonLine')
   $field.SetResourceReference([Windows.Controls.Primitives.TextBoxBase]::CaretBrushProperty,'ThemeText')
   [Windows.Automation.AutomationProperties]::SetName($field,'作者署名')
   $authorLabel.Target=$field
   $null=$panel.Children.Add($authorLabel)
   $null=$panel.Children.Add($field)
-  $null=$panel.Children.Add((& $muted '会和作品名一起显示在对方导入的作品里，可以留空。' 12 '0,6,0,0'))
-  # What travels with the code: always the whole work.
-  $available=$Cloud -and $Cloud.available
-  $files=[int]$Cloud.files
   $summaryText=if(!$available){'CodexPage 云端暂时不可用，现在无法生成 CodexPage 码。'}
-    elseif($files -gt 0){'整个作品连同其中的 '+$files+' 个图片和视频（共 '+(Format-MineCodexBytes ([double]$Cloud.bytes))+'）会一起上传。对方粘贴码就能完整导入，并且可以随意修改。拿到码的人都能导入这个作品。'}
-    else{'整个作品会上传到 CodexPage 云端。对方粘贴码就能完整导入，并且可以随意修改。拿到码的人都能导入这个作品。'}
-  $null=$panel.Children.Add((& $muted $summaryText 12 '0,20,0,0'))
+    elseif($files -gt 0){'作品和素材会一起上传，任何拿到码的人都能导入并修改。'}
+    else{'作品会上传到 CodexPage 云端，任何拿到码的人都能导入并修改。'}
+  $notice=[Windows.Controls.Border]::new()
+  $notice.CornerRadius='12'
+  $notice.Margin='0,16,0,0'
+  $notice.Padding='14,12'
+  $notice.SetResourceReference([Windows.Controls.Border]::BackgroundProperty,'StudioField')
+  $message=[Windows.Controls.DockPanel]::new()
+  $icon=[Windows.Controls.Border]::new()
+  $icon.CornerRadius='9'
+  $icon.Width=$icon.Height=16
+  $icon.BorderThickness='1'
+  $icon.VerticalAlignment='Top'
+  $icon.Margin='0,2,9,0'
+  $icon.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty,'StudioMark')
+  $i=& $muted 'i' 11 '0'
+  $i.FontWeight='SemiBold'
+  $i.HorizontalAlignment='Center'
+  $i.VerticalAlignment='Center'
+  $i.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty,'StudioMark')
+  $icon.Child=$i
+  $null=$message.Children.Add($icon)
+  $summary=& $muted $summaryText 13 '0'
+  $summary.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, $(if($available){'StudioTools'}else{'ThemeDanger'}))
+  $null=$message.Children.Add($summary)
+  $notice.Child=$message
+  $null=$panel.Children.Add($notice)
   $names=@($MissingAssets|Where-Object {$_})
   if($names.Count){
     $listed=($names|Select-Object -First 3) -join '、'
@@ -97,6 +146,7 @@ function New-MineCodexShareDialog {
     $keyLabel.SetResourceReference([Windows.Controls.Control]::ForegroundProperty,'MutedBrush')
     $keyField=[Windows.Controls.TextBox]::new()
     $keyField.MaxLength=128
+    if($dialog.Resources['StudioInput']){$keyField.Style=$dialog.Resources['StudioInput']}
     $keyField.Padding='12,10'
     $keyField.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'ThemeField')
     $keyField.SetResourceReference([Windows.Controls.Control]::ForegroundProperty,'ThemeText')
@@ -128,22 +178,22 @@ function New-MineCodexShareDialog {
   $cancel=[Windows.Controls.Button]::new()
   $cancel.Content='取消'
   $cancel.IsCancel=$true
-  $cancel.MinWidth=104
-  $cancel.Height=46
+  $cancel.MinWidth=80
+  $cancel.Height=42
   $cancel.Margin='0,0,12,0'
-  $cancel.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'ThemeSecondary')
+  $cancel.SetResourceReference([Windows.Controls.Control]::BackgroundProperty,'StudioFace')
+  $cancel.SetResourceReference([Windows.Controls.Control]::BorderBrushProperty,'StudioButtonLine')
   $copy=[Windows.Controls.Button]::new()
   $copy.Content='上传并复制 CodexPage 码'
   $copy.IsDefault=$true
-  $copy.MinWidth=200
-  $copy.Height=46
+  $copy.MinWidth=260
+  $copy.Height=42
   $copy.IsEnabled=$available -and !$names.Count
   $copy.Name='ConfirmShareCodeButton'
   $copy.ToolTip='上传作品和素材，把 CodexPage 码复制到剪贴板。'
   [Windows.Automation.AutomationProperties]::SetName($copy,$copy.Content)
   if($dialog.Resources['ShareTicketButton']){
     $copy.Style=$dialog.Resources['ShareTicketButton']
-    [DynamicSkin.CodeTicket]::Attach($copy)
     Set-DynamicButtonMotion $copy
   }else{$copy.Style=$dialog.Resources['PrimaryButton']}
   foreach($button in @($cancel,$copy)){$button.FontSize=14;$button.FontWeight='SemiBold'}
@@ -163,7 +213,7 @@ function New-MineCodexShareDialog {
   $null=$row.Children.Add($cancel)
   $null=$row.Children.Add($copy)
   $null=$panel.Children.Add($row)
-  $dialog.Tag=[pscustomobject]@{Author=$field;Copy=$copy;Cancel=$cancel;Key=$keyField;KeyError=$keyError}
+  $dialog.Tag=[pscustomobject]@{Author=$field;Copy=$copy;Cancel=$cancel;Key=$keyField;KeyError=$keyError;Heading=$heading;WorkName=$workName;Summary=$summary;Metadata=$meta;Cover=$thumbnail}
   $dialog.Add_ContentRendered({$field.SelectAll();$null=$field.Focus()}.GetNewClosure())
   $dialog
 }
@@ -314,8 +364,8 @@ function Set-MineCodexClipboardText {
 
 # Returns the author credit and any upload key typed in, or $null when cancelled.
 function Show-MineCodexShareDialog {
-  param($Owner,[string]$Name,$Info)
-  $dialog=New-MineCodexShareDialog -Owner $Owner -Name $Name -Author ([string]$Info.author) -MissingAssets @($Info.missingAssets) -Cloud $Info.cloud
+  param($Owner,[string]$Name,$Info,$Cover)
+  $dialog=New-MineCodexShareDialog -Owner $Owner -Name $Name -Author ([string]$Info.author) -MissingAssets @($Info.missingAssets) -Cloud $Info.cloud -Cover $Cover
   if($dialog.ShowDialog() -ne $true){return $null}
   @{author=$dialog.Tag.Author.Text.Trim();key=$(if($dialog.Tag.Key){$dialog.Tag.Key.Text.Trim()}else{''})}
 }

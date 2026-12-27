@@ -30,7 +30,7 @@ function Initialize-DynamicManagerTheme {
     # An animation prevents WPF from freezing a shared resource when a template is sealed.
     $brush.BeginAnimation([Windows.Media.SolidColorBrush]::ColorProperty,[Windows.Media.Animation.ColorAnimation]::new($brush.Color,$brush.Color,[Windows.Duration]::new([timespan]::Zero)))
     $Window.Resources[$pair.key]=$brush
-    # Ticket ink and paper reverse contrast. Interpolating them would briefly hide the label.
+    # Keep code colors together throughout the theme transition, including the pale menu surface.
     $theme.Add($brush,[Windows.Media.SolidColorBrush]::ColorProperty,$pair.day,$pair.night,($pair.key -notlike 'Ticket*'))
   }
   $background=$Window.FindName('DesignSurface').Background.Clone();$Window.FindName('DesignSurface').Background=$background

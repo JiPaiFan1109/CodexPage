@@ -119,7 +119,9 @@ function Invoke-DynamicWorkAction {
       'Share'{
         $info=& $hostView.ShareInfo $Item.Work
         Close-DynamicManagerProgress $false
-        $choice=Show-MineCodexShareDialog -Owner $ui.Window -Name $Item.Name -Info $info
+        # Only preview the exact card being shared. This bitmap stays in the manager process.
+        $cover=if($card -and $card.Id -eq $Item.Id){$card.ThumbnailImage}
+        $choice=Show-MineCodexShareDialog -Owner $ui.Window -Name $Item.Name -Info $info -Cover $cover
         # Leave the switch so cancellation also drains queued notices and handoff.
         if(!$choice){$cancelled=$true;break}
         Show-DynamicManagerProgress '正在生成 CodexPage 码…'

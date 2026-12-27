@@ -1374,6 +1374,90 @@ dialog::backdrop{background:color-mix(in srgb,var(--ink) 30%,transparent);backdr
 .qtile .install-mark{position:absolute;inset:0;display:grid;place-items:center;background:rgba(7,18,41,.25);border-radius:inherit}
 .qtile .install-mark svg{box-sizing:border-box;padding:4px;background:#fffffff0;width:23px;height:23px;border-radius:50%;color:#17243e}
 .qtile[aria-busy=true] .install-mark{container-type:size;background:#09213fc9;color:white;--cp-icon:clamp(14px,100cqh - 22px,46px);--cp-number:12px;--cp-gap:2px}
+/* Shared control treatment with the wallpaper library. The complexity track and stage are unchanged. */
+:root{
+  --control-face:linear-gradient(180deg,#fff,#f6f9ff);
+  --control-line:#d4e0f4;
+  --control-ink:#27456b;
+  --control-group:#f2f6fc;
+  --control-selected:#204fc6;
+  --control-tint:linear-gradient(165deg,#f4f7ff,#e7efff);
+  --control-edge:inset 0 1px 0 #ffffffdb,0 1px 2px #16366d0d,0 3px 7px -4px #12397126;
+  --control-save:#2b62dd;
+}
+html[data-host-night]{
+  --control-face:linear-gradient(180deg,#293c56,#223148);
+  --control-line:#435c7e;
+  --control-ink:#d8e6fe;
+  --control-group:#202f44;
+  --control-selected:#abcbff;
+  --control-tint:linear-gradient(165deg,#2e496f,#243b5e);
+  --control-edge:inset 0 1px 0 #ffffff16,0 1px 2px #06143230,0 3px 5px -3px #06133430;
+  --control-save:#89afff;
+}
+.top .history-tools{
+  display:flex;gap:1px;padding:2px;background:var(--control-group);border-radius:11px;
+  box-shadow:inset 0 1px 1px #061a3912;
+}
+.top .history-tools .ib{width:31px;height:32px;border-radius:9px;color:var(--control-ink)}
+.top .history-tools .ib:disabled{opacity:.39;cursor:default}
+.top .history-tools .ib:not(:disabled):hover{background:var(--control-face);box-shadow:var(--control-edge);color:var(--control-selected)}
+.top #bBack,.top #bPreview{
+  border-radius:11px;box-shadow:inset 0 0 0 1px var(--control-line),var(--control-edge);
+  color:var(--control-ink);background:var(--control-face);
+}
+.top #bBack{background:var(--control-group);box-shadow:inset 0 0 0 1px var(--control-line)}
+.top #bPreview{font-weight:560}
+.top #bPreview svg.i,.top #bBack svg.i,.top .history-tools svg.i{width:17px;height:17px}
+.top #bDone{
+  color:#fff;font-weight:640;border-radius:11px;background:linear-gradient(165deg,#3768ec,#214ed5 91%);
+  box-shadow:inset 0 1px 0 #ffffff4a,0 0 0 1px #234ec7,0 4px 9px -4px #2153e082;
+}
+.top #bDone:hover:not(:disabled){filter:brightness(1.06);box-shadow:inset 0 1px 0 #ffffff59,0 0 0 1px #2149c9,0 5px 13px -4px #214dda87}
+.top #bDone:disabled,.top #bPreview:disabled{box-shadow:none;filter:none;opacity:.48}
+.top :is(#bPreview,#bBack):hover:not(:disabled),.top #bPreview[aria-pressed=true]{
+  background:var(--control-tint);color:var(--control-selected);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 50%,var(--control-line)),var(--control-edge)
+}
+.saved:not([data-state=warn]){color:var(--sub)}
+.saved:not([data-state=warn])::before{background:var(--control-save);box-shadow:0 0 0 3px color-mix(in srgb,var(--control-save) 12%,transparent)}
+.top #sceneSeg{background:var(--control-group);box-shadow:inset 0 1px 2px #061a3912;border-radius:12px}
+.top #sceneSeg button.on{background:var(--control-face);box-shadow:var(--control-edge);color:var(--control-selected)}
+#themeHead .theme-action{
+  box-shadow:inset 0 1px 0 #fff,0 0 0 1px #ffffffe6,0 3px 8px -2px #0f23524d;background:linear-gradient(175deg,#fff,#ecf3ff);color:#17325f
+}
+.branch::before,.branch::after{border-color:var(--control-line)}
+.branch-head[aria-expanded=true]{
+  border-radius:12px;color:var(--control-selected);
+  background:var(--control-tint);box-shadow:inset 0 0 0 1px var(--control-line),inset 0 2px 1px #ffffff20;
+}
+.branch-head[aria-expanded=true]:hover{background:var(--acc2)}
+.branch-head[aria-expanded=true] small{color:var(--control-ink)}
+.qcard>.module-add,.left .pfoot .btn.pri{
+  border-radius:11px;color:var(--control-selected);background:var(--control-tint);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 20%,var(--control-line)),var(--control-edge);
+}
+.qcard>.module-add:hover:not(:disabled),.left .pfoot .btn.pri:hover:not(:disabled){background:var(--acc2);color:var(--control-selected)}
+.top :is(.btn,.ib):not(:disabled):active,.qcard>.module-add:not(:disabled):active{
+  filter:brightness(.96);transform:translateY(1px);box-shadow:inset 0 2px 5px #041c5536
+}
+.top button:focus-visible,.module-add:focus-visible,.branch-head:focus-visible,#themeHead:focus-visible{
+  outline:2px solid var(--blue);outline-offset:2px
+}
+@media(min-width:1240px) and (min-height:701px){
+  .top #bDone,.top #bPreview{height:38px;padding-inline:17px;font-size:14px}
+  .top #bBack{width:36px;height:36px}
+  .top .history-tools .ib{width:34px}
+}
+@media(max-width:1030px){
+  .top .history-tools .ib{width:27px;height:29px}
+  .top .history-tools{padding:1px}
+}
+html[data-host-reduced-motion] .top button,html[data-host-reduced-motion] .module-add,html[data-host-reduced-motion] .branch-head{
+  transition:none!important;transform:none!important
+}
+@media(prefers-reduced-motion:reduce){
+  .top button,.module-add,.branch-head{transition:none!important;transform:none!important}
+}
 </style>
 <style>
 /* Companion roster and checked PNG import. */
@@ -1581,8 +1665,10 @@ html[data-host-night]{--pu-ok:#8ee3c3;--pu-bad:#ffacab;--pu-tint:#462e3a;--pu-go
       <button data-v="launch">启动动画</button><button data-v="home">首页</button><button data-v="chat">对话页</button>
     </div>
     <div class="topr">
-    <button class="ib" id="bUndo" title="撤销 Ctrl+Z" aria-label="撤销"><svg class="i"><use href="#i-undo"/></svg></button>
-    <button class="ib" id="bRedo" title="重做 Ctrl+Y" aria-label="重做"><svg class="i"><use href="#i-redo"/></svg></button>
+    <div class="history-tools" role="group" aria-label="撤销与重做">
+      <button class="ib" id="bUndo" title="撤销 Ctrl+Z" aria-label="撤销"><svg class="i"><use href="#i-undo"/></svg></button>
+      <button class="ib" id="bRedo" title="重做 Ctrl+Y" aria-label="重做"><svg class="i"><use href="#i-redo"/></svg></button>
+    </div>
     <div class="vsep"></div>
     <button class="btn ghost" id="bPreview" aria-label="预览" title="全屏预览" aria-pressed="false"><svg class="i"><use href="#i-monitor"/></svg><span class="bl">预览</span></button>
     <button class="btn pri" id="bDone" title="保存并应用到 Codex，然后回到作品库"><svg class="i"><use href="#i-check"/></svg>应用到 Codex</button>

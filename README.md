@@ -80,7 +80,7 @@
 
 | 日期 | 版本 | 更新内容 |
 | --- | --- | --- |
-| 2026-12-26 | [4.4.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.0) | 换壁纸时能唤出收起的窗口，未登录时提示进入主界面，预览隐藏或 Codex 空闲时减少处理器占用 |
+| 2026-12-26 | [4.4.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.4.0) | 新增 CodexPage 码导入和分享按钮，更新日夜外观和编辑工具栏，改善窗口唤起并降低空闲占用 |
 | 2026-12-24 | [4.3.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.3.0) | 支持 Codex 26.1218 的新界面，更多打开方式都能显示壁纸，编辑器自动保存，导入和分享可以取消 |
 | 2026-12-21 | [4.2.0](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.2.0) | 打开 Codex 更快，支持 26.1215 的新界面，浅色外观更清楚，图片和视频可以拖放导入 |
 | 2026-12-18 | [4.1.2](https://github.com/JiPaiFan1109/CodexPage/releases/tag/v4.1.2) | 加载和壁纸下载显示图标与百分比，修复夜间应用壁纸时图库变白的问题 |

@@ -8,25 +8,6 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 
 namespace DynamicSkin {
- // Loose XAML has no code-behind. Give each template its own vector cutout
- // in layout units, shared by the paper, the shadow and the focus outline.
- public static class CodeTicket {
-  public static void Attach(ContentControl ticket) {
-   ticket.SizeChanged += delegate {
-    double w=ticket.ActualWidth,h=ticket.ActualHeight;
-    if (w<=0 || h<=0) return;
-    var stub=(FrameworkElement)ticket.Template.FindName("TicketStub",ticket);
-    double x=stub.ActualWidth, r=h<20 ? 1.5 : Math.Min(5,h/8), corner=Math.Min(12,h/4);
-    var cuts=new GeometryGroup();
-    cuts.Children.Add(new EllipseGeometry(new Point(x,0),r,r));
-    cuts.Children.Add(new EllipseGeometry(new Point(x,h),r,r));
-    var outline=new CombinedGeometry(GeometryCombineMode.Exclude,
-     new RectangleGeometry(new Rect(0,0,w,h),corner,corner),cuts);
-    outline.Freeze();
-    ticket.Resources["TicketOutline"]=outline;
-   };
-  }
- }
 
  public sealed class ThemeController {
   private sealed class ColorTarget {

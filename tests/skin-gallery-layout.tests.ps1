@@ -48,7 +48,7 @@ try{
     if($button.Content -is [string]){
       [Windows.Media.VisualTreeHelper]::GetChild($slot,0)
     }else{
-      Assert ($button.Content.Children[0].Text -ceq '导入 CodexPage 码' -and $button.Content.Children[1].Text -ceq '粘贴朋友发来的码，保存到「我的创作」') 'Import ticket copy'
+      Assert ($button.Content.Children[0].Text -ceq '导入 CodexPage 码' -and $button.Content.Children[1].Text -ceq '把朋友的作品保存到「我的创作」') 'Import ticket copy'
       $button.Content.Children
     }
   }
@@ -65,13 +65,16 @@ try{
       }
       $ink=[Windows.Media.VisualTreeHelper]::GetDrawing($label).Bounds
       $bounds=$label.TransformToAncestor($paper).TransformBounds($ink)
-      Assert (!$ink.IsEmpty -and $bounds.Left -gt $stub.ActualWidth -and $bounds.Right -lt $paper.ActualWidth -and
+      $dots=$button.Template.FindName('Pixels',$button)
+      $left=$stub.TransformToAncestor($paper).TransformBounds([Windows.Rect]::new($stub.RenderSize)).Right
+      $right=$dots.TransformToAncestor($paper).TransformBounds([Windows.Rect]::new($dots.RenderSize)).Left
+      Assert (!$ink.IsEmpty -and $bounds.Left -gt $left -and $bounds.Right -lt $right -and
         $bounds.Top -ge 0 -and $bounds.Bottom -le $paper.ActualHeight) ('Clipped glyphs: '+$button.Name)
     }
   }
   $tickets=$c.HeaderImportCodeButton,$c.HeroShareButton,$c.ImportCodeButton
   $window.Content.UpdateLayout()
-  foreach($dpi in 1.0,2.0){
+  foreach($dpi in 1.0,1.25,1.5,2.0){
     [Windows.Media.VisualTreeHelper]::SetRootDpi($window.Content,[Windows.DpiScale]::new($dpi,$dpi))
     # SetRootDpi on this detached tree keeps Display-mode text measured at the previous DPI.
     # Remeasure the actual labels, then let the full tree arrange them with the real constraints.
@@ -89,7 +92,7 @@ try{
       $header=TicketBounds $c.HeaderImportCodeButton;$import=TicketBounds $c.ImportButton
       Assert ((TicketBounds $c.CreationsTab).Right -lt (TicketBounds $c.ThemeToggle).Left -and
         (TicketBounds $c.ThemeToggle).Right -lt $header.Left -and $header.Right -lt $import.Left -and
-        $c.HeaderImportCodeButton.ActualHeight -eq 38 -and [math]::Abs($header.Top-$import.Top) -lt 0.01) 'Ticket order or baseline'
+        $c.HeaderImportCodeButton.ActualHeight -eq 42 -and [math]::Abs(($header.Top+$header.Bottom-$import.Top-$import.Bottom)/2) -lt 0.5) 'Ticket order or baseline'
       $share=TicketBounds $c.HeroShareButton;$hero=TicketBounds $c.Hero;$nav=TicketBounds $c.HeroNavigation
       Assert ([math]::Abs($share.Right-$nav.Right) -lt 0.1 -and [math]::Abs(($share.Top-$hero.Top)-($hero.Bottom-$nav.Bottom)) -lt 0.1 -and
         $share.Right -lt $hero.Right -and $share.Bottom -lt $nav.Top -and (TicketBounds $c.HeroTitle).Right -lt $share.Left -and
