@@ -284,12 +284,15 @@ try{
   Wait-Released 'Write operation released the video handles' $items.MediaPath
   $script:SkinManager.Busy=$false;Update-DynamicManagerButtons
   Switch-DynamicManagerFilter Image;Pump 500
-  Assert ($controls.WallpaperList.Items.Count -eq 0 -and $controls.ImageFilter.Foreground -eq $window.Resources['StudioActive']) 'Image filter has wrong behavior'
+  Assert ($controls.WallpaperList.Items.Count -eq 0) 'Image filter has wrong behavior'
+  Assert ($controls.ImageFilter.Foreground -eq $window.Resources['StudioMark'] -and $controls.ImageFilter.Background -eq $window.Resources['StudioFace']) 'Wrong selected style for Image filter'
   Wait-Released 'Filter change released the unloaded media' $items.MediaPath
   Switch-DynamicManagerFilter Video;Pump 1200
-  Assert ($controls.WallpaperList.Items.Count -eq 3 -and $controls.VideoFilter.Foreground -eq $window.Resources['StudioActive']) 'Video filter has wrong behavior'
+  Assert ($controls.WallpaperList.Items.Count -eq 3) 'Video filter has wrong behavior'
+  Assert ($controls.VideoFilter.Foreground -eq $window.Resources['StudioMark'] -and $controls.VideoFilter.Background -eq $window.Resources['StudioFace']) 'Wrong selected style for Video filter'
   Switch-DynamicManagerFilter Video;Pump 500
-  Assert ($script:SkinManager.Filter -eq 'All' -and $controls.AllFilter.Foreground -eq $window.Resources['StudioActive']) 'Repeated click did not clear filter'
+  Assert ($script:SkinManager.Filter -eq 'All') 'Repeated click did not clear filter'
+  Assert ($controls.AllFilter.Foreground -eq $window.Resources['StudioMark'] -and $controls.AllFilter.Background -eq $window.Resources['StudioFace']) 'Wrong selected style for All filter'
   $parent=[Windows.Media.VisualTreeHelper]::GetParent($controls.ImageFilter)
   Assert ($parent.Children[0] -eq $controls.AllFilter -and $parent.Children[1] -eq $controls.ThemeFilter -and $parent.Children[2] -eq $controls.VideoFilter -and $parent.Children[3] -eq $controls.ImageFilter) 'Visual order differs from filter behavior'
   $videos=@(Videos $controls.WallpaperList);$window.Close()

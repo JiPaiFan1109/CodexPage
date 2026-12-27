@@ -58,16 +58,20 @@ try{
   Assert ($controls.PageLabel.Text -eq '1 / 4' -and -not $controls.PreviousPageButton.IsEnabled) 'Previous clicks did not return to first page'
   foreach($card in $controls.WallpaperList.Items){Assert (($card.PlayVisibility -eq 'Visible') -eq ($card.Item.Kind -eq 'Video')) 'Static wallpaper has play badge'}
   Switch-DynamicManagerFilter Image
-  Assert ($script:SkinManager.Filter -eq 'Image' -and $controls.ImageFilter.Foreground -eq $window.Resources['StudioActive']) 'Image filter not selected'
+  Assert ($script:SkinManager.Filter -eq 'Image') 'Image filter not selected'
+  Assert ($controls.WallpaperList.Items.Count -gt 0 -and @($controls.WallpaperList.Items|Where-Object {$_.Item.Kind -ne 'Image'}).Count -eq 0) 'Image filter did not return only pictures'
+  Assert ($controls.ImageFilter.Foreground -eq $window.Resources['StudioMark'] -and $controls.ImageFilter.Background -eq $window.Resources['StudioFace']) 'Wrong selected style for Image filter'
   Switch-DynamicManagerFilter Image
-  Assert ($script:SkinManager.Filter -eq 'All' -and $controls.AllFilter.Foreground -eq $window.Resources['StudioActive']) 'Repeated Image click did not clear filter'
+  Assert ($script:SkinManager.Filter -eq 'All') 'Repeated Image click did not clear filter'
+  Assert ($controls.AllFilter.Foreground -eq $window.Resources['StudioMark'] -and $controls.AllFilter.Background -eq $window.Resources['StudioFace']) 'Wrong selected style for All filter'
   Switch-DynamicManagerFilter Video
   Assert (@($controls.WallpaperList.Items|Where-Object {$_.Item.Kind -ne 'Video'}).Count -eq 0) 'Video filter includes static wallpaper'
   Switch-DynamicManagerFilter Image
   Assert ($script:SkinManager.Filter -eq 'Image') 'Switching type failed'
   Switch-DynamicManagerFilter Video
   Switch-DynamicManagerFilter Video
-  Assert ($script:SkinManager.Filter -eq 'All' -and $controls.AllFilter.Foreground -eq $window.Resources['StudioActive']) 'Repeated Video click did not clear filter'
+  Assert ($script:SkinManager.Filter -eq 'All') 'Repeated Video click did not clear filter'
+  Assert ($controls.AllFilter.Foreground -eq $window.Resources['StudioMark'] -and $controls.AllFilter.Background -eq $window.Resources['StudioFace']) 'Wrong selected style for All filter'
   Assert (($controls.WallpaperList.Items.Id -join ',') -eq (($items|Select-Object -First 8).Id -join ',')) 'Clearing filter changed stored order'
   Move-DynamicStudioSelection -1
   Assert ($ui.PageIndex -eq 3 -and $ui.Selected.Id -eq '24' -and !$controls.NextPageButton.IsEnabled) 'Previous item did not wrap to last page'

@@ -33,6 +33,19 @@ try{
  $script:SkinManager.Section='Themes'
  Update-DynamicStudioNavigation
  Assert (($controls.GalleryFilterPanel.Children.Content -join '|') -ceq '全部|主题|视频|图片') 'Media filter order'
- Assert ($controls.VideoFilter.Foreground -eq $w.Resources['StudioActive']) 'Wrong active media filter'
+ Assert ($controls.VideoFilter.Foreground -eq $w.Resources['StudioMark'] -and $controls.VideoFilter.Background -eq $w.Resources['StudioFace']) 'Wrong active media filter'
+ # Selected filters use a raised surface and stronger ink than the sort actions.
+ foreach($active in 'Video','Image','Theme','All'){
+   $script:SkinManager.Filter=$active
+   Update-DynamicStudioNavigation
+   foreach($name in 'All','Theme','Video','Image'){
+     $button=$controls[($name+'Filter')]
+     if($name -eq $active){
+       Assert ($button.Foreground -eq $w.Resources['StudioMark'] -and $button.Background -eq $w.Resources['StudioFace']) ('Selected media filter: '+$name)
+     }else{
+       Assert ($button.Foreground -eq $w.Resources['StudioMuted'] -and $button.Background.Color.A -eq 0) ('Previous filter still highlighted: '+$name)
+     }
+   }
+ }
  'PASS connection badges, navigation selection, library layout and filter labels'
 }finally{$w.Close()}
