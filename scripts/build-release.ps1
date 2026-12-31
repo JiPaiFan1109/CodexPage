@@ -39,7 +39,7 @@ try {
     'docs/images/app-icon.png','docs/windows-application.md','docs/windows-application-validation.md','docs/pre-release-audit.md',
     # ZIP readers get both guides and the screenshots. Inno only installs runtime files.
     'docs/images/codexpage-wordmark-night.png','docs/images/library-4.4.png','docs/images/import-4.4.png','docs/images/creations-4.4.png',
-    'docs/images/download-windows.svg','docs/images/download-windows-still.svg',
+    'docs/images/tagline.svg','docs/images/download-windows.svg','docs/images/download-windows-still.svg',
     'docs/images/library-day.png','docs/images/editor-panel.png','docs/images/code-import.png','docs/images/code-share.png',
     'docs/media/codex-campfire.webp','docs/media/codex-campfire-still.webp',
     'docs/media/codexpage-4.en.vtt','docs/media/codexpage-4.zh-CN.vtt',"docs/releases/v$version.md","docs/releases/v$version.en.md",

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="356" height="22" viewBox="0 0 356 22" role="img" aria-labelledby="title" lang="zh-CN">
+  <title id="title">创作出你自己专属的Codex，分享给其他开发者。</title>
+  <style>
+    text { fill: #1f2328; }
+    @media (prefers-color-scheme: dark) { text { fill: #e6edf3; } }
+  </style>
+  <text x="178" y="17" text-anchor="middle" textLength="348" lengthAdjust="spacingAndGlyphs"
+        font-family="Segoe UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="16">创作出你自己专属的Codex，分享给其他开发者。</text>
+</svg>
