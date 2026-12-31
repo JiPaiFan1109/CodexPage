@@ -8,7 +8,7 @@
   </picture>
 </h1>
 
-<p align="center">给 Codex 换壁纸，制作和分享主题。</p>
+<p align="center">给 Codex 换动态壁纸，创作并分享互动主题。</p>
 
 <p align="center">
   <a href="https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe" title="下载 CodexPage-Setup.exe（Windows x64）"><picture>
