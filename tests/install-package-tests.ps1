@@ -40,11 +40,12 @@ try {
       $entry=$zip.GetEntry($guide)
       $reader=[IO.StreamReader]::new($entry.Open(),[Text.Encoding]::UTF8)
       try{$md=$reader.ReadToEnd()}finally{$reader.Dispose()}
-      foreach($link in [regex]::Matches($md,'(?:src="|href="|\]\()((?:docs|appearance)/[^"\)]+)')){
+      foreach($link in [regex]::Matches($md,'(?:src="|srcset="|href="|\]\()((?:docs|appearance)/[^"\)]+)')){
         $file=$link.Groups[1].Value
         if($entries -notcontains $file){throw "Broken link in ZIP $guide : $file"}
       }
-      if($md -notmatch 'https://raw\.githubusercontent\.com/JiPaiFan1109/CodexPage/.+?/docs/media/codexpage-4\.mp4'){
+      $movie = if ($guide -eq 'README.md') { 'codex-campfire-720p.mp4' } else { 'codexpage-4.mp4' }
+      if($md -notmatch ('https://raw\.githubusercontent\.com/JiPaiFan1109/CodexPage/.+?/docs/media/' + [regex]::Escape($movie))){
         throw "Missing online film link in ZIP $guide"
       }
     }

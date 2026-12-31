@@ -55,6 +55,19 @@ try{
   Reset-Fixture
   & $checker -RepositoryRoot $fixture -RequireRelease
   & $checker
+  # The homepage image and the installation instructions must follow GitHub Latest.
+  $homepage=[IO.File]::ReadAllText((Join-Path $repo 'README.md'))
+  $installer='https://github.com/JiPaiFan1109/CodexPage/releases/latest/download/CodexPage-Setup.exe'
+  $button=[regex]::Match($homepage,'<a href="([^"]+)"[^>]*>\s*<picture>\s*(?:<source [^>]*>\s*)*<img src="docs/images/download-windows\.svg"')
+  $instructions=[regex]::Match($homepage,'\[[^\]\r\n]*CodexPage-Setup\.exe\]\(([^)]+)\)')
+  if($button.Groups[1].Value -cne $installer -or $instructions.Groups[1].Value -cne $installer){
+    throw 'Use the stable releases/latest/download/CodexPage-Setup.exe URL for both download links.'
+  }
+  $rows='(?m)^\| \d{4}-\d{2}-\d{2} \| \['
+  $visible=[regex]::Replace($homepage,'(?is)<details\s*>.*?</details>','')
+  if([regex]::Matches($visible,$rows).Count -ne [Math]::Min(5,[regex]::Matches($homepage,$rows).Count)){
+    throw 'Show the five latest releases. Move older rows into the collapsed history table.'
+  }
   # The real build must reject stale docs before loading installer code or downloading Node.
   Reset-Fixture
   Write-Fixture 'README.md' 'Stale release table'
