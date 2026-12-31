@@ -1,7 +1,10 @@
+<p align="center">
+  <img src="docs/images/app-icon.png" width="116" alt="">
+</p>
 <h1 align="center">
-  <img src="docs/images/app-icon.png" width="44" alt=""> <picture>
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/codexpage-wordmark-night.png">
-    <img src="appearance/codexpage-wordmark.png" width="211" alt="CodexPage">
+    <img src="appearance/codexpage-wordmark.png" width="272" alt="CodexPage">
   </picture>
 </h1>
 
